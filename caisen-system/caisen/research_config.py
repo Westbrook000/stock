@@ -21,6 +21,25 @@ class RecognitionExperimentConfig:
     neckline_selection_order: str = "test_count_first"
     require_internal_rebound_coverage: bool = False
     require_minimum_anchor_span: bool = False
+    pure_neckline_mode: bool = False
+    pure_neckline_min_tests: int = 3
+    pure_neckline_min_duration_months: int = 6
+    pure_neckline_min_touch_span_days: int = 90
+    pure_neckline_max_last_touch_age_days: int = 180
+    pure_neckline_max_history_position: float = 0.35
+    pure_neckline_min_pre_drawdown: float = 0.40
+    pure_neckline_pre_drawdown_years: int = 2
+    pure_neckline_min_relative_height: float = 0.15
+    pure_neckline_max_relative_height: float = 0.60
+    pure_neckline_max_decline: float = 0.20
+    pure_neckline_max_rise: float = 0.05
+    pure_neckline_min_touch_span_months: int = 0
+    pure_neckline_enforce_overall_maturity: bool = True
+    pure_neckline_interior_pos_min: Optional[float] = None
+    pure_neckline_interior_pos_max: Optional[float] = None
+    pure_neckline_dual_track_coverage: bool = False
+    pure_neckline_max_wick_pierce_bars: int = 0
+    pure_neckline_max_wick_pierce_atr: float = 0.0
 
     def __post_init__(self):
         if not self.experiment_id:
@@ -35,14 +54,139 @@ class RecognitionExperimentConfig:
             raise TypeError("require_internal_rebound_coverage must be bool")
         if not isinstance(self.require_minimum_anchor_span, bool):
             raise TypeError("require_minimum_anchor_span must be bool")
+        if not isinstance(self.pure_neckline_mode, bool):
+            raise TypeError("pure_neckline_mode must be bool")
+        if self.pure_neckline_min_tests < 2:
+            raise ValueError("pure_neckline_min_tests must be >= 2")
+        if self.pure_neckline_min_duration_months < 1:
+            raise ValueError("pure_neckline_min_duration_months must be positive")
+        if self.pure_neckline_min_touch_span_days < 0:
+            raise ValueError("pure_neckline_min_touch_span_days must be >= 0")
+        if self.pure_neckline_max_last_touch_age_days < 0:
+            raise ValueError("pure_neckline_max_last_touch_age_days must be >= 0")
+        if not 0.0 < float(self.pure_neckline_max_history_position) <= 1.0:
+            raise ValueError("pure_neckline_max_history_position must be in (0, 1]")
+        if not 0.0 <= float(self.pure_neckline_min_pre_drawdown) <= 1.0:
+            raise ValueError("pure_neckline_min_pre_drawdown must be in [0, 1]")
+        if self.pure_neckline_pre_drawdown_years < 1:
+            raise ValueError("pure_neckline_pre_drawdown_years must be positive")
+        if not 0.0 <= float(self.pure_neckline_min_relative_height) <= float(self.pure_neckline_max_relative_height):
+            raise ValueError("pure_neckline relative height bounds are invalid")
+        if self.pure_neckline_min_touch_span_months < 0:
+            raise ValueError("pure_neckline_min_touch_span_months must be >= 0")
+        if not isinstance(self.pure_neckline_enforce_overall_maturity, bool):
+            raise TypeError("pure_neckline_enforce_overall_maturity must be bool")
+        if self.pure_neckline_interior_pos_min is not None or self.pure_neckline_interior_pos_max is not None:
+            lo = 0.0 if self.pure_neckline_interior_pos_min is None else float(self.pure_neckline_interior_pos_min)
+            hi = 1.0 if self.pure_neckline_interior_pos_max is None else float(self.pure_neckline_interior_pos_max)
+            if not (0.0 <= lo <= hi <= 1.0):
+                raise ValueError("pure_neckline interior position bounds must satisfy 0 <= min <= max <= 1")
+        if not isinstance(self.pure_neckline_dual_track_coverage, bool):
+            raise TypeError("pure_neckline_dual_track_coverage must be bool")
+        if self.pure_neckline_max_wick_pierce_bars < 0:
+            raise ValueError("pure_neckline_max_wick_pierce_bars must be >= 0")
+        if float(self.pure_neckline_max_wick_pierce_atr) < 0.0:
+            raise ValueError("pure_neckline_max_wick_pierce_atr must be >= 0")
 
     def cache_key(self):
-        return (self.experiment_id, self.minimum_neckline_tests, self.neckline_selection_order,
-                tuple(sorted(self.admission_types)) if self.admission_types is not None else None,
-                self.require_internal_rebound_coverage, self.require_minimum_anchor_span)
+        base = (
+            self.experiment_id, self.minimum_neckline_tests, self.neckline_selection_order,
+            tuple(sorted(self.admission_types)) if self.admission_types is not None else None,
+            self.require_internal_rebound_coverage, self.require_minimum_anchor_span,
+        )
+        if not self.pure_neckline_mode:
+            return base
+        key = base + (
+            "pure_neckline_mode",
+            int(self.pure_neckline_min_tests),
+            int(self.pure_neckline_min_duration_months),
+            int(self.pure_neckline_min_touch_span_days),
+            int(self.pure_neckline_max_last_touch_age_days),
+            float(self.pure_neckline_max_history_position),
+            float(self.pure_neckline_min_pre_drawdown),
+            int(self.pure_neckline_pre_drawdown_years),
+            float(self.pure_neckline_min_relative_height),
+            float(self.pure_neckline_max_relative_height),
+            float(self.pure_neckline_max_decline),
+            float(self.pure_neckline_max_rise),
+        )
+        if (
+            int(self.pure_neckline_min_touch_span_months) != 0
+            or self.pure_neckline_enforce_overall_maturity is not True
+            or self.pure_neckline_interior_pos_min is not None
+            or self.pure_neckline_interior_pos_max is not None
+        ):
+            key = key + (
+                "pure_neckline_v2_dist",
+                int(self.pure_neckline_min_touch_span_months),
+                bool(self.pure_neckline_enforce_overall_maturity),
+                None if self.pure_neckline_interior_pos_min is None else float(self.pure_neckline_interior_pos_min),
+                None if self.pure_neckline_interior_pos_max is None else float(self.pure_neckline_interior_pos_max),
+            )
+        if (
+            self.pure_neckline_dual_track_coverage
+            or int(self.pure_neckline_max_wick_pierce_bars) != 0
+            or float(self.pure_neckline_max_wick_pierce_atr) != 0.0
+        ):
+            key = key + (
+                "pure_neckline_v3_dual_track",
+                bool(self.pure_neckline_dual_track_coverage),
+                int(self.pure_neckline_max_wick_pierce_bars),
+                float(self.pure_neckline_max_wick_pierce_atr),
+            )
+        return key
 
 
 _CURRENT_EXPERIMENT = ContextVar("caisen_recognition_experiment", default=None)
+
+
+def pure_neckline_bottom_experiment() -> RecognitionExperimentConfig:
+    """Standard causal pure-neckline-bottom experiment replacing W and IHS structures."""
+    return RecognitionExperimentConfig(
+        experiment_id="pure_neckline_bottom_v1",
+        pure_neckline_mode=True,
+    )
+
+
+def pure_neckline_bottom_v2_experiment() -> RecognitionExperimentConfig:
+    """Pure-neckline bottom v2: >=6m first-to-last touch span + right-half interior touch [0.50, 1.0)."""
+    return RecognitionExperimentConfig(
+        experiment_id="pure_neckline_bottom_v2",
+        pure_neckline_mode=True,
+        pure_neckline_min_touch_span_months=6,
+        pure_neckline_enforce_overall_maturity=False,
+        pure_neckline_interior_pos_min=0.50,
+        pure_neckline_interior_pos_max=1.0,
+    )
+
+
+def pure_neckline_bottom_v3_dual_track_experiment() -> RecognitionExperimentConfig:
+    """Pure-neckline bottom v3: v2 + dual-track high/body_top anchor/touch & body-strict/wick-tolerant coverage."""
+    return RecognitionExperimentConfig(
+        experiment_id="pure_neckline_bottom_v3_dual_track",
+        pure_neckline_mode=True,
+        pure_neckline_min_touch_span_months=6,
+        pure_neckline_enforce_overall_maturity=False,
+        pure_neckline_interior_pos_min=0.50,
+        pure_neckline_interior_pos_max=1.0,
+        pure_neckline_dual_track_coverage=True,
+        pure_neckline_max_wick_pierce_bars=2,
+        pure_neckline_max_wick_pierce_atr=1.5,
+    )
+
+
+def resolve_named_experiment(name: Optional[str]) -> Optional[RecognitionExperimentConfig]:
+    """Resolve a named CLI/research recognition experiment profile."""
+    if name is None or str(name).strip() == "":
+        return None
+    normalized = str(name).strip().lower()
+    if normalized == "pure_neckline_bottom_v1":
+        return pure_neckline_bottom_experiment()
+    if normalized == "pure_neckline_bottom_v2":
+        return pure_neckline_bottom_v2_experiment()
+    if normalized == "pure_neckline_bottom_v3_dual_track":
+        return pure_neckline_bottom_v3_dual_track_experiment()
+    raise ValueError(f"unknown recognition experiment: {name}")
 
 
 def current_recognition_experiment():
@@ -55,7 +199,7 @@ def recognition_context_snapshot():
     config = current_recognition_experiment()
     if config is None:
         return {"recognition_experiment": None}
-    return {"recognition_experiment": {
+    payload = {
         "experiment_id": config.experiment_id,
         "minimum_neckline_tests": config.minimum_neckline_tests,
         "admission_types": sorted(config.admission_types) if config.admission_types is not None else None,
@@ -63,7 +207,30 @@ def recognition_context_snapshot():
         "require_internal_rebound_coverage": config.require_internal_rebound_coverage,
         "require_minimum_anchor_span": config.require_minimum_anchor_span,
         "cache_key": list(config.cache_key()),
-    }}
+    }
+    if config.pure_neckline_mode:
+        payload["pure_neckline_mode"] = True
+        payload["pure_neckline_params"] = {
+            "min_tests": int(config.pure_neckline_min_tests),
+            "min_duration_months": int(config.pure_neckline_min_duration_months),
+            "min_touch_span_days": int(config.pure_neckline_min_touch_span_days),
+            "max_last_touch_age_days": int(config.pure_neckline_max_last_touch_age_days),
+            "max_history_position": float(config.pure_neckline_max_history_position),
+            "min_pre_drawdown": float(config.pure_neckline_min_pre_drawdown),
+            "pre_drawdown_years": int(config.pure_neckline_pre_drawdown_years),
+            "min_relative_height": float(config.pure_neckline_min_relative_height),
+            "max_relative_height": float(config.pure_neckline_max_relative_height),
+            "max_decline": float(config.pure_neckline_max_decline),
+            "max_rise": float(config.pure_neckline_max_rise),
+            "min_touch_span_months": int(config.pure_neckline_min_touch_span_months),
+            "enforce_overall_maturity": bool(config.pure_neckline_enforce_overall_maturity),
+            "interior_pos_min": config.pure_neckline_interior_pos_min,
+            "interior_pos_max": config.pure_neckline_interior_pos_max,
+            "dual_track_coverage": bool(config.pure_neckline_dual_track_coverage),
+            "max_wick_pierce_bars": int(config.pure_neckline_max_wick_pierce_bars),
+            "max_wick_pierce_atr": float(config.pure_neckline_max_wick_pierce_atr),
+        }
+    return {"recognition_experiment": payload}
 
 
 @contextmanager

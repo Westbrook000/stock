@@ -469,11 +469,13 @@ def _recognition_experiment_metadata(recognition_config):
         admission_types = recognition_config.get("admission_types")
         internal_rebound_coverage = recognition_config.get("require_internal_rebound_coverage", False)
         minimum_anchor_span = recognition_config.get("require_minimum_anchor_span", False)
+        pure_neckline_mode = recognition_config.get("pure_neckline_mode", False)
     else:
         minimum_tests = getattr(recognition_config, "minimum_neckline_tests", None)
         admission_types = getattr(recognition_config, "admission_types", None)
         internal_rebound_coverage = getattr(recognition_config, "require_internal_rebound_coverage", False)
         minimum_anchor_span = getattr(recognition_config, "require_minimum_anchor_span", False)
+        pure_neckline_mode = getattr(recognition_config, "pure_neckline_mode", False)
     if isinstance(recognition_config, (tuple, list)) and config_value:
         experiment_id = config_value[0]
         if len(config_value) > 1:
@@ -486,8 +488,8 @@ def _recognition_experiment_metadata(recognition_config):
                 internal_rebound_coverage = config_value[4]
             if len(config_value) >= 6:
                 minimum_anchor_span = config_value[5]
-            if len(config_value) >= 6:
-                minimum_anchor_span = config_value[5]
+            if len(config_value) >= 7 and config_value[6] == "pure_neckline_mode":
+                pure_neckline_mode = True
     if experiment_id is None:
         return None
     cache_key = json.loads(json.dumps(config_value, ensure_ascii=False, default=_json_default))
@@ -498,6 +500,8 @@ def _recognition_experiment_metadata(recognition_config):
         result["admission_types"] = sorted(str(value) for value in admission_types)
     result["require_internal_rebound_coverage"] = bool(internal_rebound_coverage)
     result["require_minimum_anchor_span"] = bool(minimum_anchor_span)
+    if pure_neckline_mode:
+        result["pure_neckline_mode"] = True
     result["cache_key"] = cache_key
     return result
 

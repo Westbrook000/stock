@@ -15,6 +15,7 @@ from .rules.catalog import load_rule_catalog
 BOOK_PATTERNS = {
     "w_bottom": "W底", "spring": "破底翻",
     "bull_flag": "下飘旗形上涨中继", "inverse_head_shoulders": "头肩底", "triangle_bottom": "收敛三角形底部",
+    "pure_neckline_bottom": "纯颈线大底",
     "m_top": "M头", "false_breakout": "假突破",
     "bear_flag": "上飘旗形下跌中继", "head_shoulders": "头肩顶", "triangle_top": "收敛三角形头部",
 }
@@ -149,7 +150,7 @@ def _valid_projection_geometry(seq, neck, targets, direction, end):
     return True
 
 
-_MATURITY_GATED_PATTERNS = {"w_bottom", "inverse_head_shoulders", "triangle_bottom"}
+_MATURITY_GATED_PATTERNS = {"w_bottom", "inverse_head_shoulders", "triangle_bottom", "pure_neckline_bottom"}
 
 
 def _duration_quality(start_date, observed_date, confirmation_date=None):

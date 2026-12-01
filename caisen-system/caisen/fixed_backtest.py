@@ -23,7 +23,7 @@ STRATEGY_VERSION_V1 = "pattern_fixed_8_20_v1"
 STRATEGY_VERSION_V2 = "pattern_fixed_8_20_main_parent_v2"
 STRATEGY_VERSION = "daily_four_patterns_measured_target_v2"
 SUPPORTED_STRATEGY_VERSIONS = frozenset({STRATEGY_VERSION})
-MAIN_BOTTOM_TYPES = {"w_bottom", "inverse_head_shoulders", "triangle_bottom"}
+MAIN_BOTTOM_TYPES = {"w_bottom", "inverse_head_shoulders", "triangle_bottom", "pure_neckline_bottom"}
 PATTERN_TYPES = set(MAIN_BOTTOM_TYPES) | {"bull_flag"}
 LOT_SIZE = 100
 STARTING_CASH = 100000.0
@@ -238,6 +238,13 @@ def _measured_pattern_target(pattern, signal, bars, date_to_index):
         lower_intercept = low_pivots[0][1] - lower_slope * low_pivots[0][0]
         first_trough = int(points.get("first_trough_index", low_pivots[0][0]))
         height = (slope * first_trough + intercept) - (lower_slope * first_trough + lower_intercept)
+    elif pattern_type == "pure_neckline_bottom":
+        support_lower = _pattern_value(pattern, "main_structure").get("support_lower")
+        if support_lower is None:
+            support_lower = points.get("base_low")
+        if support_lower is None:
+            return None
+        height = neckline_at_signal - float(support_lower)
     else:
         return None
     if not math.isfinite(height) or height <= 0:

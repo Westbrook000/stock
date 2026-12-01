@@ -1280,8 +1280,11 @@ def _ihs_shoulders_have_depth(left, head, right, atr_values=None, tick_size=0.01
 
 def _structure_candidates(pivots, timeframe, atr_values=None, tick_size=0.01,
                           low_values=None, shoulder_pivots=None,
-                          fast_candidate_enumeration=False):
+                          fast_candidate_enumeration=False,
+                          allowed_families=None):
     candidates = []
+    allowed = (set(allowed_families) if allowed_families is not None
+               else {"w_bottom", "inverse_head_shoulders", "triangle_bottom"})
     lows = [pivot for pivot in pivots if pivot.kind == "low"]
     highs = [pivot for pivot in pivots if pivot.kind == "high"]
     low_indices_ordered = [pivot.index for pivot in lows]
@@ -1309,7 +1312,8 @@ def _structure_candidates(pivots, timeframe, atr_values=None, tick_size=0.01,
         current = high_pivot_by_index.get(pivot.index)
         if current is None or pivot.price > current.price:
             high_pivot_by_index[pivot.index] = pivot
-    for first in lows:
+    if "w_bottom" in allowed:
+      for first in lows:
         seconds = []
         maximum_gap = float(MAIN_RULES.get("w_bottom", {}).get("maximum_trough_gap_ratio", 0.15))
         possible_seconds = []
@@ -1354,7 +1358,8 @@ def _structure_candidates(pivots, timeframe, atr_values=None, tick_size=0.01,
     min_ticks = float(MAIN_RULES.get("neckline_tests", {}).get("minimum_tolerance_ticks", 2))
     shoulder_low_idx_arg = shoulder_low_indices if shoulder_low_indices_sorted else None
     low_idx_arg = low_indices_ordered if low_indices_sorted else None
-    for head in lows:
+    if "inverse_head_shoulders" in allowed:
+      for head in lows:
         head_price = float(head.price)
         head_tol = _pivot_tolerance(head, atr_values, tick_size)
         raw_lefts = [pivot for pivot in lows if pivot.index < head.index and pivot.price > head.price]
@@ -1433,53 +1438,54 @@ def _structure_candidates(pivots, timeframe, atr_values=None, tick_size=0.01,
                 shoulder_pairs, key=lambda item: (
                     -item[4][2].index, -item[4][0].index, item[1], item[3]))[4])
             candidates.append(("inverse_head_shoulders", selected))
-    high_indices_list = high_indices.tolist()
-    high_prices_list = high_prices.tolist()
-    pair_max_high = {}
-    for pos_a, low_a in enumerate(lows):
-        idx_a = low_a.index
-        price_a = float(low_a.price)
-        for low_b in lows[pos_a + 1:]:
-            if float(low_b.price) <= price_a:
-                continue
-            idx_b = low_b.index
-            start_h = bisect_right(high_indices_list, idx_a)
-            end_h = bisect_left(high_indices_list, idx_b)
-            if end_h <= start_h:
-                continue
-            if end_h - start_h <= 64:
-                best_k = start_h
-                best_p = high_prices_list[start_h]
-                for k in range(start_h + 1, end_h):
-                    if high_prices_list[k] > best_p:
-                        best_p = high_prices_list[k]
-                        best_k = k
-            else:
-                best_k = start_h + int(np.argmax(high_prices[start_h:end_h]))
-            pair_max_high[(idx_a, idx_b)] = high_pivot_by_index[high_indices_list[best_k]]
-    for first in lows:
-        triangle_candidates = []
-        seconds = [pivot for pivot in lows if pivot.index > first.index
-                   and float(pivot.price) > float(first.price)]
-        for second in seconds:
-            first_high_pivot = pair_max_high.get((first.index, second.index))
-            if first_high_pivot is None:
-                continue
-            first_high_price = float(first_high_pivot.price)
-            for third in lows:
-                if third.index <= second.index or float(third.price) <= float(second.price):
-                    continue
-                second_high_pivot = pair_max_high.get((second.index, third.index))
-                if second_high_pivot is None or first_high_price <= float(second_high_pivot.price):
-                    continue
-                sequence = [first, first_high_pivot, second, second_high_pivot, third]
-                if not _triangle_boundaries_intact(sequence, pivots, atr_values, tick_size, vectors):
-                    continue
-                width = first_high_price - float(first.price)
-                triangle_candidates.append((-(third.index - first.index), -width,
-                                            second.index, ["triangle_bottom", sequence]))
-        if triangle_candidates:
-            candidates.append(min(triangle_candidates, key=lambda item: item[:3])[3])
+    if "triangle_bottom" in allowed:
+      high_indices_list = high_indices.tolist()
+      high_prices_list = high_prices.tolist()
+      pair_max_high = {}
+      for pos_a, low_a in enumerate(lows):
+          idx_a = low_a.index
+          price_a = float(low_a.price)
+          for low_b in lows[pos_a + 1:]:
+              if float(low_b.price) <= price_a:
+                  continue
+              idx_b = low_b.index
+              start_h = bisect_right(high_indices_list, idx_a)
+              end_h = bisect_left(high_indices_list, idx_b)
+              if end_h <= start_h:
+                  continue
+              if end_h - start_h <= 64:
+                  best_k = start_h
+                  best_p = high_prices_list[start_h]
+                  for k in range(start_h + 1, end_h):
+                      if high_prices_list[k] > best_p:
+                          best_p = high_prices_list[k]
+                          best_k = k
+              else:
+                  best_k = start_h + int(np.argmax(high_prices[start_h:end_h]))
+              pair_max_high[(idx_a, idx_b)] = high_pivot_by_index[high_indices_list[best_k]]
+      for first in lows:
+          triangle_candidates = []
+          seconds = [pivot for pivot in lows if pivot.index > first.index
+                     and float(pivot.price) > float(first.price)]
+          for second in seconds:
+              first_high_pivot = pair_max_high.get((first.index, second.index))
+              if first_high_pivot is None:
+                  continue
+              first_high_price = float(first_high_pivot.price)
+              for third in lows:
+                  if third.index <= second.index or float(third.price) <= float(second.price):
+                      continue
+                  second_high_pivot = pair_max_high.get((second.index, third.index))
+                  if second_high_pivot is None or first_high_price <= float(second_high_pivot.price):
+                      continue
+                  sequence = [first, first_high_pivot, second, second_high_pivot, third]
+                  if not _triangle_boundaries_intact(sequence, pivots, atr_values, tick_size, vectors):
+                      continue
+                  width = first_high_price - float(first.price)
+                  triangle_candidates.append((-(third.index - first.index), -width,
+                                              second.index, ["triangle_bottom", sequence]))
+          if triangle_candidates:
+              candidates.append(min(triangle_candidates, key=lambda item: item[:3])[3])
     return candidates
 
 

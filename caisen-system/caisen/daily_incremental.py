@@ -52,6 +52,10 @@ class DailyRecognitionSession:
         self.recognition_config = None
         from .research_config import current_recognition_experiment
         self.recognition_config = current_recognition_experiment()
+        self.pure_neckline_mode = bool(
+            self.recognition_config is not None
+            and getattr(self.recognition_config, "pure_neckline_mode", False)
+        )
         self.recognition_context.setdefault("engine_version", ENGINE_VERSION)
         self.recognition_context.setdefault("source_rule_version", SOURCE_RULE_VERSION)
         self.recognition_context.setdefault("tick_size", self.tick_size)
@@ -59,6 +63,14 @@ class DailyRecognitionSession:
                                             self.provenance.get("tick_size_source", "explicit_or_session"))
         self.recognition_context.setdefault("data_version", self.provenance.get("data_version", "unknown"))
         self.provenance["recognition_context"] = deepcopy(self.recognition_context)
+        if self.pure_neckline_mode:
+            from .pure_neckline import PureNecklineTracker
+            self.pure_neckline_tracker = PureNecklineTracker(
+                self.code, self.kind, self.timeframe, self.tick_size,
+                self.recognition_config, self.recognition_context, self.prior_price_context,
+            )
+        else:
+            self.pure_neckline_tracker = None
         self.progress_callback = progress_callback
         self.total_bars = int(total_bars) if total_bars is not None else None
         self.progress_started_at = time.perf_counter()
@@ -116,6 +128,8 @@ class DailyRecognitionSession:
         bar_count = len(self.bars)
         if len(self.date_strings) != bar_count:
             self.date_strings = [str(pd.Timestamp(bar["date"]).date()) for bar in self.bars]
+        if len(self.open_values) != bar_count:
+            self.open_values = [float(bar["open"]) if "open" in bar else np.nan for bar in self.bars]
         if len(self.high_values) != bar_count:
             self.high_values = [float(bar["high"]) if "high" in bar else np.nan for bar in self.bars]
         if len(self.low_values) != bar_count:
@@ -984,11 +998,13 @@ class DailyRecognitionSession:
         """Find an active main structure that suppresses this flag as of its confirmation."""
         pool = [candidate.get("pattern") for candidate in self.active.values()
                 if candidate.get("pattern") is not None]
-        rank = {"2atr_5pct": 0, "3atr_8pct": 1, "5atr_12pct": 2}
+        if self.pure_neckline_tracker is not None:
+            pool.extend(self.pure_neckline_tracker.confirmed_patterns)
+        rank = {"2atr_5pct": 0, "3atr_8pct": 1, "5atr_12pct": 2, "pure_neckline": 2}
         pool = sorted((pattern for pattern in pool
                        if pattern.state in {"forming", "confirmed"}
                        and pattern.pattern_type in {"w_bottom", "inverse_head_shoulders",
-                                                    "triangle_bottom"}),
+                                                    "triangle_bottom", "pure_neckline_bottom"}),
                       key=lambda pattern: (rank.get(
                           (pattern.key_points or {}).get("pivot_scale"), -1),
                           pattern.pattern_id), reverse=True)
@@ -1246,10 +1262,12 @@ class DailyRecognitionSession:
             recent = [p for p in pivots if p.index >= start_index]
             if not recent:
                 continue
+            allowed_families = {"triangle_bottom"} if self.pure_neckline_mode else None
             for family, seq in _structure_candidates(recent, self.timeframe, self.atr_values, self.tick_size,
                                                       low_values=low_arr,
                                                       shoulder_pivots=pressure,
-                                                      fast_candidate_enumeration=self.boundary_first):
+                                                      fast_candidate_enumeration=self.boundary_first,
+                                                      allowed_families=allowed_families):
                 key = (family, scale, tuple((p.index, p.kind) for p in seq))
                 if key not in self.active:
                     candidate = {"family": family, "scale": scale,
@@ -1941,11 +1959,16 @@ class DailyRecognitionSession:
 
     @staticmethod
     def _main_rank(pattern):
-        family_order = {"w_bottom": 2, "inverse_head_shoulders": 1, "triangle_bottom": 0}
+        family_order = {
+            "w_bottom": 2,
+            "pure_neckline_bottom": 2,
+            "inverse_head_shoulders": 1,
+            "triangle_bottom": 0,
+        }
         detail = {item["code"]: item["value"] for item in pattern.evidence}
         tests = detail.get("neckline_tests", [])
         span = max((int(item.get("test_span_bars", 0)) for item in tests), default=0)
-        rank = {"2atr_5pct": 0, "3atr_8pct": 1, "5atr_12pct": 2}
+        rank = {"2atr_5pct": 0, "3atr_8pct": 1, "5atr_12pct": 2, "pure_neckline": 2}
         scale = rank.get(pattern.key_points.get("pivot_scale"), -1)
         right_date = pattern.key_points.get("pivot_3_date", "") if pattern.pattern_type == "inverse_head_shoulders" else ""
         left_date = pattern.key_points.get("pivot_1_date", "") if pattern.pattern_type == "inverse_head_shoulders" else ""
@@ -1991,8 +2014,8 @@ class DailyRecognitionSession:
 
     @staticmethod
     def _nested_ids(patterns, action_date):
-        rank = {"2atr_5pct": 0, "3atr_8pct": 1, "5atr_12pct": 2}
-        main_families = {"w_bottom", "inverse_head_shoulders", "triangle_bottom"}
+        rank = {"2atr_5pct": 0, "3atr_8pct": 1, "5atr_12pct": 2, "pure_neckline": 2}
+        main_families = {"w_bottom", "inverse_head_shoulders", "triangle_bottom", "pure_neckline_bottom"}
         as_of = pd.Timestamp(action_date)
         nested = set()
         # Terminal parents must release their nested-structure suppression.
@@ -2078,6 +2101,49 @@ class DailyRecognitionSession:
                 by_type[pattern.pattern_type] = pattern
         return sorted(by_type.values(), key=self._main_rank, reverse=True)
 
+    def _merge_pure_neckline_signals(self, pure_patterns, signals, current_date):
+        fresh = [p for p in pure_patterns if p.pattern_id not in self.emitted_ids]
+        if not fresh:
+            return signals
+        existing_patterns = []
+        for item in signals:
+            for raw in item.get("patterns", [item["pattern"]]):
+                existing_patterns.append(Pattern(**raw) if isinstance(raw, dict) else raw)
+        combined = existing_patterns + fresh
+        pool = ([c.get("pattern") for c in self.active.values() if c.get("pattern") is not None]
+                + list(self.pure_neckline_tracker.confirmed_patterns))
+        nested = self._nested_ids(pool + combined, current_date)
+        surviving = [p for p in combined if p.pattern_id not in nested] or combined
+        by_type = {}
+        for pattern in surviving:
+            current = by_type.get(pattern.pattern_type)
+            if current is None or self._main_rank(pattern) > self._main_rank(current):
+                by_type[pattern.pattern_type] = pattern
+        ranked = sorted(by_type.values(), key=self._main_rank, reverse=True)
+        selected = ranked[0]
+        sel_lifecycle = self._attach_session_lifecycle(selected, discovered_at=current_date)
+        primary_id = selected.pattern_id
+        primary_instance_id = sel_lifecycle["instance_id"]
+        for pattern in ranked:
+            inst_id = self._attach_session_lifecycle(pattern, discovered_at=current_date)["instance_id"]
+            self._persist_main_selection(pattern, {
+                "date": current_date,
+                "selected": inst_id == primary_instance_id,
+                "primary_pattern_id": primary_id,
+                "primary_instance_id": primary_instance_id,
+                "reason": "pure_neckline_mode_main_rank_v1",
+            })
+        snapshots = [
+            self._selected_snapshot(
+                pattern, current_date,
+                selected=(self._attach_session_lifecycle(pattern)["instance_id"] == primary_instance_id),
+                primary_id=primary_id, primary_instance_id=primary_instance_id,
+            )
+            for pattern in ranked
+        ]
+        self.emitted_ids.update(pattern.pattern_id for pattern in ranked)
+        return [self._signal_many(snapshots, current_date)]
+
     def append_bar(self, bar: dict) -> List[dict]:
         from .research_config import recognition_experiment
         with recognition_experiment(self.recognition_config):
@@ -2107,6 +2173,8 @@ class DailyRecognitionSession:
             self._date_index_cache_length = previous_date_count + 1
         self.performance["bars_appended"] += 1
         i = len(self.bars) - 1
+        if self.pure_neckline_tracker is not None:
+            self.pure_neckline_tracker.on_bar(i, row["high"], row["low"])
         previous_close = float(self.bars[i - 1]["close"]) if i else row["close"]
         true_range = max(row["high"] - row["low"], abs(row["high"] - previous_close),
                          abs(row["low"] - previous_close))
@@ -2124,6 +2192,8 @@ class DailyRecognitionSession:
                                            for _, pivot in refreshed)
         if self.include_main_structures and self.boundary_first and (pressure_pivot is not None or changed_pressure_variant):
             self._prepare_boundary_pairs()
+        if self.include_main_structures and self.pure_neckline_tracker is not None and (pressure_pivot is not None or changed_pressure_variant):
+            self.pure_neckline_tracker.refresh_candidates(self, i)
         local_added = self._append_local_pivot(i) if i else False
         if self.include_main_structures and refreshed:
             changed_scales = ({name for name, _ in refreshed}
@@ -2149,6 +2219,10 @@ class DailyRecognitionSession:
             signals = []
         if not signals:
             signals = self._check_cached_breakout()
+        if self.include_main_structures and self.pure_neckline_tracker is not None:
+            pure_patterns = self.pure_neckline_tracker.check_breakout(self, i)
+            if pure_patterns:
+                signals = self._merge_pure_neckline_signals(pure_patterns, signals, current_date)
         if local_added or i >= 1:
             signals += self._check_bull_flag()
         self._advance_flag_lifecycles(i)

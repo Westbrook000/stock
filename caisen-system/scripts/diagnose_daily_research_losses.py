@@ -243,7 +243,7 @@ def analyze_directory(research_dir: Path):
     measured_target_already_passed_audit = []
 
     scale_rank = {"2atr_5pct": 0, "3atr_8pct": 1, "5atr_12pct": 2}
-    main_shapes = {"w_bottom", "inverse_head_shoulders", "triangle_bottom"}
+    main_shapes = {"w_bottom", "inverse_head_shoulders", "triangle_bottom", "pure_neckline_bottom"}
 
     account_paths = sorted(account_dir.glob("*.json"))
     for path in account_paths:
@@ -343,6 +343,39 @@ def analyze_directory(research_dir: Path):
             ns = ev.get("neckline_selection") or (tag or {}).get("neckline_selection") or {}
             nb = ev.get("neckline_breakout") or {}
             fb = ev.get("flag_breakout") or {}
+            td = ev.get("touch_distribution") or {}
+            lp = ev.get("low_position") or {}
+            pure_interior_zone = "unknown"
+            pure_right_half_cnt = "unknown"
+            pure_anchor_mode = "unknown"
+            pure_wick_pierce_bucket = "unknown"
+            if pattern_type == "pure_neckline_bottom":
+                pure_anchor_mode = str(td.get("anchor_mode") or ns.get("anchor_mode") or "high")
+                wp_cnt = td.get("wick_pierce_count")
+                if wp_cnt is not None:
+                    wp_i = int(wp_cnt)
+                    pure_wick_pierce_bucket = ">=3" if wp_i >= 3 else str(wp_i)
+                else:
+                    pure_wick_pierce_bucket = "0"
+                tests_ev = ev.get("neckline_tests") or ns.get("independent_tests") or []
+                if len(tests_ev) >= 3:
+                    d0 = tests_ev[0].get("pivot_date")
+                    d_last = tests_ev[-1].get("pivot_date")
+                    span_td = _days_between(d0, d_last)
+                    if span_td and span_td > 0:
+                        ratios = [(_days_between(d0, item.get("pivot_date")) or 0) / span_td for item in tests_ev]
+                        inter_u = ratios[1:-1]
+                        if inter_u:
+                            if any(0.20 <= u <= 0.80 for u in inter_u):
+                                pure_interior_zone = "mid_20_80%"
+                            elif all(u < 0.20 for u in inter_u):
+                                pure_interior_zone = "left_only_<20%"
+                            elif all(u > 0.80 for u in inter_u):
+                                pure_interior_zone = "right_only_>80%"
+                            else:
+                                pure_interior_zone = "both_ends"
+                        right_cnt = sum(1 for u in ratios if u >= 0.50 - 1e-9)
+                        pure_right_half_cnt = ">=2" if right_cnt >= 2 else "<2"
 
             pivot_scale = ms.get("pivot_scale") or ((pat_dict or {}).get("key_points") or {}).get("pivot_scale") or ("flag" if pattern_type == "bull_flag" else "unknown")
             first_trough_date = ms.get("first_trough_date") or (pat_dict or {}).get("formed_at")
@@ -508,6 +541,14 @@ def analyze_directory(research_dir: Path):
                 "flag_unlock_group": flag_unlock_group,
                 "flag_impulse_pct": flag_impulse_pct,
                 "flag_corr_ratio": flag_corr_ratio,
+                "pure_touch_span_days": td.get("touch_span_days"),
+                "pure_last_touch_age_days": td.get("last_touch_age_days"),
+                "pure_low_source": lp.get("trigger_source"),
+                "pure_half_split": td.get("half_split_covered"),
+                "pure_interior_zone": pure_interior_zone,
+                "pure_right_half_cnt": pure_right_half_cnt,
+                "pure_anchor_mode": pure_anchor_mode,
+                "pure_wick_pierce_bucket": pure_wick_pierce_bucket,
                 "closed_below_neckline_on_stop": closed_below_neckline_before_or_on_stop,
                 "max_single_day_drop_pct": max_single_day_drop_pct,
             })
@@ -545,6 +586,7 @@ def analyze_directory(research_dir: Path):
 
     non_flag_records = [r for r in records if r["pattern_type"] != "bull_flag"]
     flag_records = [r for r in records if r["pattern_type"] == "bull_flag"]
+    pure_records = [r for r in records if r["pattern_type"] == "pure_neckline_bottom"]
     multi_records = [r for r in records if r["competition_pair"] is not None]
     pair_buckets = defaultdict(list)
     for r in multi_records:
@@ -590,9 +632,9 @@ def analyze_directory(research_dir: Path):
         "rejection_reasons": dict(rejection_reasons),
         "overall": _bucket_stats(records),
         "by_kind": _group_by(records, lambda r: r["kind"], ["stock", "etf"]),
-        "by_shape": _group_by(records, lambda r: r["pattern_type"], ["w_bottom", "inverse_head_shoulders", "triangle_bottom", "bull_flag"]),
+        "by_shape": _group_by(records, lambda r: r["pattern_type"], ["w_bottom", "inverse_head_shoulders", "pure_neckline_bottom", "triangle_bottom", "bull_flag"]),
         "by_exit_reason": _group_by(records, lambda r: r["exit_reason"]),
-        "by_pivot_scale": _group_by(records, lambda r: r["pivot_scale"], ["2atr_5pct", "3atr_8pct", "5atr_12pct", "flag", "unknown"]),
+        "by_pivot_scale": _group_by(records, lambda r: r["pivot_scale"], ["2atr_5pct", "3atr_8pct", "5atr_12pct", "pure_neckline", "flag", "unknown"]),
         "by_anchor_span": _group_by(records, lambda r: _span_bucket(r["anchor_span_days"]), ["<30d", "30-89d", "90-179d", ">=180d", "unknown"]),
         "by_anchor_span_non_flag": _group_by(
             non_flag_records,
@@ -691,6 +733,45 @@ def analyze_directory(research_dir: Path):
             lambda r: _corr_ratio_bucket(r["flag_corr_ratio"]),
             ["<0.30", "0.30-0.50", "0.50-0.70", ">=0.70", "unknown"],
         ),
+        "pure_neckline_by_touch_span": _group_by(
+            pure_records,
+            lambda r: _span_bucket(r["pure_touch_span_days"]),
+            ["90-179d", ">=180d", "<30d", "30-89d", "unknown"],
+        ),
+        "pure_neckline_by_last_touch_age": _group_by(
+            pure_records,
+            lambda r: _span_bucket(r["pure_last_touch_age_days"]),
+            ["<30d", "30-89d", "90-179d", ">=180d", "unknown"],
+        ),
+        "pure_neckline_by_low_source": _group_by(
+            pure_records,
+            lambda r: str(r["pure_low_source"] or "unknown"),
+            ["both", "position_only", "drawdown_only", "unknown"],
+        ),
+        "pure_neckline_by_half_split": _group_by(
+            pure_records,
+            lambda r: "both_halves" if r["pure_half_split"] is True else ("skewed" if r["pure_half_split"] is False else "unknown"),
+        ),
+        "pure_neckline_by_interior_zone": _group_by(
+            pure_records,
+            lambda r: str(r["pure_interior_zone"] or "unknown"),
+            ["mid_20_80%", "right_only_>80%", "both_ends", "left_only_<20%", "unknown"],
+        ),
+        "pure_neckline_by_right_half_cnt": _group_by(
+            pure_records,
+            lambda r: str(r["pure_right_half_cnt"] or "unknown"),
+            [">=2", "<2", "unknown"],
+        ),
+        "pure_neckline_by_anchor_mode": _group_by(
+            pure_records,
+            lambda r: str(r["pure_anchor_mode"] or "unknown"),
+            ["high", "body", "unknown"],
+        ),
+        "pure_neckline_by_wick_pierce": _group_by(
+            pure_records,
+            lambda r: str(r["pure_wick_pierce_bucket"] or "unknown"),
+            ["0", "1", "2", ">=3", "unknown"],
+        ),
         "signal_competition_counts": dict(signal_competition_counts),
         "by_entry_year": _group_by(records, lambda r: r["entry_year"]),
         "stop_loss_autopsy": stop_autopsy,
@@ -757,6 +838,14 @@ def _render_markdown(diag):
         ("下飘旗形专项: 是否解锁前高测幅", "bull_flag_by_unlock"),
         ("下飘旗形专项: 第一波推动幅度 (impulse / pivot_1)", "bull_flag_by_impulse_pct"),
         ("下飘旗形专项: 旗面回撤比例 (correction_ratio)", "bull_flag_by_correction_ratio"),
+        ("纯颈线专项: 首尾触点跨度", "pure_neckline_by_touch_span"),
+        ("纯颈线专项: 末次触点距突破天数", "pure_neckline_by_last_touch_age"),
+        ("纯颈线专项: 低位/大跌触发来源", "pure_neckline_by_low_source"),
+        ("纯颈线专项: 前后半段触点覆盖均匀度", "pure_neckline_by_half_split"),
+        ("纯颈线专项: 中间独立触点位置区段", "pure_neckline_by_interior_zone"),
+        ("纯颈线专项: 后半段 (>=50%) 独立触点数", "pure_neckline_by_right_half_cnt"),
+        ("纯颈线专项: 锚定轨道 (high vs body)", "pure_neckline_by_anchor_mode"),
+        ("纯颈线专项: 形成期上影毛刺根数", "pure_neckline_by_wick_pierce"),
         ("按入场年份", "by_entry_year"),
     ):
         sections.append(_md_table(title, diag[key]))

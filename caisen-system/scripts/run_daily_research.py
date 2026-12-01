@@ -24,6 +24,7 @@ from caisen.daily_research import (  # noqa: E402
     run_daily_research,
 )
 from caisen.market import discover_instruments  # noqa: E402
+from caisen.research_config import resolve_named_experiment  # noqa: E402
 
 
 UNIVERSE_PATH = REPO / "research" / "universes" / (UNIVERSE_ID + ".json")
@@ -54,6 +55,8 @@ def main():
                         help="optional directory for versioned, cutoff- and data-revision-keyed recognition results")
     parser.add_argument("--require-signal-cache", action="store_true",
                         help="fail on any missing/invalid cache entry without running recognition")
+    parser.add_argument("--experiment", default=None,
+                        help="optional named recognition experiment profile (e.g. pure_neckline_bottom_v1)")
     args = parser.parse_args()
     if args.freeze_universe:
         result = create_universe(discover_instruments(REPO.parent), args.universe)
@@ -83,11 +86,13 @@ def main():
             print(json.dumps(snapshot, ensure_ascii=False), flush=True)
             last_print[0] = now
 
+    recognition_config = resolve_named_experiment(args.experiment)
     payload = run_daily_research(args.universe, args.output, date_to=args.date_to,
                                  trade_start=args.trade_start, workers=args.workers,
                                  progress_callback=progress, root=REPO.parent,
                                  signal_cache_dir=args.signal_cache_dir,
                                  recognizer=args.recognizer,
+                                 recognition_config=recognition_config,
                                  require_signal_cache=args.require_signal_cache,
                                  fallback_workers="auto")
     print(json.dumps({"status": payload["status"], "summary": payload["summary"],

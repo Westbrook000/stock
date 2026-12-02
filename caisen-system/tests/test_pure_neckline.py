@@ -4,11 +4,13 @@ import pandas as pd
 
 from caisen.daily_incremental import recognize_daily_history
 from caisen.fixed_backtest import simulate_fixed_trades
+from caisen.pure_neckline import _refit_inlier_line
 from caisen.research_config import (
     RecognitionExperimentConfig,
     pure_neckline_bottom_experiment,
     pure_neckline_bottom_v2_experiment,
     pure_neckline_bottom_v3_dual_track_experiment,
+    pure_neckline_bottom_v4_refit_experiment,
     recognition_experiment,
     resolve_named_experiment,
 )
@@ -404,4 +406,109 @@ def test_pure_neckline_v3_cache_key_distinct_from_v2_v1_and_baseline():
     baseline_exp = RecognitionExperimentConfig("baseline_only")
     assert resolve_named_experiment("pure_neckline_bottom_v3_dual_track") == v3
     assert len({v1.cache_key(), v2.cache_key(), v3.cache_key(), baseline_exp.cache_key()}) == 4
+    assert len(baseline_exp.cache_key()) == 6
+
+
+def test_pure_neckline_v4_rejects_rising_midpoint_flattening():
+    import numpy as np
+    refit = _refit_inlier_line(
+        np.array([25.0, 95.0, 145.0, 195.0]),
+        np.array([12.80, 12.95, 13.10, 13.25]),
+        np.array([0.30, 0.30, 0.30, 0.30]),
+        max_rise=0.05, max_decline=0.20, flat_snap_decline=0.0,
+        tick_size=0.01, reject_rising_slope=True,
+    )
+    assert refit is None
+
+    # Rising +3.1% highs must NOT be midpoint-flattened into a fake pair_direct / inlier_refit line
+    frame = _build_3touch_scenario(num_days=260, touch_indices=(25, 120, 175), breakout_index=205, neck_level=13.0)
+    frame.loc[25, ["open", "high", "low", "close"]] = [12.5, 12.85, 12.3, 12.7]
+    frame.loc[120, ["open", "high", "low", "close"]] = [12.7, 13.05, 12.5, 12.9]
+    frame.loc[175, ["open", "high", "low", "close"]] = [12.9, 13.25, 12.7, 13.1]
+    with recognition_experiment(pure_neckline_bottom_v4_refit_experiment()):
+        rec = recognize_daily_history(frame, "600999", "stock", recognizer="boundary_first")
+    pure_signals = [s for s in rec["signals"] if "pure_neckline_bottom" in s["pattern_types"]]
+    assert len(pure_signals) == 0
+
+
+def test_pure_neckline_v4_preserves_mild_decline_instead_of_snapping_flat():
+    import numpy as np
+    refit = _refit_inlier_line(
+        np.array([25.0, 95.0, 145.0, 195.0]),
+        np.array([13.10, 13.03, 12.98, 12.92]),
+        np.array([0.30, 0.30, 0.30, 0.30]),
+        max_rise=0.05, max_decline=0.20, flat_snap_decline=0.0,
+        tick_size=0.01, reject_rising_slope=True,
+    )
+    assert refit is not None
+    assert refit["slope"] < 0.0
+
+    # Mild -1.2% decline stays genuinely downward-sloping instead of being snapped flat
+    frame = _build_3touch_scenario(num_days=280, touch_indices=(25, 130, 195), breakout_index=225, neck_level=13.0)
+    frame.loc[25, ["open", "high", "low", "close"]] = [12.7, 13.16, 12.5, 12.9]
+    frame.loc[130, ["open", "high", "low", "close"]] = [12.6, 13.08, 12.4, 12.8]
+    frame.loc[195, ["open", "high", "low", "close"]] = [12.6, 13.00, 12.4, 12.8]
+    with recognition_experiment(pure_neckline_bottom_v4_refit_experiment()):
+        rec = recognize_daily_history(frame, "600999", "stock", recognizer="boundary_first")
+    pure_signals = [s for s in rec["signals"] if "pure_neckline_bottom" in s["pattern_types"]]
+    assert len(pure_signals) == 1
+    assert pure_signals[0]["patterns"][0]["neckline"]["slope"] < 0.0
+
+
+def test_pure_neckline_v4_inlier_refit_requires_valid_pair_and_lifts_3_to_4_touches():
+    # Part A: Alternating outliers with no valid 3-touch pair_direct must NOT be fabricated by inlier_refit
+    phantom = _build_3touch_scenario(num_days=280, touch_indices=(25, 95, 145, 195), breakout_index=225, neck_level=13.0)
+    phantom.loc[25, ["open", "high", "low", "close"]] = [13.1, 13.45, 12.8, 13.30]
+    phantom.loc[95, ["open", "high", "low", "close"]] = [12.4, 12.60, 12.2, 12.55]
+    phantom.loc[145, ["open", "high", "low", "close"]] = [13.1, 13.43, 12.8, 13.28]
+    phantom.loc[195, ["open", "high", "low", "close"]] = [12.4, 12.61, 12.2, 12.56]
+    with recognition_experiment(pure_neckline_bottom_v4_refit_experiment()):
+        rec_phantom = recognize_daily_history(phantom, "600999", "stock", recognizer="boundary_first")
+    assert [s for s in rec_phantom["signals"] if "pure_neckline_bottom" in s["pattern_types"]] == []
+
+    # Part B: A valid 3-touch pair_direct (25, 145, 195) plus a 4th touch (95) just inside 1.5*tol
+    # is lifted to 4 touches by inlier_refit.
+    frame = _build_3touch_scenario(num_days=280, touch_indices=(25, 95, 145, 195), breakout_index=225, neck_level=13.0)
+    frame.loc[25, ["open", "high", "low", "close"]] = [13.20, 13.40, 12.5, 13.35]
+    frame.loc[95, ["open", "high", "low", "close"]] = [12.50, 12.66, 12.3, 12.60]
+    frame.loc[145, ["open", "high", "low", "close"]] = [12.95, 13.12, 12.4, 13.08]
+    frame.loc[195, ["open", "high", "low", "close"]] = [12.80, 12.94, 12.3, 12.90]
+    with recognition_experiment(pure_neckline_bottom_v4_refit_experiment()):
+        rec = recognize_daily_history(frame, "600999", "stock", recognizer="boundary_first")
+    pure_signals = [s for s in rec["signals"] if "pure_neckline_bottom" in s["pattern_types"]]
+    assert len(pure_signals) == 1
+    ev = {item["code"]: item["value"] for item in pure_signals[0]["patterns"][0]["evidence"]}
+    assert ev["touch_distribution"]["independent_test_count"] == 4
+    assert ev["touch_distribution"]["fit_source"] == "inlier_refit"
+
+
+def test_pure_neckline_v4_is_strictly_prefix_causal():
+    frame = _build_3touch_scenario(num_days=260, touch_indices=(25, 130, 175), breakout_index=205)
+    frame.loc[95, ["open", "high", "low", "close"]] = [12.3, 13.65, 12.1, 12.5]
+    config = pure_neckline_bottom_v4_refit_experiment()
+    with recognition_experiment(config):
+        full = recognize_daily_history(frame, "600999", "stock", recognizer="boundary_first")
+    pure_sig = next(s for s in full["signals"] if "pure_neckline_bottom" in s["pattern_types"])
+    sig_date = pure_sig["signal_date"]
+    cutoff_idx = next(i for i, d in enumerate(frame["date"]) if str(d)[:10] == sig_date)
+
+    with recognition_experiment(config):
+        prefix = recognize_daily_history(frame.iloc[:cutoff_idx + 1].copy(), "600999", "stock", recognizer="boundary_first")
+    prefix_sig = next(s for s in prefix["signals"] if s["signal_date"] == sig_date)
+    assert prefix_sig["pattern_ids"] == pure_sig["pattern_ids"]
+    assert prefix_sig["patterns"][0]["neckline"] == pure_sig["patterns"][0]["neckline"]
+    assert prefix_sig["patterns"][0]["targets"] == pure_sig["patterns"][0]["targets"]
+
+
+def test_pure_neckline_v4_cache_key_distinct_from_all_prior_versions():
+    v1 = pure_neckline_bottom_experiment()
+    v2 = pure_neckline_bottom_v2_experiment()
+    v3 = pure_neckline_bottom_v3_dual_track_experiment()
+    v4 = pure_neckline_bottom_v4_refit_experiment()
+    baseline_exp = RecognitionExperimentConfig("baseline_only")
+    assert resolve_named_experiment("pure_neckline_bottom_v4_refit") == v4
+    assert resolve_named_experiment("pure_neckline_bottom_v4") == v4
+    assert resolve_named_experiment("pure_neckline_bottom_v4_refit_kde") == v4
+    assert resolve_named_experiment("baseline") is None
+    assert len({v1.cache_key(), v2.cache_key(), v3.cache_key(), v4.cache_key(), baseline_exp.cache_key()}) == 5
     assert len(baseline_exp.cache_key()) == 6

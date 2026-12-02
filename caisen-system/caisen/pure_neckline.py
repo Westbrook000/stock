@@ -51,6 +51,73 @@ def _pivot_scale_strength(pivot: Pivot) -> float:
         return 0.0
 
 
+def _weighted_median(values: np.ndarray, weights: np.ndarray) -> float:
+    order = np.argsort(values)
+    v_sorted = values[order]
+    w_sorted = weights[order]
+    total_w = float(np.sum(w_sorted))
+    if total_w <= 0:
+        return float(np.median(v_sorted))
+    cum_w = np.cumsum(w_sorted)
+    idx = int(np.searchsorted(cum_w, 0.5 * total_w, side="left"))
+    idx = min(max(idx, 0), len(v_sorted) - 1)
+    return float(v_sorted[idx])
+
+
+def _refit_inlier_line(
+    xs,
+    ys,
+    tols,
+    max_rise: float,
+    max_decline: float,
+    flat_snap_decline: float,
+    tick_size: float,
+    reject_rising_slope: bool = False,
+):
+    n = len(xs)
+    if n < 2:
+        return None
+    ws = [0.0] * n
+    sw = 0.0
+    sx = 0.0
+    sy = 0.0
+    for i in range(n):
+        t = float(tols[i])
+        if t < tick_size:
+            t = tick_size
+        w = 1.0 / (t * t)
+        ws[i] = w
+        sw += w
+        sx += w * float(xs[i])
+        sy += w * float(ys[i])
+    if sw <= 0.0:
+        return None
+    xm = sx / sw
+    ym = sy / sw
+    denom = 0.0
+    num = 0.0
+    for i in range(n):
+        dx = float(xs[i]) - xm
+        w = ws[i]
+        denom += w * dx * dx
+        num += w * dx * (float(ys[i]) - ym)
+    if denom <= 1e-12:
+        return {"slope": 0.0, "intercept": _weighted_median(np.asarray(ys, dtype=float), np.asarray(ws, dtype=float))}
+    slope = num / denom
+    intercept = ym - slope * xm
+    start_v = slope * float(xs[0]) + intercept
+    end_v = slope * float(xs[-1]) + intercept
+    if start_v <= 0.0 or end_v <= 0.0:
+        return None
+    rel_change = (end_v - start_v) / start_v
+    rise_limit = 0.0 if reject_rising_slope else max_rise
+    if rel_change > rise_limit or -rel_change > max_decline:
+        return None
+    if flat_snap_decline > 0.0 and rel_change >= -flat_snap_decline:
+        return {"slope": 0.0, "intercept": _weighted_median(np.asarray(ys, dtype=float), np.asarray(ws, dtype=float))}
+    return {"slope": slope, "intercept": intercept}
+
+
 class PureNecklineTracker:
     """Strictly causal pure-neckline bottom recognizer with zero W/IHS structure rules."""
 
@@ -111,6 +178,11 @@ class PureNecklineTracker:
         self.dual_track_coverage = bool(config.pure_neckline_dual_track_coverage)
         self.max_wick_pierce_bars = int(config.pure_neckline_max_wick_pierce_bars)
         self.max_wick_pierce_atr = float(config.pure_neckline_max_wick_pierce_atr)
+        self.enable_inlier_refit = bool(config.pure_neckline_enable_inlier_refit)
+        self.refit_band_ratio = float(config.pure_neckline_refit_band_ratio)
+        self.flat_snap_decline = float(config.pure_neckline_flat_snap_decline)
+        self.reject_rising_slope = bool(config.pure_neckline_reject_rising_slope)
+        self.refit_require_valid_pair = bool(config.pure_neckline_refit_require_valid_pair)
 
         # Incremental causal prefix extremes
         self.prefix_min_low = np.inf
@@ -122,6 +194,7 @@ class PureNecklineTracker:
         self._dead_pairs = set()
         self._built_candidate_cache = {}
         self._dual_cov_cache = {}
+        self._refit_line_cache = {}
         self._body_top_len = -1
         self._body_top_arr = None
         self.active_candidates = []
@@ -231,7 +304,8 @@ class PureNecklineTracker:
         if start_val <= 0 or end_val <= 0:
             return None
         rel_change = (end_val - start_val) / start_val
-        if rel_change > self.max_rise:
+        rise_limit = 0.0 if self.reject_rising_slope else self.max_rise
+        if rel_change > rise_limit:
             return None
         if rel_change > 0:
             return {"slope": 0.0, "intercept": (start_val + end_val) / 2.0}
@@ -308,6 +382,239 @@ class PureNecklineTracker:
         res = (passed, max_body_excess, pierce_count, float(max_atr_ratio))
         self._dual_cov_cache[ckey] = res
         return res
+
+    def _group_independent_touches(
+        self, pool, base_pos: int, match_offsets: np.ndarray,
+        sub_prices: np.ndarray, sub_body: np.ndarray | None, sub_tol: np.ndarray,
+        deviations: np.ndarray, use_body: np.ndarray | None,
+        slope: float, intercept: float, pair_min_low: dict, atr_arr: np.ndarray,
+    ):
+        grouped = []
+        for off in match_offsets:
+            off_i = int(off)
+            pivot = pool[base_pos + off_i]
+            tol = float(sub_tol[off_i])
+            dev = float(deviations[off_i])
+            t_kind = "body" if (use_body is not None and bool(use_body[off_i])) else "high"
+            m_level = float(sub_body[off_i]) if t_kind == "body" else float(sub_prices[off_i])
+            if grouped:
+                prev = grouped[-1][0]
+                if pivot.index - prev.index < self.min_gap:
+                    continue
+                between_low = pair_min_low.get((prev.index, pivot.index), math.inf)
+                if not math.isfinite(between_low):
+                    continue
+                departure = min(slope * prev.index + intercept, slope * pivot.index + intercept) - between_low
+                prev_atr = atr_arr[prev.confirmed_at] if prev.confirmed_at < len(atr_arr) else math.nan
+                cur_atr = atr_arr[pivot.confirmed_at] if pivot.confirmed_at < len(atr_arr) else math.nan
+                ref_atr = max(
+                    float(prev_atr) if math.isfinite(prev_atr) else 0.0,
+                    float(cur_atr) if math.isfinite(cur_atr) else 0.0,
+                )
+                if ref_atr <= 0 or departure < self.min_departure_atr * ref_atr:
+                    continue
+            grouped.append((pivot, tol, dev, t_kind, m_level))
+        return grouped
+
+    def _register_candidate(
+        self, grouped, line: dict, anchor_mode: str, fit_source: str,
+        current_index: int, date_strings: list, high_arr: np.ndarray, close_arr: np.ndarray,
+        atr_arr: np.ndarray, body_top_arr: np.ndarray | None, tolerances: np.ndarray,
+        pair_min_low: dict, cov_cache, cross_cache, cand_by_sig: dict,
+        min_frozen_index: int = -1, gain_check_against: dict | None = None,
+    ) -> dict | None:
+        if len(grouped) < self.min_tests:
+            return None
+        first_p = grouped[0][0]
+        last_p = grouped[-1][0]
+        first_date = date_strings[first_p.index]
+        last_date = date_strings[last_p.index]
+        touch_span_days = _days_between_str(first_date, last_date)
+        if self.min_touch_span_months > 0:
+            if last_date < _add_calendar_months_str(first_date, self.min_touch_span_months):
+                return None
+        elif touch_span_days < self.min_touch_span_days:
+            return None
+        if touch_span_days <= 0:
+            return None
+
+        if self.interior_pos_min is not None or self.interior_pos_max is not None:
+            lo = 0.0 if self.interior_pos_min is None else self.interior_pos_min
+            hi = 1.0 if self.interior_pos_max is None else self.interior_pos_max
+            interior_positions = [
+                _days_between_str(first_date, date_strings[entry[0].index]) / touch_span_days
+                for entry in grouped[1:-1]
+            ]
+            if not interior_positions or not any(
+                (lo - 1e-9 <= u <= hi + 1e-9)
+                and (u < 1.0 - 1e-9 if hi >= 1.0 - 1e-9 else True)
+                for u in interior_positions
+            ):
+                return None
+
+        slope = float(line["slope"])
+        intercept = float(line["intercept"])
+        frozen_index = max(max(entry[0].confirmed_at for entry in grouped), int(min_frozen_index))
+        residual = float(np.mean([dev / tol for _, tol, dev, _, _ in grouped]))
+
+        if gain_check_against is not None:
+            base_n = len(gain_check_against["tests"])
+            if len(grouped) < base_n:
+                return None
+            if len(grouped) == base_n:
+                new_right_level = slope * last_p.index + intercept
+                base_line = gain_check_against["line"]
+                base_right_level = (
+                    float(base_line["slope"]) * gain_check_against["last_pivot"].index
+                    + float(base_line["intercept"])
+                )
+                if not (
+                    residual < float(gain_check_against["residual"]) * 0.85
+                    and new_right_level <= base_right_level + 1e-9
+                ):
+                    return None
+
+        if self.dual_track_coverage:
+            cov_ok, max_excess, wick_pierce_count, max_wick_atr = self._check_dual_track_coverage(
+                body_top_arr, high_arr, atr_arr, tolerances,
+                slope, intercept, first_p.index, frozen_index,
+            )
+            if not cov_ok:
+                return None
+        else:
+            coverage = _line_coverage_prefixes(
+                high_arr, tolerances, slope, intercept, first_p.index, [frozen_index],
+                cache=cov_cache,
+            )
+            max_excess, _ = coverage[frozen_index]
+            if max_excess > 1e-12:
+                return None
+            wick_pierce_count = 0
+            max_wick_atr = 0.0
+
+        light_tests = [
+            {
+                "pivot_index": int(p.index),
+                "known_index": int(p.confirmed_at),
+            }
+            for p, _, _, _, _ in grouped
+        ]
+        cand_id = "pure-neck-" + "-".join(str(p.index) for p, _, _, _, _ in grouped)
+
+        if frozen_index < current_index - 1:
+            boundary = FrozenBoundary("audit", slope, intercept)
+            first_cross = first_buffered_crossing(
+                close_arr, atr_arr, boundary, frozen_index + 1, current_index - 1,
+                self.tick_size, cross_cache,
+                buffer_multiple=self.breakout_buffer_atr,
+                minimum_ticks=float(self.breakout_min_ticks),
+            )
+            if first_cross is not None:
+                self._remember_consumed_light(
+                    line, light_tests, first_cross, atr_arr,
+                    "prior_buffered_crossing_consumed", cand_id,
+                )
+                return None
+
+        pivot_idx_tuple = tuple(int(p.index) for p, _, _, _, _ in grouped)
+        if self._is_consumed_light(line, pivot_idx_tuple, light_tests, current_index):
+            return None
+        if self.dual_track_coverage:
+            score = (
+                -len(grouped),
+                -touch_span_days,
+                int(wick_pierce_count),
+                residual,
+                -last_p.index,
+                first_p.index,
+            )
+            cache_key = (
+                tuple((int(p.index), float(p.price), int(p.confirmed_at), tk, ml) for p, _, _, tk, ml in grouped),
+                frozen_index, slope, intercept, anchor_mode, fit_source,
+                int(wick_pierce_count), round(float(max_wick_atr), 6),
+            )
+        else:
+            score = (
+                -len(grouped),
+                -touch_span_days,
+                residual,
+                -last_p.index,
+                first_p.index,
+            )
+            cache_key = (
+                tuple((int(p.index), float(p.price), int(p.confirmed_at)) for p, _, _, _, _ in grouped),
+                frozen_index, slope, intercept,
+            )
+        candidate = self._built_candidate_cache.get(cache_key)
+        if candidate is None:
+            span_bars = last_p.index - first_p.index
+            tests = []
+            body_touch_count = 0
+            for pos_t, (pivot, tol, dev, t_kind, m_level) in enumerate(grouped):
+                if t_kind == "body":
+                    body_touch_count += 1
+                adj_dep = []
+                for adj_idx in (pos_t - 1, pos_t):
+                    if 0 <= adj_idx < len(grouped) - 1:
+                        p0, p1 = grouped[adj_idx][0], grouped[adj_idx + 1][0]
+                        b_low = pair_min_low.get((p0.index, p1.index), math.inf)
+                        a0, a1 = atr_arr[p0.confirmed_at], atr_arr[p1.confirmed_at]
+                        ref = max(float(a0) if math.isfinite(a0) else 0.0, float(a1) if math.isfinite(a1) else 0.0)
+                        if math.isfinite(b_low) and ref > 0:
+                            adj_dep.append((min(_at(line, p0.index), _at(line, p1.index)) - b_low) / ref)
+                test_entry = {
+                    "group_id": f"neck-touch-{pivot.index}",
+                    "pair_id": cand_id,
+                    "pivot_index": int(pivot.index),
+                    "pivot_date": date_strings[pivot.index],
+                    "known_index": int(pivot.confirmed_at),
+                    "known_date": date_strings[pivot.confirmed_at],
+                    "pivot_scale": pivot.scale,
+                    "level": float(m_level if self.dual_track_coverage else pivot.price),
+                    "departure_atr": float(min(adj_dep)) if adj_dep else 0.0,
+                    "tolerance": float(tol),
+                    "normalized_residual": float(dev / tol) if tol > 0 else 0.0,
+                    "valid": True,
+                    "source_pivot_indices": [int(pivot.index)],
+                    "line": dict(line),
+                    "independent_test_count": len(grouped),
+                    "test_span_bars": int(span_bars),
+                    "coverage_start_index": int(first_p.index),
+                    "coverage_start_date": date_strings[first_p.index],
+                    "coverage_end_index": int(frozen_index),
+                    "coverage_end_date": date_strings[frozen_index],
+                    "coverage_max_excess": float(max_excess),
+                }
+                if self.dual_track_coverage:
+                    test_entry["touch_price_kind"] = t_kind
+                tests.append(test_entry)
+            candidate = {
+                "candidate_id": cand_id,
+                "line": dict(line),
+                "tests": tests,
+                "_pivot_indices": frozenset(pivot_idx_tuple),
+                "first_pivot": first_p,
+                "last_pivot": last_p,
+                "first_date": date_strings[first_p.index],
+                "last_date": date_strings[last_p.index],
+                "maturity_date": _add_calendar_months_str(date_strings[first_p.index], self.min_duration_months),
+                "frozen_index": int(frozen_index),
+                "frozen_date": date_strings[frozen_index],
+                "touch_span_days": int(touch_span_days),
+                "residual": float(residual),
+                "score": score,
+                "anchor_mode": anchor_mode,
+                "fit_source": fit_source,
+                "wick_pierce_count": int(wick_pierce_count),
+                "max_wick_pierce_atr": float(max_wick_atr),
+                "body_touch_count": int(body_touch_count),
+            }
+            self._built_candidate_cache[cache_key] = candidate
+
+        existing = cand_by_sig.get(pivot_idx_tuple)
+        if existing is None or candidate["score"] < existing["score"]:
+            cand_by_sig[pivot_idx_tuple] = candidate
+        return candidate
 
     def refresh_candidates(self, session, current_index: int):
         """Rebuild eligible pure-neckline candidates when causal pressure highs update."""
@@ -400,6 +707,12 @@ class PureNecklineTracker:
         cand_by_sig = {}
         dead_pairs = self._dead_pairs
         pair_line_cache = self._pair_line_cache
+        refit_line_cache = self._refit_line_cache
+        wide_seen = set() if self.enable_inlier_refit else None
+        refit_seen = set() if self.enable_inlier_refit else None
+        eval_line_seen = set() if self.enable_inlier_refit else None
+        min_span_months = self.min_touch_span_months
+        min_span_days = self.min_touch_span_days
 
         for left_pos in range(pool_count):
             left = pool[left_pos]
@@ -471,208 +784,105 @@ class PureNecklineTracker:
                         use_body = None
                         deviations = np.abs(sub_prices - line_sub)
                     match_offsets = np.flatnonzero(deviations <= sub_tol)
-                    if len(match_offsets) < self.min_tests:
-                        continue
-
-                    grouped = []
-                    for off in match_offsets:
-                        off_i = int(off)
-                        pivot = pool[left_pos + off_i]
-                        tol = float(sub_tol[off_i])
-                        dev = float(deviations[off_i])
-                        t_kind = "body" if (use_body is not None and bool(use_body[off_i])) else "high"
-                        m_level = float(sub_body[off_i]) if t_kind == "body" else float(sub_prices[off_i])
-                        if grouped:
-                            prev = grouped[-1][0]
-                            if pivot.index - prev.index < self.min_gap:
-                                continue
-                            between_low = pair_min_low.get((prev.index, pivot.index), math.inf)
-                            if not math.isfinite(between_low):
-                                continue
-                            departure = min(slope * prev.index + intercept, slope * pivot.index + intercept) - between_low
-                            prev_atr = atr_arr[prev.confirmed_at] if prev.confirmed_at < len(atr_arr) else math.nan
-                            cur_atr = atr_arr[pivot.confirmed_at] if pivot.confirmed_at < len(atr_arr) else math.nan
-                            ref_atr = max(
-                                float(prev_atr) if math.isfinite(prev_atr) else 0.0,
-                                float(cur_atr) if math.isfinite(cur_atr) else 0.0,
+                    pair_cand = None
+                    if len(match_offsets) >= self.min_tests:
+                        first_cand_date = date_strings[int(pool_indices[left_pos + int(match_offsets[0])])]
+                        last_cand_date = date_strings[int(pool_indices[left_pos + int(match_offsets[-1])])]
+                        span_possible = (
+                            last_cand_date >= _add_calendar_months_str(first_cand_date, min_span_months)
+                            if min_span_months > 0
+                            else _days_between_str(first_cand_date, last_cand_date) >= min_span_days
+                        )
+                        if span_possible:
+                            grouped = self._group_independent_touches(
+                                pool, left_pos, match_offsets, sub_prices, sub_body, sub_tol,
+                                deviations, use_body, slope, intercept, pair_min_low, atr_arr,
                             )
-                            if ref_atr <= 0 or departure < self.min_departure_atr * ref_atr:
-                                continue
-                        grouped.append((pivot, tol, dev, t_kind, m_level))
+                            if (len(grouped) >= self.min_tests
+                                    and grouped[0][0].index == left_idx
+                                    and any(entry[0].index == right_idx for entry in grouped)):
+                                pair_cand = self._register_candidate(
+                                    grouped, line, anchor_mode, "pair_direct",
+                                    current_index, date_strings, high_arr, close_arr, atr_arr,
+                                    body_top_arr, tolerances, pair_min_low, cov_cache, cross_cache, cand_by_sig,
+                                )
 
-                    if (len(grouped) < self.min_tests
-                            or grouped[0][0].index != left_idx
-                            or not any(entry[0].index == right_idx for entry in grouped)):
-                        continue
-
-                    first_p = grouped[0][0]
-                    last_p = grouped[-1][0]
-                    first_date = date_strings[first_p.index]
-                    last_date = date_strings[last_p.index]
-                    touch_span_days = _days_between_str(first_date, last_date)
-                    if self.min_touch_span_months > 0:
-                        if last_date < _add_calendar_months_str(first_date, self.min_touch_span_months):
-                            continue
-                    elif touch_span_days < self.min_touch_span_days:
-                        continue
-                    if touch_span_days <= 0:
-                        continue
-
-                    if self.interior_pos_min is not None or self.interior_pos_max is not None:
-                        lo = 0.0 if self.interior_pos_min is None else self.interior_pos_min
-                        hi = 1.0 if self.interior_pos_max is None else self.interior_pos_max
-                        interior_positions = [
-                            _days_between_str(first_date, date_strings[entry[0].index]) / touch_span_days
-                            for entry in grouped[1:-1]
-                        ]
-                        if not interior_positions or not any(
-                            (lo - 1e-9 <= u <= hi + 1e-9)
-                            and (u < 1.0 - 1e-9 if hi >= 1.0 - 1e-9 else True)
-                            for u in interior_positions
-                        ):
-                            continue
-
-                    frozen_index = max(entry[0].confirmed_at for entry in grouped)
-                    if self.dual_track_coverage:
-                        cov_ok, max_excess, wick_pierce_count, max_wick_atr = self._check_dual_track_coverage(
-                            body_top_arr, high_arr, atr_arr, tolerances,
-                            slope, intercept, first_p.index, frozen_index,
-                        )
-                        if not cov_ok:
-                            continue
-                    else:
-                        coverage = _line_coverage_prefixes(
-                            high_arr, tolerances, slope, intercept, first_p.index, [frozen_index],
-                            cache=cov_cache,
-                        )
-                        max_excess, _ = coverage[frozen_index]
-                        if max_excess > 1e-12:
-                            continue
-                        wick_pierce_count = 0
-                        max_wick_atr = 0.0
-
-                    light_tests = [
-                        {
-                            "pivot_index": int(p.index),
-                            "known_index": int(p.confirmed_at),
-                        }
-                        for p, _, _, _, _ in grouped
-                    ]
-                    cand_id = "pure-neck-" + "-".join(str(p.index) for p, _, _, _, _ in grouped)
-
-                    if frozen_index < current_index - 1:
-                        boundary = FrozenBoundary("audit", slope, intercept)
-                        first_cross = first_buffered_crossing(
-                            close_arr, atr_arr, boundary, frozen_index + 1, current_index - 1,
-                            self.tick_size, cross_cache,
-                            buffer_multiple=self.breakout_buffer_atr,
-                            minimum_ticks=float(self.breakout_min_ticks),
-                        )
-                        if first_cross is not None:
-                            self._remember_consumed_light(
-                                line, light_tests, first_cross, atr_arr,
-                                "prior_buffered_crossing_consumed", cand_id,
+                    if self.enable_inlier_refit and (not self.refit_require_valid_pair or pair_cand is not None):
+                        wide_offsets = np.flatnonzero(deviations <= self.refit_band_ratio * sub_tol)
+                        if len(wide_offsets) >= self.min_tests:
+                            w_first_d = date_strings[int(pool_indices[left_pos + int(wide_offsets[0])])]
+                            w_last_d = date_strings[int(pool_indices[left_pos + int(wide_offsets[-1])])]
+                            w_span_ok = (
+                                w_last_d >= _add_calendar_months_str(w_first_d, min_span_months)
+                                if min_span_months > 0
+                                else _days_between_str(w_first_d, w_last_d) >= min_span_days
                             )
-                            continue
-
-                    pivot_idx_tuple = tuple(int(p.index) for p, _, _, _, _ in grouped)
-                    if self._is_consumed_light(line, pivot_idx_tuple, light_tests, current_index):
-                        continue
-
-                    residual = float(np.mean([dev / tol for _, tol, dev, _, _ in grouped]))
-                    if self.dual_track_coverage:
-                        score = (
-                            -len(grouped),
-                            -touch_span_days,
-                            int(wick_pierce_count),
-                            residual,
-                            -last_p.index,
-                            first_p.index,
-                        )
-                        cache_key = (
-                            tuple((int(p.index), float(p.price), int(p.confirmed_at), tk, ml) for p, _, _, tk, ml in grouped),
-                            frozen_index, slope, intercept, anchor_mode, int(wick_pierce_count), round(float(max_wick_atr), 6),
-                        )
-                    else:
-                        score = (
-                            -len(grouped),
-                            -touch_span_days,
-                            residual,
-                            -last_p.index,
-                            first_p.index,
-                        )
-                        cache_key = (
-                            tuple((int(p.index), float(p.price), int(p.confirmed_at)) for p, _, _, _, _ in grouped),
-                            frozen_index, slope, intercept,
-                        )
-                    candidate = self._built_candidate_cache.get(cache_key)
-                    if candidate is None:
-                        span_bars = last_p.index - first_p.index
-                        tests = []
-                        body_touch_count = 0
-                        for pos_t, (pivot, tol, dev, t_kind, m_level) in enumerate(grouped):
-                            if t_kind == "body":
-                                body_touch_count += 1
-                            adj_dep = []
-                            for adj_idx in (pos_t - 1, pos_t):
-                                if 0 <= adj_idx < len(grouped) - 1:
-                                    p0, p1 = grouped[adj_idx][0], grouped[adj_idx + 1][0]
-                                    b_low = pair_min_low.get((p0.index, p1.index), math.inf)
-                                    a0, a1 = atr_arr[p0.confirmed_at], atr_arr[p1.confirmed_at]
-                                    ref = max(float(a0) if math.isfinite(a0) else 0.0, float(a1) if math.isfinite(a1) else 0.0)
-                                    if math.isfinite(b_low) and ref > 0:
-                                        adj_dep.append((min(_at(line, p0.index), _at(line, p1.index)) - b_low) / ref)
-                            test_entry = {
-                                "group_id": f"neck-touch-{pivot.index}",
-                                "pair_id": cand_id,
-                                "pivot_index": int(pivot.index),
-                                "pivot_date": date_strings[pivot.index],
-                                "known_index": int(pivot.confirmed_at),
-                                "known_date": date_strings[pivot.confirmed_at],
-                                "pivot_scale": pivot.scale,
-                                "level": float(m_level if self.dual_track_coverage else pivot.price),
-                                "departure_atr": float(min(adj_dep)) if adj_dep else 0.0,
-                                "tolerance": float(tol),
-                                "normalized_residual": float(dev / tol) if tol > 0 else 0.0,
-                                "valid": True,
-                                "source_pivot_indices": [int(pivot.index)],
-                                "line": dict(line),
-                                "independent_test_count": len(grouped),
-                                "test_span_bars": int(span_bars),
-                                "coverage_start_index": int(first_p.index),
-                                "coverage_start_date": date_strings[first_p.index],
-                                "coverage_end_index": int(frozen_index),
-                                "coverage_end_date": date_strings[frozen_index],
-                                "coverage_max_excess": float(max_excess),
-                            }
-                            if self.dual_track_coverage:
-                                test_entry["touch_price_kind"] = t_kind
-                            tests.append(test_entry)
-                        candidate = {
-                            "candidate_id": cand_id,
-                            "line": dict(line),
-                            "tests": tests,
-                            "_pivot_indices": frozenset(pivot_idx_tuple),
-                            "first_pivot": first_p,
-                            "last_pivot": last_p,
-                            "first_date": date_strings[first_p.index],
-                            "last_date": date_strings[last_p.index],
-                            "maturity_date": _add_calendar_months_str(date_strings[first_p.index], self.min_duration_months),
-                            "frozen_index": int(frozen_index),
-                            "frozen_date": date_strings[frozen_index],
-                            "touch_span_days": int(touch_span_days),
-                            "residual": float(residual),
-                            "score": score,
-                            "anchor_mode": anchor_mode,
-                            "wick_pierce_count": int(wick_pierce_count),
-                            "max_wick_pierce_atr": float(max_wick_atr),
-                            "body_touch_count": int(body_touch_count),
-                        }
-                        self._built_candidate_cache[cache_key] = candidate
-
-                    existing = cand_by_sig.get(pivot_idx_tuple)
-                    if existing is None or candidate["score"] < existing["score"]:
-                        cand_by_sig[pivot_idx_tuple] = candidate
+                            if not w_span_ok:
+                                continue
+                            if not self.refit_require_valid_pair:
+                                w_off_key = (left_pos, anchor_mode, wide_offsets.tobytes())
+                                if w_off_key in wide_seen:
+                                    continue
+                                wide_seen.add(w_off_key)
+                            wide_grouped = self._group_independent_touches(
+                                pool, left_pos, wide_offsets, sub_prices, sub_body, sub_tol,
+                                deviations, use_body, slope, intercept, pair_min_low, atr_arr,
+                            )
+                            if len(wide_grouped) >= self.min_tests:
+                                w_xs = tuple(int(entry[0].index) for entry in wide_grouped)
+                                w_ys = tuple(float(entry[4]) for entry in wide_grouped)
+                                r_key = (w_xs, w_ys)
+                                if self.refit_require_valid_pair or r_key not in refit_seen:
+                                    if not self.refit_require_valid_pair:
+                                        refit_seen.add(r_key)
+                                    refit_line = refit_line_cache.get(r_key)
+                                    if refit_line is None and r_key not in refit_line_cache:
+                                        w_tols = tuple(float(entry[1]) for entry in wide_grouped)
+                                        refit_line = _refit_inlier_line(
+                                            w_xs, w_ys, w_tols,
+                                            self.max_rise, self.max_decline, self.flat_snap_decline,
+                                            self.tick_size, reject_rising_slope=self.reject_rising_slope,
+                                        )
+                                        refit_line_cache[r_key] = refit_line
+                                    if refit_line is not None:
+                                        r_slope = float(refit_line["slope"])
+                                        r_int = float(refit_line["intercept"])
+                                        if not self.refit_require_valid_pair:
+                                            e_key = (left_pos, anchor_mode, round(r_slope, 8), round(r_int, 6))
+                                            if e_key in eval_line_seen:
+                                                continue
+                                            eval_line_seen.add(e_key)
+                                        r_line_sub = r_slope * sub_indices + r_int
+                                        if self.dual_track_coverage:
+                                            r_dh = np.abs(sub_prices - r_line_sub)
+                                            r_db = np.abs(sub_body - r_line_sub)
+                                            r_ub = r_db < r_dh
+                                            r_dev = np.where(r_ub, r_db, r_dh)
+                                        else:
+                                            r_ub = None
+                                            r_dev = np.abs(sub_prices - r_line_sub)
+                                        r_offsets = np.flatnonzero(r_dev <= sub_tol)
+                                        if len(r_offsets) >= self.min_tests:
+                                            r_first_d = date_strings[int(pool_indices[left_pos + int(r_offsets[0])])]
+                                            r_last_d = date_strings[int(pool_indices[left_pos + int(r_offsets[-1])])]
+                                            r_span_ok = (
+                                                r_last_d >= _add_calendar_months_str(r_first_d, min_span_months)
+                                                if min_span_months > 0
+                                                else _days_between_str(r_first_d, r_last_d) >= min_span_days
+                                            )
+                                            if r_span_ok:
+                                                r_grouped = self._group_independent_touches(
+                                                    pool, left_pos, r_offsets, sub_prices, sub_body, sub_tol,
+                                                    r_dev, r_ub, r_slope, r_int, pair_min_low, atr_arr,
+                                                )
+                                                wide_frozen = max(entry[0].confirmed_at for entry in wide_grouped)
+                                                self._register_candidate(
+                                                    r_grouped, refit_line, anchor_mode, "inlier_refit",
+                                                    current_index, date_strings, high_arr, close_arr, atr_arr,
+                                                    body_top_arr, tolerances, pair_min_low, cov_cache, cross_cache, cand_by_sig,
+                                                    min_frozen_index=wide_frozen,
+                                                    gain_check_against=(pair_cand if self.refit_require_valid_pair else None),
+                                                )
 
         self.active_candidates = sorted(cand_by_sig.values(), key=lambda c: c["score"])
 
@@ -946,6 +1156,7 @@ class PureNecklineTracker:
             "overall_maturity_enforced": bool(self.enforce_overall_maturity),
             "dual_track_coverage": bool(self.dual_track_coverage),
             "anchor_mode": str(candidate.get("anchor_mode", "high")),
+            "fit_source": str(candidate.get("fit_source", "pair_direct")),
             "wick_pierce_count": int(candidate.get("wick_pierce_count", 0)),
             "max_wick_pierce_atr": round(float(candidate.get("max_wick_pierce_atr", 0.0)), 4),
             "body_touch_count": int(candidate.get("body_touch_count", 0)),
@@ -971,6 +1182,7 @@ class PureNecklineTracker:
             "selected_candidate_id": candidate["candidate_id"],
             "selected_line": dict(line),
             "anchor_mode": str(candidate.get("anchor_mode", "high")),
+            "fit_source": str(candidate.get("fit_source", "pair_direct")),
             "line_frozen_at": candidate["frozen_date"],
             "structure_known_at": candidate["frozen_date"],
             "freeze_date": candidate["frozen_date"],

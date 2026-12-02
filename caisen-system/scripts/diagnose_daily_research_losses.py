@@ -349,8 +349,10 @@ def analyze_directory(research_dir: Path):
             pure_right_half_cnt = "unknown"
             pure_anchor_mode = "unknown"
             pure_wick_pierce_bucket = "unknown"
+            pure_fit_source = "unknown"
             if pattern_type == "pure_neckline_bottom":
                 pure_anchor_mode = str(td.get("anchor_mode") or ns.get("anchor_mode") or "high")
+                pure_fit_source = str(td.get("fit_source") or ns.get("fit_source") or "pair_direct")
                 wp_cnt = td.get("wick_pierce_count")
                 if wp_cnt is not None:
                     wp_i = int(wp_cnt)
@@ -549,6 +551,7 @@ def analyze_directory(research_dir: Path):
                 "pure_right_half_cnt": pure_right_half_cnt,
                 "pure_anchor_mode": pure_anchor_mode,
                 "pure_wick_pierce_bucket": pure_wick_pierce_bucket,
+                "pure_fit_source": pure_fit_source,
                 "closed_below_neckline_on_stop": closed_below_neckline_before_or_on_stop,
                 "max_single_day_drop_pct": max_single_day_drop_pct,
             })
@@ -772,6 +775,11 @@ def analyze_directory(research_dir: Path):
             lambda r: str(r["pure_wick_pierce_bucket"] or "unknown"),
             ["0", "1", "2", ">=3", "unknown"],
         ),
+        "pure_neckline_by_fit_source": _group_by(
+            pure_records,
+            lambda r: str(r["pure_fit_source"] or "unknown"),
+            ["pair_direct", "inlier_refit", "horizontal_kde", "unknown"],
+        ),
         "signal_competition_counts": dict(signal_competition_counts),
         "by_entry_year": _group_by(records, lambda r: r["entry_year"]),
         "stop_loss_autopsy": stop_autopsy,
@@ -846,6 +854,7 @@ def _render_markdown(diag):
         ("纯颈线专项: 后半段 (>=50%) 独立触点数", "pure_neckline_by_right_half_cnt"),
         ("纯颈线专项: 锚定轨道 (high vs body)", "pure_neckline_by_anchor_mode"),
         ("纯颈线专项: 形成期上影毛刺根数", "pure_neckline_by_wick_pierce"),
+        ("纯颈线专项: 拟合来源 (pair_direct vs inlier_refit vs horizontal_kde)", "pure_neckline_by_fit_source"),
         ("按入场年份", "by_entry_year"),
     ):
         sections.append(_md_table(title, diag[key]))

@@ -310,6 +310,7 @@ def _pure_diag_slice(diag: dict) -> dict:
         "pure_neckline_by_right_half_cnt": diag.get("pure_neckline_by_right_half_cnt"),
         "pure_neckline_by_anchor_mode": diag.get("pure_neckline_by_anchor_mode"),
         "pure_neckline_by_wick_pierce": diag.get("pure_neckline_by_wick_pierce"),
+        "pure_neckline_by_fit_source": diag.get("pure_neckline_by_fit_source"),
     }
 
 
@@ -453,6 +454,7 @@ def _render_three_way_markdown(rep, mid_label="纯颈线 v1", new_label="纯颈�
         (f"{new_label} 后半段 (>=50%) 独立触点数", "pure_neckline_by_right_half_cnt"),
         (f"{new_label} 锚定轨道 (high vs body)", "pure_neckline_by_anchor_mode"),
         (f"{new_label} 形成期上影毛刺根数", "pure_neckline_by_wick_pierce"),
+        (f"{new_label} 拟合来源 (pair_direct vs inlier_refit vs horizontal_kde)", "pure_neckline_by_fit_source"),
         (f"{new_label} 相对高度分布", "by_relative_height"),
     ):
         mapping = rep["pure_v2_diag_highlights"].get(key) or {}

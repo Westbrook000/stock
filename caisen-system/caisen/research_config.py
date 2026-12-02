@@ -40,6 +40,11 @@ class RecognitionExperimentConfig:
     pure_neckline_dual_track_coverage: bool = False
     pure_neckline_max_wick_pierce_bars: int = 0
     pure_neckline_max_wick_pierce_atr: float = 0.0
+    pure_neckline_enable_inlier_refit: bool = False
+    pure_neckline_refit_band_ratio: float = 1.5
+    pure_neckline_flat_snap_decline: float = 0.02
+    pure_neckline_reject_rising_slope: bool = False
+    pure_neckline_refit_require_valid_pair: bool = False
 
     def __post_init__(self):
         if not self.experiment_id:
@@ -87,6 +92,16 @@ class RecognitionExperimentConfig:
             raise ValueError("pure_neckline_max_wick_pierce_bars must be >= 0")
         if float(self.pure_neckline_max_wick_pierce_atr) < 0.0:
             raise ValueError("pure_neckline_max_wick_pierce_atr must be >= 0")
+        if not isinstance(self.pure_neckline_enable_inlier_refit, bool):
+            raise TypeError("pure_neckline_enable_inlier_refit must be bool")
+        if float(self.pure_neckline_refit_band_ratio) < 1.0:
+            raise ValueError("pure_neckline_refit_band_ratio must be >= 1.0")
+        if not 0.0 <= float(self.pure_neckline_flat_snap_decline) <= float(self.pure_neckline_max_decline):
+            raise ValueError("pure_neckline_flat_snap_decline must be in [0, max_decline]")
+        if not isinstance(self.pure_neckline_reject_rising_slope, bool):
+            raise TypeError("pure_neckline_reject_rising_slope must be bool")
+        if not isinstance(self.pure_neckline_refit_require_valid_pair, bool):
+            raise TypeError("pure_neckline_refit_require_valid_pair must be bool")
 
     def cache_key(self):
         base = (
@@ -134,6 +149,19 @@ class RecognitionExperimentConfig:
                 int(self.pure_neckline_max_wick_pierce_bars),
                 float(self.pure_neckline_max_wick_pierce_atr),
             )
+        if self.pure_neckline_enable_inlier_refit:
+            key = key + (
+                "pure_neckline_v4_refit",
+                bool(self.pure_neckline_enable_inlier_refit),
+                float(self.pure_neckline_refit_band_ratio),
+                float(self.pure_neckline_flat_snap_decline),
+            )
+        if self.pure_neckline_reject_rising_slope or self.pure_neckline_refit_require_valid_pair:
+            key = key + (
+                "pure_neckline_v4_refined",
+                bool(self.pure_neckline_reject_rising_slope),
+                bool(self.pure_neckline_refit_require_valid_pair),
+            )
         return key
 
 
@@ -175,17 +203,46 @@ def pure_neckline_bottom_v3_dual_track_experiment() -> RecognitionExperimentConf
     )
 
 
+def pure_neckline_bottom_v4_refit_experiment() -> RecognitionExperimentConfig:
+    """Pure-neckline bottom v4: v3 dual-track + gated WLS inlier refit without forced flattening."""
+    return RecognitionExperimentConfig(
+        experiment_id="pure_neckline_bottom_v4_refit",
+        pure_neckline_mode=True,
+        pure_neckline_min_touch_span_months=6,
+        pure_neckline_enforce_overall_maturity=False,
+        pure_neckline_interior_pos_min=0.50,
+        pure_neckline_interior_pos_max=1.0,
+        pure_neckline_dual_track_coverage=True,
+        pure_neckline_max_wick_pierce_bars=2,
+        pure_neckline_max_wick_pierce_atr=1.5,
+        pure_neckline_enable_inlier_refit=True,
+        pure_neckline_refit_band_ratio=1.5,
+        pure_neckline_flat_snap_decline=0.0,
+        pure_neckline_reject_rising_slope=True,
+        pure_neckline_refit_require_valid_pair=True,
+    )
+
+
+def pure_neckline_bottom_v4_refit_kde_experiment() -> RecognitionExperimentConfig:
+    """Backward-compatible alias for pure_neckline_bottom_v4_refit_experiment."""
+    return pure_neckline_bottom_v4_refit_experiment()
+
+
 def resolve_named_experiment(name: Optional[str]) -> Optional[RecognitionExperimentConfig]:
     """Resolve a named CLI/research recognition experiment profile."""
     if name is None or str(name).strip() == "":
         return None
     normalized = str(name).strip().lower()
+    if normalized == "baseline":
+        return None
     if normalized == "pure_neckline_bottom_v1":
         return pure_neckline_bottom_experiment()
     if normalized == "pure_neckline_bottom_v2":
         return pure_neckline_bottom_v2_experiment()
     if normalized == "pure_neckline_bottom_v3_dual_track":
         return pure_neckline_bottom_v3_dual_track_experiment()
+    if normalized in {"pure_neckline_bottom_v4_refit", "pure_neckline_bottom_v4", "pure_neckline_bottom_v4_refit_kde"}:
+        return pure_neckline_bottom_v4_refit_experiment()
     raise ValueError(f"unknown recognition experiment: {name}")
 
 
@@ -229,6 +286,11 @@ def recognition_context_snapshot():
             "dual_track_coverage": bool(config.pure_neckline_dual_track_coverage),
             "max_wick_pierce_bars": int(config.pure_neckline_max_wick_pierce_bars),
             "max_wick_pierce_atr": float(config.pure_neckline_max_wick_pierce_atr),
+            "enable_inlier_refit": bool(config.pure_neckline_enable_inlier_refit),
+            "refit_band_ratio": float(config.pure_neckline_refit_band_ratio),
+            "flat_snap_decline": float(config.pure_neckline_flat_snap_decline),
+            "reject_rising_slope": bool(config.pure_neckline_reject_rising_slope),
+            "refit_require_valid_pair": bool(config.pure_neckline_refit_require_valid_pair),
         }
     return {"recognition_experiment": payload}
 

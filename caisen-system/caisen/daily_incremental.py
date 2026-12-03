@@ -2344,6 +2344,11 @@ def recognize_daily_history(bars, code, kind, trade_start=None, progress_callbac
         remember_pattern(deepcopy(pattern))
     for pattern in session.retired_patterns.values():
         remember_pattern(deepcopy(pattern))
+    if session.pure_neckline_tracker is not None:
+        for pattern in session.pure_neckline_tracker.confirmed_patterns:
+            remember_pattern(deepcopy(pattern))
+        for pattern in session.pure_neckline_tracker.export_forming_patterns(session):
+            remember_pattern(deepcopy(pattern))
     for event in session.emitted_events:
         for payload in event.get("patterns", [event.get("pattern")]):
             if payload:

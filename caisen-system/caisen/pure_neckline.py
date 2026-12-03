@@ -1162,12 +1162,15 @@ class PureNecklineTracker:
             "body_touch_count": int(candidate.get("body_touch_count", 0)),
         }
         main_structure = {
+            "role": "main",
             "family": "pure_neckline_bottom",
+            "scale": "10y" if self.weekly else "5y",
             "pivot_scale": "pure_neckline",
             "first_trough_date": candidate["first_date"],
             "latest_anchor_date": candidate["last_date"],
             "structure_end_date": current_date,
             "support_lower": info["base_low"],
+            "support_upper": info["level"],
             "neckline_effective_start": candidate["first_date"],
             "neckline_independent_test_count": len(tests),
             "neckline": dict(line),
@@ -1187,6 +1190,11 @@ class PureNecklineTracker:
             "structure_known_at": candidate["frozen_date"],
             "freeze_date": candidate["frozen_date"],
             "effective_start_date": candidate["first_date"],
+            "coverage": {
+                "start_index": int(first_p.index),
+                "end_index": int(candidate["frozen_index"]),
+                "end_date": candidate["frozen_date"],
+            },
             "independent_tests": tests,
             "decline_check": decline_check,
             "neckline_relative_height": neckline_rel_height,
@@ -1243,3 +1251,252 @@ class PureNecklineTracker:
             confirmation_date=current_date,
             source_rule_version=SOURCE_RULE_VERSION,
         )
+
+    def export_forming_patterns(self, session) -> list[Pattern]:
+        """Export the highest-ranked active forming pure-neckline candidate at scan end for WATCH."""
+        last_idx = len(session.bars) - 1
+        if last_idx < 2 or not self.active_candidates:
+            return []
+
+        date_strings = session.date_strings
+        current_date = date_strings[last_idx]
+        close_arr = session.close_values
+        high_arr = session.high_values
+        low_arr = session.low_values
+        close_last = float(close_arr[last_idx])
+        if not np.isfinite(close_last):
+            return []
+
+        for candidate in self.active_candidates:
+            last_touch_age = _days_between_str(candidate["last_date"], current_date)
+            if last_touch_age > self.max_last_touch_age_days:
+                continue
+            if candidate["frozen_index"] > last_idx:
+                continue
+            if self._is_consumed(candidate, last_idx):
+                continue
+
+            line = candidate["line"]
+            first_p = candidate["first_pivot"]
+            last_p = candidate["last_pivot"]
+            first_idx = int(first_p.index)
+            start_level = float(_at(line, first_idx))
+            level = float(_at(line, last_idx))
+            if start_level <= 0 or level <= 0:
+                continue
+            decline = (start_level - level) / start_level
+            if decline > self.max_decline + 1e-12:
+                continue
+            if close_last >= level:
+                continue
+
+            range_low = min(self.prefix_min_low, float(self.prior_price_context.get("low", np.inf)))
+            range_high = max(self.prefix_max_high, float(self.prior_price_context.get("high", -np.inf)))
+            pos_ratio = (
+                (level - range_low) / (range_high - range_low)
+                if np.isfinite(range_low) and np.isfinite(range_high) and range_high > range_low
+                else np.inf
+            )
+            position_pass = bool(0.0 <= pos_ratio <= self.max_history_position + 1e-12)
+
+            first_date = candidate["first_date"]
+            pre_cutoff = _subtract_calendar_years_str(first_date, self.pre_drawdown_years)
+            lo_bound = bisect_left(date_strings, pre_cutoff)
+            hi_bound = min(last_idx, bisect_left(date_strings, first_date))
+            local_pre_high = -np.inf
+            if lo_bound < hi_bound:
+                high_slice = np.asarray(high_arr[lo_bound:hi_bound], dtype=float)
+                finite_h = high_slice[np.isfinite(high_slice)]
+                if len(finite_h):
+                    local_pre_high = float(np.max(finite_h))
+            ctx_pre_high = float(self.prior_price_context.get("two_year_high", {}).get(first_date, -np.inf))
+            pre_high = max(local_pre_high, ctx_pre_high)
+            if not np.isfinite(pre_high) or pre_high <= 0:
+                pre_high = None
+                pre_drawdown = None
+            else:
+                pre_drawdown = (pre_high - level) / pre_high
+            drawdown_pass = bool(pre_drawdown is not None and pre_drawdown >= self.min_pre_drawdown - 1e-12)
+            if not (position_pass or drawdown_pass):
+                continue
+
+            low_seg = np.asarray(low_arr[first_idx:last_idx + 1], dtype=float)
+            valid_low_offsets = np.flatnonzero(np.isfinite(low_seg))
+            if not len(valid_low_offsets):
+                continue
+            rel_min_off = int(valid_low_offsets[int(np.argmin(low_seg[valid_low_offsets]))])
+            base_low_idx = first_idx + rel_min_off
+            base_low = float(low_seg[rel_min_off])
+            if not np.isfinite(base_low) or base_low <= 0:
+                continue
+            rel_height = (level - base_low) / base_low
+            if not (self.min_relative_height - 1e-12 <= rel_height <= self.max_relative_height + 1e-12):
+                continue
+
+            tests = deepcopy(candidate["tests"])
+            height = max(0.0, level - base_low)
+            first_target = float(level + height)
+            second_target = float(level + 2.0 * height)
+            targets = [first_target, second_target] if first_target > 0 and second_target > 0 else []
+
+            touch_dates = [t["pivot_date"] for t in tests]
+            gaps = [max(0, _days_between_str(a, b)) for a, b in zip(touch_dates, touch_dates[1:])]
+            touch_span_days = max(1, int(candidate["touch_span_days"]))
+            total_duration_days = _days_between_str(first_date, current_date)
+            mid_date = _mid_date_str(first_date, current_date)
+            has_first_half = any(d <= mid_date for d in touch_dates)
+            has_second_half = any(d > mid_date for d in touch_dates)
+            interior_positions = [
+                round(_days_between_str(first_date, d) / touch_span_days, 4)
+                for d in touch_dates[1:-1]
+            ]
+            right_half_touch_count = sum(
+                1 for d in touch_dates
+                if _days_between_str(first_date, d) / touch_span_days >= 0.50 - 1e-9
+            )
+            trigger_source = (
+                "both" if position_pass and drawdown_pass
+                else ("position_only" if position_pass else "drawdown_only")
+            )
+
+            key_points = {}
+            for idx_num, test in enumerate(tests, start=1):
+                key_points[f"pivot_{idx_num}_index"] = int(test["pivot_index"])
+                key_points[f"pivot_{idx_num}_date"] = test["pivot_date"]
+                key_points[f"pivot_{idx_num}"] = float(test["level"])
+                key_points[f"pivot_{idx_num}_kind"] = "high"
+            key_points.update({
+                "base_low_index": int(base_low_idx),
+                "base_low_date": date_strings[base_low_idx],
+                "base_low": base_low,
+                "first_trough_index": int(first_p.index),
+                "latest_anchor_index": int(last_p.index),
+                "pivot_scale": "pure_neckline",
+            })
+
+            pattern_id = f"{self.code}:pure_neckline_bottom:{first_p.index}-{last_p.index}:forming"
+            main_structure = {
+                "role": "main",
+                "family": "pure_neckline_bottom",
+                "scale": "10y" if self.weekly else "5y",
+                "pivot_scale": "pure_neckline",
+                "first_trough_date": first_date,
+                "latest_anchor_date": candidate["last_date"],
+                "structure_end_date": current_date,
+                "support_lower": base_low,
+                "support_upper": level,
+                "neckline_effective_start": first_date,
+                "neckline_independent_test_count": len(tests),
+                "neckline": dict(line),
+                "signal_eligible": False,
+                "eligibility_reason": "awaiting_fresh_neckline_breakout",
+                "observed_date": current_date,
+                "structure_known_at": candidate["frozen_date"],
+                "frozen_at": candidate["frozen_date"],
+                "frozen_at_index": candidate["frozen_index"],
+            }
+            neckline_selection = {
+                "selected_candidate_id": candidate["candidate_id"],
+                "selected_line": dict(line),
+                "anchor_mode": str(candidate.get("anchor_mode", "high")),
+                "fit_source": str(candidate.get("fit_source", "pair_direct")),
+                "line_frozen_at": candidate["frozen_date"],
+                "structure_known_at": candidate["frozen_date"],
+                "freeze_date": candidate["frozen_date"],
+                "effective_start_date": first_date,
+                "coverage": {
+                    "start_index": int(first_p.index),
+                    "end_index": int(candidate["frozen_index"]),
+                    "end_date": candidate["frozen_date"],
+                },
+                "independent_tests": tests,
+                "decline_check": {
+                    "passed": True,
+                    "relative_decline": float(decline),
+                    "maximum_decline": self.max_decline,
+                    "start_index": first_idx,
+                    "end_index": int(last_idx),
+                },
+                "neckline_relative_height": {
+                    "reference_date": current_date,
+                    "base_price": base_low,
+                    "base_kind": "interval_lowest_low",
+                    "minimum_ratio": self.min_relative_height,
+                    "maximum_ratio": self.max_relative_height,
+                    "neckline_price": level,
+                    "relative_height": float(rel_height),
+                    "passed": True,
+                },
+            }
+            low_position = {
+                "passed": True,
+                "scope": "neckline_price_at_observed",
+                "position_pass": position_pass,
+                "drawdown_pass": drawdown_pass,
+                "trigger_source": trigger_source,
+                "history_end": current_date,
+                "range_low": range_low,
+                "range_high": range_high,
+                "position_ratio": float(pos_ratio) if np.isfinite(pos_ratio) else None,
+                "prepattern_high": pre_high,
+                "prepattern_drawdown": float(pre_drawdown) if pre_drawdown is not None else None,
+            }
+            touch_distribution = {
+                "independent_test_count": len(tests),
+                "first_touch_date": first_date,
+                "last_touch_date": candidate["last_date"],
+                "touch_span_days": int(candidate["touch_span_days"]),
+                "last_touch_age_days": int(last_touch_age),
+                "total_duration_days": int(total_duration_days),
+                "max_touch_gap_ratio": round(max(gaps) / touch_span_days, 4) if gaps else 1.0,
+                "half_split_covered": bool(has_first_half and has_second_half),
+                "interior_touch_positions": interior_positions,
+                "right_half_touch_count": int(right_half_touch_count),
+                "min_touch_span_months": int(self.min_touch_span_months),
+                "overall_maturity_enforced": bool(self.enforce_overall_maturity),
+                "dual_track_coverage": bool(self.dual_track_coverage),
+                "anchor_mode": str(candidate.get("anchor_mode", "high")),
+                "fit_source": str(candidate.get("fit_source", "pair_direct")),
+                "wick_pierce_count": int(candidate.get("wick_pierce_count", 0)),
+                "max_wick_pierce_atr": round(float(candidate.get("max_wick_pierce_atr", 0.0)), 4),
+                "body_touch_count": int(candidate.get("body_touch_count", 0)),
+            }
+            evidence = [
+                {"code": "main_structure", "value": main_structure},
+                {"code": "main_selection", "value": {
+                    "date": current_date,
+                    "selected": True,
+                    "primary_pattern_id": pattern_id,
+                    "reason": "pure_neckline_active_forming_v1",
+                }},
+                {"code": "neckline_selection", "value": neckline_selection},
+                {"code": "neckline_tests", "value": tests},
+                {"code": "low_position", "value": low_position},
+                {"code": "touch_distribution", "value": touch_distribution},
+                {"code": "targets", "value": {"prices": targets, "available": bool(targets)}},
+                {"code": "recognition_context", "value": deepcopy(self.recognition_context)},
+            ]
+            return [Pattern(
+                pattern_id=pattern_id,
+                code=self.code,
+                kind=self.kind,
+                timeframe=self.timeframe,
+                pattern_type="pure_neckline_bottom",
+                direction="bullish",
+                state="forming",
+                formed_at=first_date,
+                confirmed_at=None,
+                key_points=key_points,
+                neckline=dict(line),
+                invalidation=base_low,
+                targets=targets,
+                evidence=evidence,
+                volume_ratio=None,
+                volume_verified=False,
+                rule_version=self.recognition_context.get("engine_version", "caisen-joint-pattern-session-v10"),
+                data_version=self.recognition_context.get("data_version", "unknown"),
+                last_observed_date=current_date,
+                confirmation_date=None,
+                source_rule_version=SOURCE_RULE_VERSION,
+            )]
+        return []

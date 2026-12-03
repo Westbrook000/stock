@@ -512,3 +512,35 @@ def test_pure_neckline_v4_cache_key_distinct_from_all_prior_versions():
     assert resolve_named_experiment("baseline") is None
     assert len({v1.cache_key(), v2.cache_key(), v3.cache_key(), v4.cache_key(), baseline_exp.cache_key()}) == 5
     assert len(baseline_exp.cache_key()) == 6
+
+
+def test_pure_neckline_v4_market_scan_considers_buy_and_watches_forming(monkeypatch):
+    from caisen import api
+    from caisen.market import InstrumentFile, MarketDataResult
+
+    # 1) Confirmed breakout on the final bar -> CONSIDER_BUY
+    buy_frame = _build_3touch_scenario(num_days=260, touch_indices=(25, 130, 175), breakout_index=205)
+    buy_frame = buy_frame.iloc[:206].copy().reset_index(drop=True)
+    buy_frame["name"] = "纯颈线买点"
+    buy_frame.attrs["quality"] = {"tick_size": 0.01, "lot_size": 100, "category": "stock"}
+    buy_frame.attrs["provenance"] = {"data_version": "fixture-v1"}
+
+    inst_buy = InstrumentFile("600901", "stock", "600901.csv")
+    monkeypatch.setattr(api, "load_daily_bars", lambda item, root: MarketDataResult(item, bars=buy_frame, quality_status="usable"))
+    buy_row, _ = api._analyze_scan_instrument(inst_buy, {"timeframes": ["1d"]})
+    assert buy_row["action"] == "CONSIDER_BUY"
+    assert any(p["pattern_type"] == "pure_neckline_bottom" for p in buy_row["patterns"])
+
+    # 2) Forming pure neckline with latest close just below neckline (within 3 ATR) -> WATCH
+    watch_frame = _build_3touch_scenario(num_days=260, touch_indices=(25, 130, 175), breakout_index=205)
+    watch_frame = watch_frame.iloc[:205].copy().reset_index(drop=True)
+    watch_frame.loc[204, ["open", "high", "low", "close"]] = [12.3, 12.6, 12.2, 12.5]
+    watch_frame["name"] = "纯颈线观察"
+    watch_frame.attrs["quality"] = {"tick_size": 0.01, "lot_size": 100, "category": "stock"}
+    watch_frame.attrs["provenance"] = {"data_version": "fixture-v1"}
+
+    inst_watch = InstrumentFile("600902", "stock", "600902.csv")
+    monkeypatch.setattr(api, "load_daily_bars", lambda item, root: MarketDataResult(item, bars=watch_frame, quality_status="usable"))
+    watch_row, _ = api._analyze_scan_instrument(inst_watch, {"timeframes": ["1d"]})
+    assert watch_row["action"] == "WATCH"
+    assert watch_row["watch"][0]["pattern_type"] == "pure_neckline_bottom"

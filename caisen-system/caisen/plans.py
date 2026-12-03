@@ -7,7 +7,7 @@ from .fixed_backtest import (STOP_FRACTION, STRATEGY_VERSION, TARGET_METHOD,
                              _select_measured_target, _signal_global_index)
 
 BUY_CANDIDATE_PATTERN_TYPES = frozenset({
-    'w_bottom', 'inverse_head_shoulders', 'triangle_bottom', 'bull_flag',
+    'w_bottom', 'inverse_head_shoulders', 'triangle_bottom', 'pure_neckline_bottom', 'bull_flag',
 })
 
 

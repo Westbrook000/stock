@@ -30,6 +30,7 @@ from .fixed_backtest import (STRATEGY_VERSION as FIXED_STRATEGY_VERSION,
                              TARGET_METHOD as FIXED_TARGET_METHOD,
                              _signal_pattern_payloads)
 from .plans import BUY_CANDIDATE_PATTERN_TYPES, build_trade_plan
+from .research_config import production_default_recognition_config, recognition_experiment
 from .structure_boundary import JOINT_LIFECYCLE_SCHEMA_VERSION
 from .store import (connect, create_scan_run, get_scan_run, interrupt_active_scan_runs,
                     import_legacy_scan_jobs, list_scan_runs, query_scan_results, rank_saved_scan_results,
@@ -47,6 +48,7 @@ DISPLAY_DERIVATION_VERSION = "scan_decision_v3_watch_window"
 
 def _scan_version_metadata():
     """Version tags for new scans; RULE_VERSION remains the legacy app label."""
+    cfg = production_default_recognition_config()
     return {"application_rule_version": RULE_VERSION,
             "engine_version": DAILY_ENGINE_VERSION,
             "source_rule_version": DAILY_SOURCE_RULE_VERSION,
@@ -55,6 +57,8 @@ def _scan_version_metadata():
             "strategy_version": FIXED_STRATEGY_VERSION,
             "target_method": FIXED_TARGET_METHOD,
             "display_derivation_version": DISPLAY_DERIVATION_VERSION,
+            "recognition_experiment": cfg.experiment_id,
+            "recognition_config": list(cfg.cache_key()),
             "scan_storage_version": 1}
 
 
@@ -327,39 +331,40 @@ def _analyze_scan_instrument(instrument, params, root=None):
         main_patterns_by_tf={}
         recognition_by_tf={}
         pattern_bars_by_tf={}
-        for tf in requested:
-            if tf == "1d" and not daily_background.empty:
-                window_bars = _recognition_window(daily_background, "1d")
-                pattern_bars_by_tf[tf] = window_bars
-                daily_recognition = recognize_daily_history(
-                    window_bars, code, kind,
-                    tick_size=daily_background.attrs.get("quality", {}).get(
-                        "tick_size", 0.001 if kind == "etf" else 0.01))
-                recognition_by_tf[tf] = daily_recognition
-                daily_patterns = daily_recognition["patterns"]
-                start = params.get("date_from")
-                end = params.get("date_to")
-                main_patterns_by_tf[tf] = [pattern for pattern in daily_patterns
-                                           if (not start or (pattern.confirmation_date or pattern.formed_at) >= start)
-                                           and (not end or (pattern.confirmation_date or pattern.formed_at) <= end)]
-            elif tf == "1w" and not weekly_background.empty:
-                window_bars = _recognition_window(weekly_background, "1w")
-                pattern_bars_by_tf[tf] = window_bars
-                weekly_recognition = recognize_weekly_history(
-                    window_bars, code, kind,
-                    tick_size=daily_background.attrs.get("quality", {}).get(
-                        "tick_size", 0.001 if kind == "etf" else 0.01))
-                recognition_by_tf[tf] = weekly_recognition
-                weekly_patterns = weekly_recognition["patterns"]
-                start = params.get("date_from")
-                end = params.get("date_to")
-                main_patterns_by_tf[tf] = [pattern for pattern in weekly_patterns
-                                           if (not start or (pattern.confirmation_date or pattern.formed_at) >= start)
-                                           and (not end or (pattern.confirmation_date or pattern.formed_at) <= end)]
-            else:
-                pattern_bars_by_tf[tf] = bars_by_tf.get(tf, pd.DataFrame())
-                main_patterns_by_tf[tf] = []
-                recognition_by_tf[tf] = {"patterns": [], "signals": []}
+        with recognition_experiment(production_default_recognition_config()):
+            for tf in requested:
+                if tf == "1d" and not daily_background.empty:
+                    window_bars = _recognition_window(daily_background, "1d")
+                    pattern_bars_by_tf[tf] = window_bars
+                    daily_recognition = recognize_daily_history(
+                        window_bars, code, kind,
+                        tick_size=daily_background.attrs.get("quality", {}).get(
+                            "tick_size", 0.001 if kind == "etf" else 0.01))
+                    recognition_by_tf[tf] = daily_recognition
+                    daily_patterns = daily_recognition["patterns"]
+                    start = params.get("date_from")
+                    end = params.get("date_to")
+                    main_patterns_by_tf[tf] = [pattern for pattern in daily_patterns
+                                               if (not start or (pattern.confirmation_date or pattern.formed_at) >= start)
+                                               and (not end or (pattern.confirmation_date or pattern.formed_at) <= end)]
+                elif tf == "1w" and not weekly_background.empty:
+                    window_bars = _recognition_window(weekly_background, "1w")
+                    pattern_bars_by_tf[tf] = window_bars
+                    weekly_recognition = recognize_weekly_history(
+                        window_bars, code, kind,
+                        tick_size=daily_background.attrs.get("quality", {}).get(
+                            "tick_size", 0.001 if kind == "etf" else 0.01))
+                    recognition_by_tf[tf] = weekly_recognition
+                    weekly_patterns = weekly_recognition["patterns"]
+                    start = params.get("date_from")
+                    end = params.get("date_to")
+                    main_patterns_by_tf[tf] = [pattern for pattern in weekly_patterns
+                                               if (not start or (pattern.confirmation_date or pattern.formed_at) >= start)
+                                               and (not end or (pattern.confirmation_date or pattern.formed_at) <= end)]
+                else:
+                    pattern_bars_by_tf[tf] = bars_by_tf.get(tf, pd.DataFrame())
+                    main_patterns_by_tf[tf] = []
+                    recognition_by_tf[tf] = {"patterns": [], "signals": []}
         patterns_by_tf={tf:current_pattern_snapshot(_supported_main_patterns(main_patterns_by_tf[tf]))
                         for tf in requested}
         decision_patterns_by_tf=_decision_patterns_by_timeframe(patterns_by_tf)
@@ -492,20 +497,21 @@ def analysis(code: str, kind: str = "stock", timeframe: str = "1d", request: Req
     price_by_tf={tf:float(frame.close.iloc[-1]) for tf,frame in bars_by_tf.items() if not frame.empty}
     main_patterns_by_tf={}
     recognition_by_tf={}
-    for tf,frame in pattern_bars_by_tf.items():
-        if tf == "1d" and not daily.empty:
-            recognition_by_tf[tf]=recognize_daily_history(
-                frame, code, kind,
-                tick_size=daily.attrs.get("quality",{}).get("tick_size",0.001 if kind=="etf" else 0.01))
-            main_patterns_by_tf[tf]=recognition_by_tf[tf]["patterns"]
-        elif tf == "1w" and not weekly.empty:
-            recognition_by_tf[tf]=recognize_weekly_history(
-                frame, code, kind,
-                tick_size=daily.attrs.get("quality",{}).get("tick_size",0.001 if kind=="etf" else 0.01))
-            main_patterns_by_tf[tf]=recognition_by_tf[tf]["patterns"]
-        else:
-            main_patterns_by_tf[tf]=[]
-            recognition_by_tf[tf]={"patterns":[],"signals":[]}
+    with recognition_experiment(production_default_recognition_config()):
+        for tf,frame in pattern_bars_by_tf.items():
+            if tf == "1d" and not daily.empty:
+                recognition_by_tf[tf]=recognize_daily_history(
+                    frame, code, kind,
+                    tick_size=daily.attrs.get("quality",{}).get("tick_size",0.001 if kind=="etf" else 0.01))
+                main_patterns_by_tf[tf]=recognition_by_tf[tf]["patterns"]
+            elif tf == "1w" and not weekly.empty:
+                recognition_by_tf[tf]=recognize_weekly_history(
+                    frame, code, kind,
+                    tick_size=daily.attrs.get("quality",{}).get("tick_size",0.001 if kind=="etf" else 0.01))
+                main_patterns_by_tf[tf]=recognition_by_tf[tf]["patterns"]
+            else:
+                main_patterns_by_tf[tf]=[]
+                recognition_by_tf[tf]={"patterns":[],"signals":[]}
     patterns_by_tf={tf:current_pattern_snapshot(_supported_main_patterns(main_patterns_by_tf[tf]))
                     for tf in main_patterns_by_tf}
     decision_patterns_by_tf=_decision_patterns_by_timeframe(patterns_by_tf)
@@ -845,6 +851,7 @@ def _daily_backtest_worker(job_id, params):
             progress_callback=on_progress,recognizer=params["recognizer"],
             execution_mode=params["execution_mode"],
             signal_cache_dir=PROJECT_ROOT/"state"/"signal_cache",
+            recognition_config=production_default_recognition_config(),
             worker_source_override=params["worker_source"])
         for field in ("strategy_version","recognizer_version","engine_version","source_rule_version","versions"):
             if result.get(field) != params.get(field):
@@ -923,10 +930,13 @@ def start_daily_backtest(params: dict):
                 effective = {**effective, "workers": fb_workers, "worker_source": "default_multiprocess_fallback"}
     job_id=uuid.uuid4().hex
     output_dir=PROJECT_ROOT/"state"/"daily_backtests"/job_id
+    default_rec_cfg = production_default_recognition_config()
     normalized={"universe_id":"daily_800_stock_200_etf_v1",
                 "date_to":datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat(),
                 "trade_start":None,"trade_start_policy":"all_history",
                 **effective,
+                "recognition_experiment":default_rec_cfg.experiment_id,
+                "recognition_config":list(default_rec_cfg.cache_key()),
                 "strategy":effective["strategy_version"],
                 "initial_cash_per_symbol":effective["trading_rules"]["initial_cash_per_symbol"],
                 "stop_pct":effective["trading_rules"]["stop_fraction"],

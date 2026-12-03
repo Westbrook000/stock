@@ -9,6 +9,7 @@ from fastapi import HTTPException
 
 def test_daily_backtest_routes_use_fixed_universe_and_persist_report(monkeypatch, tmp_path):
     from caisen import daily_research
+    from caisen.research_config import production_default_recognition_config
     calls = {}
     persisted = []
     report_path = tmp_path / "daily-report.html"
@@ -79,6 +80,7 @@ def test_daily_backtest_routes_use_fixed_universe_and_persist_report(monkeypatch
     assert calls["recognizer"] == "boundary_first"
     assert calls["execution_mode"] == "spawn"
     assert calls["worker_source_override"] == "benchmark-current"
+    assert calls["recognition_config"] == production_default_recognition_config()
     task_params = api._daily_backtest_jobs[job_id]["params"]
     assert task_params["universe_id"] == "daily_800_stock_200_etf_v1"
     assert task_params["strategy"] == daily_research.STRATEGY_VERSION

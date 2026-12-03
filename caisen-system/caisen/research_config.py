@@ -228,6 +228,11 @@ def pure_neckline_bottom_v4_refit_kde_experiment() -> RecognitionExperimentConfi
     return pure_neckline_bottom_v4_refit_experiment()
 
 
+def production_default_recognition_config() -> RecognitionExperimentConfig:
+    """Default recognition configuration used by production backtests and market scans."""
+    return pure_neckline_bottom_v4_refit_experiment()
+
+
 def resolve_named_experiment(name: Optional[str]) -> Optional[RecognitionExperimentConfig]:
     """Resolve a named CLI/research recognition experiment profile."""
     if name is None or str(name).strip() == "":

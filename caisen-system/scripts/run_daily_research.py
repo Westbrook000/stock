@@ -24,7 +24,10 @@ from caisen.daily_research import (  # noqa: E402
     run_daily_research,
 )
 from caisen.market import discover_instruments  # noqa: E402
-from caisen.research_config import resolve_named_experiment  # noqa: E402
+from caisen.research_config import (  # noqa: E402
+    production_default_recognition_config,
+    resolve_named_experiment,
+)
 
 
 UNIVERSE_PATH = REPO / "research" / "universes" / (UNIVERSE_ID + ".json")
@@ -86,7 +89,11 @@ def main():
             print(json.dumps(snapshot, ensure_ascii=False), flush=True)
             last_print[0] = now
 
-    recognition_config = resolve_named_experiment(args.experiment)
+    recognition_config = (
+        production_default_recognition_config()
+        if args.experiment is None
+        else resolve_named_experiment(args.experiment)
+    )
     payload = run_daily_research(args.universe, args.output, date_to=args.date_to,
                                  trade_start=args.trade_start, workers=args.workers,
                                  progress_callback=progress, root=REPO.parent,

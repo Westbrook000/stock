@@ -4,7 +4,7 @@ from caisen.migration import migration_status
 def test_migration_status_covers_every_catalog_pattern_and_marks_legacy_families_unsupported():
     status = migration_status()
     assert status["supported_new_path"] == [
-        "w_bottom", "inverse_head_shoulders", "triangle_bottom", "bull_flag"
+        "w_bottom", "inverse_head_shoulders", "triangle_bottom", "pure_neckline_bottom", "bull_flag"
     ]
     assert set(status["families"]) == {
         "w_bottom", "spring", "bull_flag", "bear_flag", "m_top",

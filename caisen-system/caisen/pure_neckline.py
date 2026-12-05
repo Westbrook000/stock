@@ -316,6 +316,12 @@ def _solve_high_tip_polygon_qp(
     l_max = float(uppers[0])
     r_min = float(lowers[-1])
     r_max = float(uppers[-1])
+    if not (
+        math.isfinite(l_min) and math.isfinite(l_max)
+        and math.isfinite(r_min) and math.isfinite(r_max)
+        and math.isfinite(alpha_min) and math.isfinite(alpha_max)
+    ):
+        return None
     if l_min <= 0.0 or r_min <= 0.0 or l_min > l_max + 1e-12 or r_min > r_max + 1e-12:
         return None
     if l_max < l_min:
@@ -343,7 +349,7 @@ def _solve_high_tip_polygon_qp(
         s_i = 1.0 - t_i
         lo_i = float(lowers[i])
         hi_i = float(uppers[i])
-        if lo_i > hi_i + 1e-12:
+        if not (math.isfinite(lo_i) and math.isfinite(hi_i)) or lo_i > hi_i + 1e-12:
             return None
         poly = _clip_convex_polygon_halfplane(poly, -s_i, -t_i, -lo_i)
         if not poly:
@@ -368,11 +374,11 @@ def _solve_high_tip_polygon_qp(
     for i in range(n):
         t_i = (float(xs[i]) - x0) / span
         s_i = 1.0 - t_i
-        tol = float(tols[i])
-        if tol < tick_size:
-            tol = tick_size
+        tol = max(float(tols[i]), tick_size, 1e-9)
         w = 1.0 / (tol * tol)
         hi_val = float(highs[i])
+        if not (math.isfinite(w) and math.isfinite(hi_val)):
+            return None
         a_coef += w * s_i * s_i
         b_coef += w * s_i * t_i
         c_coef += w * t_i * t_i
@@ -682,7 +688,7 @@ class PureNecklineTracker:
         self, body_top_arr: np.ndarray, high_arr: np.ndarray, atr_arr: np.ndarray,
         tolerances: np.ndarray, slope: float, intercept: float, start_idx: int, end_idx: int,
     ):
-        ckey = (round(float(slope), 10), round(float(intercept), 8), int(start_idx), int(end_idx))
+        ckey = (float(slope), float(intercept), int(start_idx), int(end_idx))
         cached = self._dual_cov_cache.get(ckey)
         if cached is not None:
             return cached
@@ -1331,7 +1337,7 @@ class PureNecklineTracker:
             np.where(np.isfinite(atr_arr), self.max_wick_pierce_atr * atr_arr, 0.0),
         )
         b_top = body_top_arr if body_top_arr is not None else close_arr
-        bar_floor = np.maximum(b_top - tolerances, high_arr - wick_caps)
+        bar_floor = np.fmax(b_top - tolerances, high_arr - wick_caps)
 
         p_body = pool_body if pool_body is not None else pool_prices
         pool_wick_cap = wick_caps[pool_indices]

@@ -1,0 +1,49 @@
+# Caisen Volume-Price Recognition
+
+Canonical domain language for causal pure-neckline bottom recognition, **Supply Corridor** touch matching, formation coverage invariants, and breakout confirmation in the Caisen volume-price system.
+
+## Language
+
+**Pressure Pivot**:
+A causally confirmed swing high produced by the reversal detector (`2 ATR` pressure pool) that serves as a candidate touch location.
+_Avoid_: swing top, raw bar high
+
+**Supply Corridor**:
+The vertical price interval `[body_top, high]` of a **Pressure Pivot** candle, representing the supply absorption zone between candle body top (`max(open, close)`) and intraday high.
+_Avoid_: wick box, shadow range
+
+**Pressure Touch**:
+A **Pressure Pivot** whose **Supply Corridor** expanded by contemporaneous tolerance (`max(2 ticks, 0.5 ATR14)`) is intersected by a candidate neckline, with closer proximity to `high` strictly preferred.
+_Avoid_: anchor hit, line contact
+
+**Independent Touch**:
+A **Pressure Touch** separated from the preceding **Independent Touch** by at least 10 daily sessions (or 2 weekly bars) with an intervening price retreat of at least `1 ATR` below the neckline.
+_Avoid_: test group, rebound count
+
+**Body-Strict Coverage**:
+The formation-period invariant requiring every bar from the first **Independent Touch** through the **Frozen Neckline** date to keep its candle body top at or below the neckline plus tolerance (`body_top <= line + tol`).
+_Avoid_: high coverage, envelope guard
+
+**Wick Piercing Cap**:
+The per-bar upper-shadow ceiling during formation allowing unlimited upper-shadow piercings while rejecting any single bar whose high exceeds the neckline by more than `max(2 ticks, 1.0 ATR14)`.
+_Avoid_: pierce count limit, wick tolerance
+
+**Annualized Neckline Slope**:
+The relative rate of neckline price change per 365 calendar days from the first **Independent Touch**, bounded within `[-25%/year, +5%/year]` alongside a cumulative guardrail of `[-35%, +8%]`, with zero forced flattening.
+_Avoid_: cumulative decline, flat snap
+
+**Max-Touch High-Tip Fit**:
+The global line-selection paradigm that first maximizes **Independent Touch** count across feasible stabbing lines, then uniquely positions the line inside the feasible polygon to minimize weighted distance to each touch's `high` without losing any touch or violating **Body-Strict Coverage** and **Wick Piercing Cap**.
+_Avoid_: pair refit, unconstrained WLS
+
+**Frozen Neckline**:
+A candidate neckline locked on the confirmation bar of its latest supporting **Independent Touch**, after which its slope and intercept never change and only future bars may trigger a **Buffered Breakout**.
+_Avoid_: dynamic neckline, projected trendline
+
+**Buffered Breakout**:
+The first closing price strictly after the **Frozen Neckline** date that exceeds the projected neckline by `max(2 ticks, 1.0 * previous ATR14)`.
+_Avoid_: weak crossing, intraday break
+
+**Consumed Boundary Phase**:
+A **Frozen Neckline** whose first **Buffered Breakout** has already occurred (whether eligible or prematurely rejected), preventing duplicate or retroactive signals on equivalent boundaries.
+_Avoid_: retired line, dead pair

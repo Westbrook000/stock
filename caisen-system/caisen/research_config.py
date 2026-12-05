@@ -45,6 +45,16 @@ class RecognitionExperimentConfig:
     pure_neckline_flat_snap_decline: float = 0.02
     pure_neckline_reject_rising_slope: bool = False
     pure_neckline_refit_require_valid_pair: bool = False
+    pure_neckline_refit_corridor_box: bool = False
+    pure_neckline_refit_corridor_pad_atr_ratio: float = 0.0
+    pure_neckline_pair_mixed_anchors: bool = False
+    pure_neckline_max_touch_mode: bool = False
+    pure_neckline_unlimited_wick_pierce_bars: bool = False
+    pure_neckline_use_annualized_slope: bool = False
+    pure_neckline_max_annual_decline: float = 0.25
+    pure_neckline_max_annual_rise: float = 0.05
+    pure_neckline_max_cumulative_decline: float = 0.35
+    pure_neckline_max_cumulative_rise: float = 0.08
 
     def __post_init__(self):
         if not self.experiment_id:
@@ -102,6 +112,26 @@ class RecognitionExperimentConfig:
             raise TypeError("pure_neckline_reject_rising_slope must be bool")
         if not isinstance(self.pure_neckline_refit_require_valid_pair, bool):
             raise TypeError("pure_neckline_refit_require_valid_pair must be bool")
+        if not isinstance(self.pure_neckline_refit_corridor_box, bool):
+            raise TypeError("pure_neckline_refit_corridor_box must be bool")
+        if float(self.pure_neckline_refit_corridor_pad_atr_ratio) < 0.0:
+            raise ValueError("pure_neckline_refit_corridor_pad_atr_ratio must be >= 0.0")
+        if not isinstance(self.pure_neckline_pair_mixed_anchors, bool):
+            raise TypeError("pure_neckline_pair_mixed_anchors must be bool")
+        if not isinstance(self.pure_neckline_max_touch_mode, bool):
+            raise TypeError("pure_neckline_max_touch_mode must be bool")
+        if not isinstance(self.pure_neckline_unlimited_wick_pierce_bars, bool):
+            raise TypeError("pure_neckline_unlimited_wick_pierce_bars must be bool")
+        if not isinstance(self.pure_neckline_use_annualized_slope, bool):
+            raise TypeError("pure_neckline_use_annualized_slope must be bool")
+        if float(self.pure_neckline_max_annual_decline) < 0.0:
+            raise ValueError("pure_neckline_max_annual_decline must be >= 0.0")
+        if float(self.pure_neckline_max_annual_rise) < 0.0:
+            raise ValueError("pure_neckline_max_annual_rise must be >= 0.0")
+        if not 0.0 <= float(self.pure_neckline_max_cumulative_decline) < 1.0:
+            raise ValueError("pure_neckline_max_cumulative_decline must be in [0, 1)")
+        if float(self.pure_neckline_max_cumulative_rise) < 0.0:
+            raise ValueError("pure_neckline_max_cumulative_rise must be >= 0.0")
 
     def cache_key(self):
         base = (
@@ -161,6 +191,32 @@ class RecognitionExperimentConfig:
                 "pure_neckline_v4_refined",
                 bool(self.pure_neckline_reject_rising_slope),
                 bool(self.pure_neckline_refit_require_valid_pair),
+            )
+        if (
+            self.pure_neckline_refit_corridor_box
+            or self.pure_neckline_pair_mixed_anchors
+            or float(self.pure_neckline_refit_corridor_pad_atr_ratio) != 0.0
+        ):
+            key = key + (
+                "pure_neckline_v5_corridor",
+                bool(self.pure_neckline_refit_corridor_box),
+                float(self.pure_neckline_refit_corridor_pad_atr_ratio),
+                bool(self.pure_neckline_pair_mixed_anchors),
+            )
+        if (
+            self.pure_neckline_max_touch_mode
+            or self.pure_neckline_unlimited_wick_pierce_bars
+            or self.pure_neckline_use_annualized_slope
+        ):
+            key = key + (
+                "pure_neckline_v6_max_touch",
+                bool(self.pure_neckline_max_touch_mode),
+                bool(self.pure_neckline_unlimited_wick_pierce_bars),
+                bool(self.pure_neckline_use_annualized_slope),
+                float(self.pure_neckline_max_annual_decline),
+                float(self.pure_neckline_max_annual_rise),
+                float(self.pure_neckline_max_cumulative_decline),
+                float(self.pure_neckline_max_cumulative_rise),
             )
         return key
 
@@ -228,6 +284,76 @@ def pure_neckline_bottom_v4_refit_kde_experiment() -> RecognitionExperimentConfi
     return pure_neckline_bottom_v4_refit_experiment()
 
 
+def pure_neckline_bottom_v5_corridor_experiment() -> RecognitionExperimentConfig:
+    """Pure-neckline bottom v5 (Option A): v4_refit + pure hard wick-corridor box-constrained WLS."""
+    return RecognitionExperimentConfig(
+        experiment_id="pure_neckline_bottom_v5_corridor",
+        pure_neckline_mode=True,
+        pure_neckline_min_touch_span_months=6,
+        pure_neckline_enforce_overall_maturity=False,
+        pure_neckline_interior_pos_min=0.50,
+        pure_neckline_interior_pos_max=1.0,
+        pure_neckline_dual_track_coverage=True,
+        pure_neckline_max_wick_pierce_bars=2,
+        pure_neckline_max_wick_pierce_atr=1.5,
+        pure_neckline_enable_inlier_refit=True,
+        pure_neckline_refit_band_ratio=1.5,
+        pure_neckline_flat_snap_decline=0.0,
+        pure_neckline_reject_rising_slope=True,
+        pure_neckline_refit_require_valid_pair=True,
+        pure_neckline_refit_corridor_box=True,
+        pure_neckline_refit_corridor_pad_atr_ratio=0.0,
+        pure_neckline_pair_mixed_anchors=False,
+    )
+
+
+def pure_neckline_bottom_v5_corridor_mixed_experiment() -> RecognitionExperimentConfig:
+    """Pure-neckline bottom v5 (Option B): v5 corridor WLS + mixed pair anchors (HB/BH/corridor_flat)."""
+    return RecognitionExperimentConfig(
+        experiment_id="pure_neckline_bottom_v5_corridor_mixed",
+        pure_neckline_mode=True,
+        pure_neckline_min_touch_span_months=6,
+        pure_neckline_enforce_overall_maturity=False,
+        pure_neckline_interior_pos_min=0.50,
+        pure_neckline_interior_pos_max=1.0,
+        pure_neckline_dual_track_coverage=True,
+        pure_neckline_max_wick_pierce_bars=2,
+        pure_neckline_max_wick_pierce_atr=1.5,
+        pure_neckline_enable_inlier_refit=True,
+        pure_neckline_refit_band_ratio=1.5,
+        pure_neckline_flat_snap_decline=0.0,
+        pure_neckline_reject_rising_slope=True,
+        pure_neckline_refit_require_valid_pair=True,
+        pure_neckline_refit_corridor_box=True,
+        pure_neckline_refit_corridor_pad_atr_ratio=0.0,
+        pure_neckline_pair_mixed_anchors=True,
+    )
+
+
+def pure_neckline_bottom_v6_max_touch_experiment() -> RecognitionExperimentConfig:
+    """Pure-neckline bottom v6: global max-touch corridor search + high-tip fit + 1.0 ATR wick cap + annualized slope."""
+    return RecognitionExperimentConfig(
+        experiment_id="pure_neckline_bottom_v6_max_touch",
+        pure_neckline_mode=True,
+        pure_neckline_min_touch_span_months=6,
+        pure_neckline_enforce_overall_maturity=False,
+        pure_neckline_interior_pos_min=0.50,
+        pure_neckline_interior_pos_max=1.0,
+        pure_neckline_dual_track_coverage=True,
+        pure_neckline_max_wick_pierce_bars=0,
+        pure_neckline_max_wick_pierce_atr=1.0,
+        pure_neckline_unlimited_wick_pierce_bars=True,
+        pure_neckline_use_annualized_slope=True,
+        pure_neckline_max_annual_decline=0.25,
+        pure_neckline_max_annual_rise=0.05,
+        pure_neckline_max_cumulative_decline=0.35,
+        pure_neckline_max_cumulative_rise=0.08,
+        pure_neckline_max_touch_mode=True,
+        pure_neckline_reject_rising_slope=False,
+        pure_neckline_flat_snap_decline=0.0,
+    )
+
+
 def production_default_recognition_config() -> RecognitionExperimentConfig:
     """Default recognition configuration used by production backtests and market scans."""
     return pure_neckline_bottom_v4_refit_experiment()
@@ -248,6 +374,12 @@ def resolve_named_experiment(name: Optional[str]) -> Optional[RecognitionExperim
         return pure_neckline_bottom_v3_dual_track_experiment()
     if normalized in {"pure_neckline_bottom_v4_refit", "pure_neckline_bottom_v4", "pure_neckline_bottom_v4_refit_kde"}:
         return pure_neckline_bottom_v4_refit_experiment()
+    if normalized == "pure_neckline_bottom_v5_corridor":
+        return pure_neckline_bottom_v5_corridor_experiment()
+    if normalized in {"pure_neckline_bottom_v5_corridor_mixed", "pure_neckline_bottom_v5"}:
+        return pure_neckline_bottom_v5_corridor_mixed_experiment()
+    if normalized in {"pure_neckline_bottom_v6_max_touch", "pure_neckline_bottom_v6"}:
+        return pure_neckline_bottom_v6_max_touch_experiment()
     raise ValueError(f"unknown recognition experiment: {name}")
 
 
@@ -296,6 +428,16 @@ def recognition_context_snapshot():
             "flat_snap_decline": float(config.pure_neckline_flat_snap_decline),
             "reject_rising_slope": bool(config.pure_neckline_reject_rising_slope),
             "refit_require_valid_pair": bool(config.pure_neckline_refit_require_valid_pair),
+            "refit_corridor_box": bool(config.pure_neckline_refit_corridor_box),
+            "refit_corridor_pad_atr_ratio": float(config.pure_neckline_refit_corridor_pad_atr_ratio),
+            "pair_mixed_anchors": bool(config.pure_neckline_pair_mixed_anchors),
+            "max_touch_mode": bool(config.pure_neckline_max_touch_mode),
+            "unlimited_wick_pierce_bars": bool(config.pure_neckline_unlimited_wick_pierce_bars),
+            "use_annualized_slope": bool(config.pure_neckline_use_annualized_slope),
+            "max_annual_decline": float(config.pure_neckline_max_annual_decline),
+            "max_annual_rise": float(config.pure_neckline_max_annual_rise),
+            "max_cumulative_decline": float(config.pure_neckline_max_cumulative_decline),
+            "max_cumulative_rise": float(config.pure_neckline_max_cumulative_rise),
         }
     return {"recognition_experiment": payload}
 

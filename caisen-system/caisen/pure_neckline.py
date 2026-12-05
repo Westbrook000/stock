@@ -118,6 +118,337 @@ def _refit_inlier_line(
     return {"slope": slope, "intercept": intercept}
 
 
+def _solve_corridor_wls(
+    xs,
+    ys,
+    tols,
+    l_min: float,
+    l_max: float,
+    r_min: float,
+    r_max: float,
+    max_rise: float,
+    max_decline: float,
+    tick_size: float,
+    reject_rising_slope: bool = True,
+):
+    """Exact closed-form 2D convex QP WLS constrained to [l_min, l_max] x [r_min, r_max] and slope bounds."""
+    n = len(xs)
+    if n < 2:
+        return None
+    x0 = float(xs[0])
+    x1 = float(xs[-1])
+    span = x1 - x0
+    if span <= 0.0:
+        return None
+    l_min = float(l_min)
+    l_max = float(l_max)
+    r_min = float(r_min)
+    r_max = float(r_max)
+    if l_min <= 0.0 or r_min <= 0.0 or l_min > l_max + 1e-12 or r_min > r_max + 1e-12:
+        return None
+    if l_max < l_min:
+        l_max = l_min
+    if r_max < r_min:
+        r_max = r_min
+
+    alpha_min = max(1e-6, 1.0 - float(max_decline))
+    alpha_max = 1.0 if reject_rising_slope else (1.0 + float(max_rise))
+    if alpha_min > alpha_max + 1e-12:
+        return None
+    if max(l_min, r_min / alpha_max) > min(l_max, r_max / alpha_min) + 1e-12:
+        return None
+
+    a_coef = 0.0
+    b_coef = 0.0
+    c_coef = 0.0
+    d_l = 0.0
+    d_r = 0.0
+    for i in range(n):
+        t = (float(xs[i]) - x0) / span
+        s = 1.0 - t
+        tol = float(tols[i])
+        if tol < tick_size:
+            tol = tick_size
+        w = 1.0 / (tol * tol)
+        yi = float(ys[i])
+        a_coef += w * s * s
+        b_coef += w * s * t
+        c_coef += w * t * t
+        d_l += w * s * yi
+        d_r += w * t * yi
+
+    det = a_coef * c_coef - b_coef * b_coef
+    if det <= 1e-18 or a_coef <= 1e-18 or c_coef <= 1e-18:
+        return None
+
+    def _feasible(yl: float, yr: float) -> bool:
+        return (
+            l_min - 1e-12 <= yl <= l_max + 1e-12
+            and r_min - 1e-12 <= yr <= r_max + 1e-12
+            and alpha_min * yl - 1e-12 <= yr <= alpha_max * yl + 1e-12
+        )
+
+    def _obj(yl: float, yr: float) -> float:
+        return (
+            a_coef * yl * yl
+            + 2.0 * b_coef * yl * yr
+            + c_coef * yr * yr
+            - 2.0 * d_l * yl
+            - 2.0 * d_r * yr
+        )
+
+    yl_u = (c_coef * d_l - b_coef * d_r) / det
+    yr_u = (a_coef * d_r - b_coef * d_l) / det
+    if _feasible(yl_u, yr_u):
+        best_yl, best_yr = yl_u, yr_u
+    else:
+        best_val = math.inf
+        best_yl = None
+        best_yr = None
+
+        def _consider(yl: float, yr: float):
+            nonlocal best_val, best_yl, best_yr
+            if _feasible(yl, yr):
+                val = _obj(yl, yr)
+                if val < best_val:
+                    best_val = val
+                    best_yl = yl
+                    best_yr = yr
+
+        # Edges y_L = l_min and y_L = l_max
+        for yl_fixed in (l_min, l_max):
+            lo = max(r_min, alpha_min * yl_fixed)
+            hi = min(r_max, alpha_max * yl_fixed)
+            if lo <= hi + 1e-12:
+                hi_c = max(lo, hi)
+                yr_opt = (d_r - b_coef * yl_fixed) / c_coef
+                _consider(yl_fixed, min(max(yr_opt, lo), hi_c))
+
+        # Edges y_R = r_min and y_R = r_max
+        for yr_fixed in (r_min, r_max):
+            lo = max(l_min, yr_fixed / alpha_max)
+            hi = min(l_max, yr_fixed / alpha_min)
+            if lo <= hi + 1e-12:
+                hi_c = max(lo, hi)
+                yl_opt = (d_l - b_coef * yr_fixed) / a_coef
+                _consider(min(max(yl_opt, lo), hi_c), yr_fixed)
+
+        # Slope edges y_R = alpha_min * y_L and y_R = alpha_max * y_L
+        for alpha in (alpha_min, alpha_max):
+            lo = max(l_min, r_min / alpha)
+            hi = min(l_max, r_max / alpha)
+            if lo <= hi + 1e-12:
+                hi_c = max(lo, hi)
+                q = a_coef + 2.0 * alpha * b_coef + alpha * alpha * c_coef
+                if q > 1e-18:
+                    yl_opt = min(max((d_l + alpha * d_r) / q, lo), hi_c)
+                    _consider(yl_opt, alpha * yl_opt)
+
+        if best_yl is None or best_yr is None:
+            return None
+
+    if abs(best_yr - best_yl) <= 1e-12:
+        return {"slope": 0.0, "intercept": float(best_yl)}
+    slope = (best_yr - best_yl) / span
+    intercept = best_yl - slope * x0
+    return {"slope": float(slope), "intercept": float(intercept)}
+
+
+def _clip_convex_polygon_halfplane(poly: list[tuple[float, float]], a: float, b: float, c: float):
+    """Clip a 2D convex polygon against half-plane a*x + b*y <= c."""
+    if not poly:
+        return []
+    eps = 1e-12
+    out: list[tuple[float, float]] = []
+    m = len(poly)
+    for i in range(m):
+        x1, y1 = poly[i]
+        x2, y2 = poly[(i + 1) % m]
+        d1 = a * x1 + b * y1 - c
+        d2 = a * x2 + b * y2 - c
+        in1 = d1 <= eps
+        in2 = d2 <= eps
+        if in1 and in2:
+            out.append((x2, y2))
+        elif in1 and not in2:
+            denom = d1 - d2
+            t = d1 / denom if abs(denom) > 1e-18 else 0.0
+            t = min(max(t, 0.0), 1.0)
+            out.append((x1 + t * (x2 - x1), y1 + t * (y2 - y1)))
+        elif not in1 and in2:
+            denom = d1 - d2
+            t = d1 / denom if abs(denom) > 1e-18 else 0.0
+            t = min(max(t, 0.0), 1.0)
+            out.append((x1 + t * (x2 - x1), y1 + t * (y2 - y1)))
+            out.append((x2, y2))
+        if m == 1:
+            break
+    deduped: list[tuple[float, float]] = []
+    for px, py in out:
+        if not deduped or abs(px - deduped[-1][0]) > 1e-12 or abs(py - deduped[-1][1]) > 1e-12:
+            deduped.append((px, py))
+    if len(deduped) > 1 and abs(deduped[0][0] - deduped[-1][0]) <= 1e-12 and abs(deduped[0][1] - deduped[-1][1]) <= 1e-12:
+        deduped.pop()
+    return deduped
+
+
+def _solve_high_tip_polygon_qp(
+    xs,
+    highs,
+    lowers,
+    uppers,
+    tols,
+    alpha_min: float,
+    alpha_max: float,
+    tick_size: float,
+    extra_lower_bounds=(),
+):
+    """Minimize sum w_i * (line(x_i) - high_i)^2 over the exact 2D convex feasible polygon."""
+    n = len(xs)
+    if n < 2:
+        return None
+    x0 = float(xs[0])
+    x1 = float(xs[-1])
+    span = x1 - x0
+    if span <= 0.0:
+        return None
+    l_min = float(lowers[0])
+    l_max = float(uppers[0])
+    r_min = float(lowers[-1])
+    r_max = float(uppers[-1])
+    if l_min <= 0.0 or r_min <= 0.0 or l_min > l_max + 1e-12 or r_min > r_max + 1e-12:
+        return None
+    if l_max < l_min:
+        l_max = l_min
+    if r_max < r_min:
+        r_max = r_min
+    if alpha_min > alpha_max + 1e-12:
+        return None
+
+    poly: list[tuple[float, float]] = [
+        (l_min, r_min),
+        (l_max, r_min),
+        (l_max, r_max),
+        (l_min, r_max),
+    ]
+    # Slope bounds: alpha_min * yL <= yR <= alpha_max * yL
+    poly = _clip_convex_polygon_halfplane(poly, alpha_min, -1.0, 0.0)
+    poly = _clip_convex_polygon_halfplane(poly, -alpha_max, 1.0, 0.0)
+    if not poly:
+        return None
+
+    # Interior touch corridor bounds
+    for i in range(1, n - 1):
+        t_i = (float(xs[i]) - x0) / span
+        s_i = 1.0 - t_i
+        lo_i = float(lowers[i])
+        hi_i = float(uppers[i])
+        if lo_i > hi_i + 1e-12:
+            return None
+        poly = _clip_convex_polygon_halfplane(poly, -s_i, -t_i, -lo_i)
+        if not poly:
+            return None
+        poly = _clip_convex_polygon_halfplane(poly, s_i, t_i, hi_i)
+        if not poly:
+            return None
+
+    # Extra non-touch cutting-plane lower bounds: s_c * yL + t_c * yR >= floor_c
+    for xc, floor_c in extra_lower_bounds:
+        t_c = (float(xc) - x0) / span
+        s_c = 1.0 - t_c
+        poly = _clip_convex_polygon_halfplane(poly, -s_c, -t_c, -float(floor_c))
+        if not poly:
+            return None
+
+    a_coef = 0.0
+    b_coef = 0.0
+    c_coef = 0.0
+    d_l = 0.0
+    d_r = 0.0
+    for i in range(n):
+        t_i = (float(xs[i]) - x0) / span
+        s_i = 1.0 - t_i
+        tol = float(tols[i])
+        if tol < tick_size:
+            tol = tick_size
+        w = 1.0 / (tol * tol)
+        hi_val = float(highs[i])
+        a_coef += w * s_i * s_i
+        b_coef += w * s_i * t_i
+        c_coef += w * t_i * t_i
+        d_l += w * s_i * hi_val
+        d_r += w * t_i * hi_val
+
+    def _obj(yl: float, yr: float) -> float:
+        return (
+            a_coef * yl * yl
+            + 2.0 * b_coef * yl * yr
+            + c_coef * yr * yr
+            - 2.0 * d_l * yl
+            - 2.0 * d_r * yr
+        )
+
+    def _is_feasible(yl: float, yr: float) -> bool:
+        eps = 1e-11
+        if not (l_min - eps <= yl <= l_max + eps and r_min - eps <= yr <= r_max + eps):
+            return False
+        if not (alpha_min * yl - eps <= yr <= alpha_max * yl + eps):
+            return False
+        for i in range(1, n - 1):
+            t_i = (float(xs[i]) - x0) / span
+            val = (1.0 - t_i) * yl + t_i * yr
+            if val < float(lowers[i]) - eps or val > float(uppers[i]) + eps:
+                return False
+        for xc, floor_c in extra_lower_bounds:
+            t_c = (float(xc) - x0) / span
+            val = (1.0 - t_c) * yl + t_c * yr
+            if val < float(floor_c) - eps:
+                return False
+        return True
+
+    det = a_coef * c_coef - b_coef * b_coef
+    best_yl = None
+    best_yr = None
+    if det > 1e-18:
+        yl_u = (c_coef * d_l - b_coef * d_r) / det
+        yr_u = (a_coef * d_r - b_coef * d_l) / det
+        if _is_feasible(yl_u, yr_u):
+            best_yl, best_yr = yl_u, yr_u
+
+    if best_yl is None:
+        best_val = math.inf
+        m = len(poly)
+        for idx in range(m):
+            x_a, y_a = poly[idx]
+            val_a = _obj(x_a, y_a)
+            if val_a < best_val:
+                best_val = val_a
+                best_yl, best_yr = x_a, y_a
+            if m >= 2:
+                x_b, y_b = poly[(idx + 1) % m]
+                dx = x_b - x_a
+                dy = y_b - y_a
+                quad_a = a_coef * dx * dx + 2.0 * b_coef * dx * dy + c_coef * dy * dy
+                if quad_a > 1e-18:
+                    grad_0 = (a_coef * x_a + b_coef * y_a - d_l) * dx + (b_coef * x_a + c_coef * y_a - d_r) * dy
+                    u = -grad_0 / quad_a
+                    if 0.0 < u < 1.0:
+                        xu = x_a + u * dx
+                        yu = y_a + u * dy
+                        val_u = _obj(xu, yu)
+                        if val_u < best_val:
+                            best_val = val_u
+                            best_yl, best_yr = xu, yu
+
+    if best_yl is None or best_yr is None:
+        return None
+    if abs(best_yr - best_yl) <= 1e-12:
+        return {"slope": 0.0, "intercept": float(best_yl)}
+    slope = (best_yr - best_yl) / span
+    intercept = best_yl - slope * x0
+    return {"slope": float(slope), "intercept": float(intercept)}
+
+
 class PureNecklineTracker:
     """Strictly causal pure-neckline bottom recognizer with zero W/IHS structure rules."""
 
@@ -183,6 +514,16 @@ class PureNecklineTracker:
         self.flat_snap_decline = float(config.pure_neckline_flat_snap_decline)
         self.reject_rising_slope = bool(config.pure_neckline_reject_rising_slope)
         self.refit_require_valid_pair = bool(config.pure_neckline_refit_require_valid_pair)
+        self.refit_corridor_box = bool(config.pure_neckline_refit_corridor_box)
+        self.refit_corridor_pad_atr_ratio = float(config.pure_neckline_refit_corridor_pad_atr_ratio)
+        self.pair_mixed_anchors = bool(config.pure_neckline_pair_mixed_anchors)
+        self.max_touch_mode = bool(config.pure_neckline_max_touch_mode)
+        self.unlimited_wick_pierce_bars = bool(config.pure_neckline_unlimited_wick_pierce_bars)
+        self.use_annualized_slope = bool(config.pure_neckline_use_annualized_slope)
+        self.max_annual_decline = float(config.pure_neckline_max_annual_decline)
+        self.max_annual_rise = float(config.pure_neckline_max_annual_rise)
+        self.max_cumulative_decline = float(config.pure_neckline_max_cumulative_decline)
+        self.max_cumulative_rise = float(config.pure_neckline_max_cumulative_rise)
 
         # Incremental causal prefix extremes
         self.prefix_min_low = np.inf
@@ -195,6 +536,7 @@ class PureNecklineTracker:
         self._built_candidate_cache = {}
         self._dual_cov_cache = {}
         self._refit_line_cache = {}
+        self._max_touch_solve_cache = {}
         self._body_top_len = -1
         self._body_top_arr = None
         self.active_candidates = []
@@ -313,6 +655,16 @@ class PureNecklineTracker:
             return None
         return base
 
+    def _slope_bounds_for_dates(self, start_date: str, end_date: str) -> tuple[float, float]:
+        """Return allowed cumulative relative change (r_min, r_max) for the calendar span."""
+        if not self.use_annualized_slope:
+            rise_limit = 0.0 if self.reject_rising_slope else self.max_rise
+            return (-self.max_decline, rise_limit)
+        years = max(_days_between_str(start_date, end_date), 1) / 365.0
+        r_min = max(-self.max_cumulative_decline, -self.max_annual_decline * years)
+        r_max = min(self.max_cumulative_rise, self.max_annual_rise * years)
+        return (r_min, r_max)
+
     def _qualify_slope(self, left: Pivot, right: Pivot):
         return self._qualify_slope_prices(int(left.index), float(left.price), int(right.index), float(right.price))
 
@@ -356,7 +708,7 @@ class PureNecklineTracker:
             res = (True, max_body_excess, 0, 0.0)
             self._dual_cov_cache[ckey] = res
             return res
-        if pierce_count > self.max_wick_pierce_bars:
+        if not self.unlimited_wick_pierce_bars and pierce_count > self.max_wick_pierce_bars:
             res = (False, max_body_excess, pierce_count, math.inf)
             self._dual_cov_cache[ckey] = res
             return res
@@ -519,7 +871,20 @@ class PureNecklineTracker:
         pivot_idx_tuple = tuple(int(p.index) for p, _, _, _, _ in grouped)
         if self._is_consumed_light(line, pivot_idx_tuple, light_tests, current_index):
             return None
-        if self.dual_track_coverage:
+        if self.max_touch_mode:
+            score = (
+                -len(grouped),
+                residual,
+                -touch_span_days,
+                -last_p.index,
+                first_p.index,
+            )
+            cache_key = (
+                tuple((int(p.index), float(p.price), int(p.confirmed_at), tk, ml) for p, _, _, tk, ml in grouped),
+                frozen_index, slope, intercept, anchor_mode, fit_source,
+                int(wick_pierce_count), round(float(max_wick_atr), 6),
+            )
+        elif self.dual_track_coverage:
             score = (
                 -len(grouped),
                 -touch_span_days,
@@ -705,6 +1070,15 @@ class PureNecklineTracker:
         cov_cache = session.neckline_coverage_cache
         cross_cache = session.boundary_crossing_cache
         cand_by_sig = {}
+        if self.max_touch_mode:
+            self._refresh_candidates_max_touch(
+                pool, pool_indices, pool_prices, pool_body, pool_tol,
+                current_index, date_strings, high_arr, close_arr, atr_arr,
+                body_top_arr, tolerances, pair_min_low, cov_cache, cross_cache, cand_by_sig,
+            )
+            self.active_candidates = sorted(cand_by_sig.values(), key=lambda c: c["score"])
+            return
+
         dead_pairs = self._dead_pairs
         pair_line_cache = self._pair_line_cache
         refit_line_cache = self._refit_line_cache
@@ -732,10 +1106,30 @@ class PureNecklineTracker:
                 right_price = float(right.price)
                 if self.dual_track_coverage:
                     right_body = float(pool_body[right_pos])
-                    anchor_variants = [("high", left_price, right_price)]
-                    if (abs(left_price - left_body) >= self.tick_size
-                            or abs(right_price - right_body) >= self.tick_size):
-                        anchor_variants.append(("body", left_body, right_body))
+                    if self.pair_mixed_anchors:
+                        raw_variants = [
+                            ("high", left_price, right_price),
+                            ("body", left_body, right_body),
+                            ("high_body", left_price, right_body),
+                            ("body_high", left_body, right_price),
+                        ]
+                        ov_lo = max(left_body, right_body)
+                        ov_hi = min(left_price, right_price)
+                        if ov_lo <= ov_hi + 1e-12:
+                            mid_flat = 0.5 * (ov_lo + ov_hi)
+                            raw_variants.append(("corridor_flat", mid_flat, mid_flat))
+                        anchor_variants = []
+                        seen_anchor_vals = set()
+                        for mode_name, lp_v, rp_v in raw_variants:
+                            v_key = (round(lp_v, 6), round(rp_v, 6))
+                            if v_key not in seen_anchor_vals:
+                                seen_anchor_vals.add(v_key)
+                                anchor_variants.append((mode_name, lp_v, rp_v))
+                    else:
+                        anchor_variants = [("high", left_price, right_price)]
+                        if (abs(left_price - left_body) >= self.tick_size
+                                or abs(right_price - right_body) >= self.tick_size):
+                            anchor_variants.append(("body", left_body, right_body))
                 else:
                     anchor_variants = [("high", left_price, right_price)]
 
@@ -831,18 +1225,54 @@ class PureNecklineTracker:
                             if len(wide_grouped) >= self.min_tests:
                                 w_xs = tuple(int(entry[0].index) for entry in wide_grouped)
                                 w_ys = tuple(float(entry[4]) for entry in wide_grouped)
-                                r_key = (w_xs, w_ys)
+                                if self.refit_corridor_box:
+                                    p0 = wide_grouped[0][0]
+                                    p1 = wide_grouped[-1][0]
+                                    l_max = float(p0.price)
+                                    l_min = (
+                                        min(l_max, float(body_top_arr[p0.index]))
+                                        if (body_top_arr is not None and np.isfinite(body_top_arr[p0.index]))
+                                        else l_max
+                                    )
+                                    r_max = float(p1.price)
+                                    r_min = (
+                                        min(r_max, float(body_top_arr[p1.index]))
+                                        if (body_top_arr is not None and np.isfinite(body_top_arr[p1.index]))
+                                        else r_max
+                                    )
+                                    if self.refit_corridor_pad_atr_ratio > 0.0:
+                                        pad_l = self.refit_corridor_pad_atr_ratio * float(wide_grouped[0][1])
+                                        pad_r = self.refit_corridor_pad_atr_ratio * float(wide_grouped[-1][1])
+                                        l_min = max(self.tick_size, l_min - pad_l)
+                                        l_max = l_max + pad_l
+                                        r_min = max(self.tick_size, r_min - pad_r)
+                                        r_max = r_max + pad_r
+                                    r_key = (
+                                        w_xs, w_ys,
+                                        round(l_min, 6), round(l_max, 6),
+                                        round(r_min, 6), round(r_max, 6),
+                                    )
+                                else:
+                                    r_key = (w_xs, w_ys)
                                 if self.refit_require_valid_pair or r_key not in refit_seen:
                                     if not self.refit_require_valid_pair:
                                         refit_seen.add(r_key)
                                     refit_line = refit_line_cache.get(r_key)
                                     if refit_line is None and r_key not in refit_line_cache:
                                         w_tols = tuple(float(entry[1]) for entry in wide_grouped)
-                                        refit_line = _refit_inlier_line(
-                                            w_xs, w_ys, w_tols,
-                                            self.max_rise, self.max_decline, self.flat_snap_decline,
-                                            self.tick_size, reject_rising_slope=self.reject_rising_slope,
-                                        )
+                                        if self.refit_corridor_box:
+                                            refit_line = _solve_corridor_wls(
+                                                w_xs, w_ys, w_tols,
+                                                l_min, l_max, r_min, r_max,
+                                                self.max_rise, self.max_decline,
+                                                self.tick_size, reject_rising_slope=self.reject_rising_slope,
+                                            )
+                                        else:
+                                            refit_line = _refit_inlier_line(
+                                                w_xs, w_ys, w_tols,
+                                                self.max_rise, self.max_decline, self.flat_snap_decline,
+                                                self.tick_size, reject_rising_slope=self.reject_rising_slope,
+                                            )
                                         refit_line_cache[r_key] = refit_line
                                     if refit_line is not None:
                                         r_slope = float(refit_line["slope"])
@@ -885,6 +1315,206 @@ class PureNecklineTracker:
                                                 )
 
         self.active_candidates = sorted(cand_by_sig.values(), key=lambda c: c["score"])
+
+    def _refresh_candidates_max_touch(
+        self, pool, pool_indices: np.ndarray, pool_prices: np.ndarray,
+        pool_body: np.ndarray | None, pool_tol: np.ndarray,
+        current_index: int, date_strings: list, high_arr: np.ndarray, close_arr: np.ndarray,
+        atr_arr: np.ndarray, body_top_arr: np.ndarray | None, tolerances: np.ndarray,
+        pair_min_low: dict, cov_cache, cross_cache, cand_by_sig: dict,
+    ):
+        pool_count = len(pool)
+        if pool_count < self.min_tests:
+            return
+        wick_caps = np.maximum(
+            self.min_tol_ticks * self.tick_size,
+            np.where(np.isfinite(atr_arr), self.max_wick_pierce_atr * atr_arr, 0.0),
+        )
+        b_top = body_top_arr if body_top_arr is not None else close_arr
+        bar_floor = np.maximum(b_top - tolerances, high_arr - wick_caps)
+
+        p_body = pool_body if pool_body is not None else pool_prices
+        pool_wick_cap = wick_caps[pool_indices]
+        pool_lo = np.maximum(p_body - pool_tol, pool_prices - pool_wick_cap)
+        pool_hi = pool_prices + pool_tol
+        pool_bc = np.maximum(p_body, pool_prices - pool_wick_cap)
+
+        min_span_months = self.min_touch_span_months
+        min_span_days = self.min_touch_span_days
+        discovered_sets = {}
+
+        for left_pos in range(pool_count):
+            left = pool[left_pos]
+            left_idx = int(left.index)
+            left_date = date_strings[left_idx]
+            sub_indices = pool_indices[left_pos:]
+            sub_prices = pool_prices[left_pos:]
+            sub_body = p_body[left_pos:]
+            sub_tol = pool_tol[left_pos:]
+            sub_lo = pool_lo[left_pos:]
+            sub_hi = pool_hi[left_pos:]
+
+            l_hi_v = float(pool_hi[left_pos])
+            l_p_v = float(pool_prices[left_pos])
+            l_lo_v = float(pool_lo[left_pos])
+            l_bc_v = float(pool_bc[left_pos])
+
+            for right_pos in range(left_pos + 1, pool_count):
+                right = pool[right_pos]
+                right_idx = int(right.index)
+                span_x = right_idx - left_idx
+                if span_x < self.min_gap:
+                    continue
+                r_min, r_max = self._slope_bounds_for_dates(left_date, date_strings[right_idx])
+                r_hi_v = float(pool_hi[right_pos])
+                r_p_v = float(pool_prices[right_pos])
+                r_lo_v = float(pool_lo[right_pos])
+                r_bc_v = float(pool_bc[right_pos])
+
+                raw_pairs = [
+                    (l_p_v, r_p_v),
+                    (l_lo_v, r_lo_v),
+                    (l_hi_v, r_lo_v),
+                    (l_lo_v, r_hi_v),
+                    (l_bc_v, r_bc_v),
+                ]
+                if right_pos == pool_count - 1:
+                    for lp_ray in (l_p_v, l_lo_v):
+                        raw_pairs.append((lp_ray, lp_ray))
+                        raw_pairs.append((lp_ray, lp_ray * (1.0 + r_min)))
+                        raw_pairs.append((lp_ray, lp_ray * (1.0 + r_max)))
+
+                seen_vals = set()
+                for lp_v, rp_v in raw_pairs:
+                    if lp_v <= 0.0 or rp_v <= 0.0:
+                        continue
+                    rel_chg = (rp_v - lp_v) / lp_v
+                    if rel_chg < r_min - 1e-12 or rel_chg > r_max + 1e-12:
+                        continue
+                    v_key = (round(lp_v, 6), round(rp_v, 6))
+                    if v_key in seen_vals:
+                        continue
+                    seen_vals.add(v_key)
+
+                    slope = (rp_v - lp_v) / span_x
+                    intercept = lp_v - slope * left_idx
+                    line_sub = slope * sub_indices + intercept
+                    match_offsets = np.flatnonzero((line_sub >= sub_lo - 1e-12) & (line_sub <= sub_hi + 1e-12))
+                    if len(match_offsets) < self.min_tests:
+                        continue
+                    first_d = date_strings[int(pool_indices[left_pos + int(match_offsets[0])])]
+                    last_d = date_strings[int(pool_indices[left_pos + int(match_offsets[-1])])]
+                    span_ok = (
+                        last_d >= _add_calendar_months_str(first_d, min_span_months)
+                        if min_span_months > 0
+                        else _days_between_str(first_d, last_d) >= min_span_days
+                    )
+                    if not span_ok:
+                        continue
+                    high_devs = np.abs(sub_prices - line_sub)
+                    grouped = self._group_independent_touches(
+                        pool, left_pos, match_offsets, sub_prices, sub_body, sub_tol,
+                        high_devs, None, slope, intercept, pair_min_low, atr_arr,
+                    )
+                    if len(grouped) >= self.min_tests:
+                        sig = tuple(int(e[0].index) for e in grouped)
+                        if sig not in discovered_sets:
+                            discovered_sets[sig] = grouped
+
+        ordered_sigs = sorted(
+            discovered_sets.keys(),
+            key=lambda s: (-len(s), -(s[-1] - s[0]), -s[-1], s[0]),
+        )
+        feasible_supersets: list[frozenset[int]] = []
+        for sig in ordered_sigs:
+            sig_set = frozenset(sig)
+            if any(sig_set < sup for sup in feasible_supersets):
+                continue
+            grouped = discovered_sets[sig]
+            first_p = grouped[0][0]
+            last_p = grouped[-1][0]
+            first_d = date_strings[first_p.index]
+            last_d = date_strings[last_p.index]
+            touch_span_days = _days_between_str(first_d, last_d)
+            if min_span_months > 0:
+                if last_d < _add_calendar_months_str(first_d, min_span_months):
+                    continue
+            elif touch_span_days < min_span_days:
+                continue
+            if touch_span_days <= 0:
+                continue
+
+            frozen_index = max(e[0].confirmed_at for e in grouped)
+            solve_key = (sig, frozen_index)
+            if solve_key in self._max_touch_solve_cache:
+                solved_line = self._max_touch_solve_cache[solve_key]
+            else:
+                xs = [int(e[0].index) for e in grouped]
+                highs = [float(e[0].price) for e in grouped]
+                tols = [float(e[1]) for e in grouped]
+                lowers = [
+                    max(
+                        float(b_top[x]) - tol if np.isfinite(b_top[x]) else float(hi) - tol,
+                        float(hi) - float(wick_caps[x]),
+                    )
+                    for x, hi, tol in zip(xs, highs, tols)
+                ]
+                uppers = [float(hi) + tol for hi, tol in zip(highs, tols)]
+                r_min, r_max = self._slope_bounds_for_dates(first_d, last_d)
+                alpha_min = max(1e-6, 1.0 + r_min)
+                alpha_max = 1.0 + r_max
+
+                x0 = xs[0]
+                cuts: list[tuple[int, float]] = []
+                solved_line = None
+                for _ in range(6):
+                    cand_line = _solve_high_tip_polygon_qp(
+                        xs, highs, lowers, uppers, tols,
+                        alpha_min, alpha_max, self.tick_size, extra_lower_bounds=cuts,
+                    )
+                    if cand_line is None:
+                        solved_line = None
+                        break
+                    idx_arr = np.arange(x0, frozen_index + 1, dtype=float)
+                    line_vals = cand_line["slope"] * idx_arr + cand_line["intercept"]
+                    viol = bar_floor[x0:frozen_index + 1] - line_vals
+                    finite_mask = np.isfinite(viol)
+                    if not np.any(finite_mask):
+                        solved_line = cand_line
+                        break
+                    worst_rel = int(np.argmax(np.where(finite_mask, viol, -np.inf)))
+                    if viol[worst_rel] <= 1e-9:
+                        solved_line = cand_line
+                        break
+                    xc = x0 + worst_rel
+                    fc = float(bar_floor[xc])
+                    if (xc, fc) in cuts:
+                        solved_line = None
+                        break
+                    cuts.append((xc, fc))
+                self._max_touch_solve_cache[solve_key] = solved_line
+
+            if solved_line is None:
+                continue
+
+            final_grouped = [
+                (
+                    p,
+                    tol,
+                    abs(float(p.price) - float(_at(solved_line, p.index))),
+                    "corridor",
+                    float(_at(solved_line, p.index)),
+                )
+                for p, tol, _, _, _ in grouped
+            ]
+            cand = self._register_candidate(
+                final_grouped, solved_line, "supply_corridor", "max_touch_high_tip",
+                current_index, date_strings, high_arr, close_arr, atr_arr,
+                body_top_arr, tolerances, pair_min_low, cov_cache, cross_cache, cand_by_sig,
+                min_frozen_index=frozen_index,
+            )
+            if cand is not None:
+                feasible_supersets.append(sig_set)
 
     def _advance_confirmed(self, session, current_index: int):
         close_val = float(session.close_values[current_index])
@@ -955,7 +1585,9 @@ class PureNecklineTracker:
             if start_level <= 0 or level <= 0:
                 continue
             decline = (start_level - level) / start_level
-            if decline > self.max_decline + 1e-12:
+            rel_chg = (level - start_level) / start_level
+            r_min, r_max = self._slope_bounds_for_dates(candidate["first_date"], current_date)
+            if rel_chg < r_min - 1e-12 or rel_chg > r_max + 1e-12:
                 continue
 
             prev_level = float(_at(line, current_index - 1))
@@ -1285,7 +1917,9 @@ class PureNecklineTracker:
             if start_level <= 0 or level <= 0:
                 continue
             decline = (start_level - level) / start_level
-            if decline > self.max_decline + 1e-12:
+            rel_chg = (level - start_level) / start_level
+            r_min, r_max = self._slope_bounds_for_dates(candidate["first_date"], current_date)
+            if rel_chg < r_min - 1e-12 or rel_chg > r_max + 1e-12:
                 continue
             if close_last >= level:
                 continue

@@ -4,13 +4,17 @@ import pandas as pd
 
 from caisen.daily_incremental import recognize_daily_history
 from caisen.fixed_backtest import simulate_fixed_trades
-from caisen.pure_neckline import _refit_inlier_line
+from caisen.pure_neckline import _refit_inlier_line, _solve_corridor_wls, _solve_high_tip_polygon_qp
 from caisen.research_config import (
     RecognitionExperimentConfig,
     pure_neckline_bottom_experiment,
     pure_neckline_bottom_v2_experiment,
     pure_neckline_bottom_v3_dual_track_experiment,
     pure_neckline_bottom_v4_refit_experiment,
+    pure_neckline_bottom_v5_corridor_experiment,
+    pure_neckline_bottom_v5_corridor_mixed_experiment,
+    pure_neckline_bottom_v6_max_touch_experiment,
+    production_default_recognition_config,
     recognition_experiment,
     resolve_named_experiment,
 )
@@ -544,3 +548,339 @@ def test_pure_neckline_v4_market_scan_considers_buy_and_watches_forming(monkeypa
     watch_row, _ = api._analyze_scan_instrument(inst_watch, {"timeframes": ["1d"]})
     assert watch_row["action"] == "WATCH"
     assert watch_row["watch"][0]["pattern_type"] == "pure_neckline_bottom"
+
+
+def test_solve_corridor_wls_closed_form_cases_and_grid_optimality():
+    import numpy as np
+
+    # 1) Interior optimum matches unconstrained WLS
+    xs = np.array([10.0, 65.0, 120.0])
+    ys = np.array([10.20, 10.10, 10.00])
+    tols = np.array([0.30, 0.30, 0.30])
+    sol_int = _solve_corridor_wls(xs, ys, tols, 9.9, 10.5, 9.7, 10.3, 0.05, 0.20, 0.01, reject_rising_slope=True)
+    assert sol_int is not None
+    assert abs((sol_int["slope"] * 10.0 + sol_int["intercept"]) - 10.20) < 1e-6
+    assert abs((sol_int["slope"] * 120.0 + sol_int["intercept"]) - 10.00) < 1e-6
+
+    # 2) Downward interior outlier clamped to [l_min, r_min] (body_top lower bound)
+    ys_low = np.array([10.20, 9.20, 10.00])
+    sol_box = _solve_corridor_wls(xs, ys_low, tols, 10.0, 10.4, 9.8, 10.1, 0.05, 0.20, 0.01, reject_rising_slope=True)
+    assert sol_box is not None
+    yl_b = sol_box["slope"] * 10.0 + sol_box["intercept"]
+    yr_b = sol_box["slope"] * 120.0 + sol_box["intercept"]
+    assert yl_b >= 10.0 - 1e-9 and yr_b >= 9.8 - 1e-9
+
+    # 3) Rising points clamped to horizontal slope edge y_R == y_L
+    ys_rise = np.array([9.90, 10.05, 10.20])
+    sol_flat = _solve_corridor_wls(xs, ys_rise, tols, 9.8, 10.3, 9.8, 10.3, 0.05, 0.20, 0.01, reject_rising_slope=True)
+    assert sol_flat is not None
+    assert sol_flat["slope"] == 0.0
+
+    # 4) >20% decline clamped to y_R == 0.80 * y_L
+    ys_steep = np.array([10.00, 8.80, 7.20])
+    sol_steep = _solve_corridor_wls(xs, ys_steep, tols, 9.5, 10.5, 7.0, 8.5, 0.05, 0.20, 0.01, reject_rising_slope=True)
+    assert sol_steep is not None
+    yl_s = sol_steep["slope"] * 10.0 + sol_steep["intercept"]
+    yr_s = sol_steep["slope"] * 120.0 + sol_steep["intercept"]
+    assert abs(yr_s - 0.80 * yl_s) < 1e-6
+
+    # 5) Infeasible polygon (r_min > l_max with reject_rising_slope=True) -> None
+    assert _solve_corridor_wls(xs, ys, tols, 9.5, 9.8, 10.0, 10.5, 0.05, 0.20, 0.01, reject_rising_slope=True) is None
+
+    # 6) Brute-force grid optimality check within 1e-6
+    ys_g = np.array([10.30, 9.85, 10.05])
+    l_min, l_max, r_min, r_max = 9.95, 10.35, 9.80, 10.15
+    sol_g = _solve_corridor_wls(xs, ys_g, tols, l_min, l_max, r_min, r_max, 0.05, 0.20, 0.01, reject_rising_slope=True)
+    assert sol_g is not None
+    def loss_fn(yl, yr):
+        sl = (yr - yl) / 110.0
+        ic = yl - sl * 10.0
+        return sum(((sl * xs[k] + ic - ys_g[k]) / tols[k]) ** 2 for k in range(3))
+    yl_opt = sol_g["slope"] * 10.0 + sol_g["intercept"]
+    yr_opt = sol_g["slope"] * 120.0 + sol_g["intercept"]
+    opt_loss = loss_fn(yl_opt, yr_opt)
+    grid_l = np.linspace(l_min, l_max, 81)
+    grid_r = np.linspace(r_min, r_max, 81)
+    best_grid = min(
+        loss_fn(float(yl), float(yr))
+        for yl in grid_l for yr in grid_r
+        if 0.80 * yl - 1e-12 <= yr <= yl + 1e-12
+    )
+    assert opt_loss <= best_grid + 1e-6
+
+
+def test_pure_neckline_v5_corridor_mixed_captures_overlap_flat_and_is_causal():
+    # Overlapping wick corridors: left [10.00, 10.30], mid [9.98, 10.12], right [9.95, 10.05]
+    # Overlap [10.00, 10.05] admits a clean horizontal corridor_flat line near 10.025
+    frame = _build_3touch_scenario(num_days=260, touch_indices=(25, 130, 175), breakout_index=205, neck_level=10.0)
+    frame.loc[25, ["open", "high", "low", "close"]] = [9.80, 10.30, 9.70, 10.00]
+    frame.loc[130, ["open", "high", "low", "close"]] = [9.85, 10.12, 9.75, 9.98]
+    frame.loc[175, ["open", "high", "low", "close"]] = [9.80, 10.05, 9.70, 9.95]
+    frame.loc[205, ["open", "high", "low", "close"]] = [10.10, 11.20, 10.05, 11.10]
+
+    cfg = pure_neckline_bottom_v5_corridor_mixed_experiment()
+    with recognition_experiment(cfg):
+        full = recognize_daily_history(frame, "600999", "stock", recognizer="boundary_first")
+    pure_sig = next(s for s in full["signals"] if "pure_neckline_bottom" in s["pattern_types"])
+    sig_date = pure_sig["signal_date"]
+    cutoff_idx = next(i for i, d in enumerate(frame["date"]) if str(d)[:10] == sig_date)
+
+    with recognition_experiment(cfg):
+        prefix = recognize_daily_history(frame.iloc[:cutoff_idx + 1].copy(), "600999", "stock", recognizer="boundary_first")
+    prefix_sig = next(s for s in prefix["signals"] if s["signal_date"] == sig_date)
+    assert prefix_sig["pattern_ids"] == pure_sig["pattern_ids"]
+    assert prefix_sig["patterns"][0]["neckline"] == pure_sig["patterns"][0]["neckline"]
+
+    v1 = pure_neckline_bottom_experiment()
+    v2 = pure_neckline_bottom_v2_experiment()
+    v3 = pure_neckline_bottom_v3_dual_track_experiment()
+    v4 = pure_neckline_bottom_v4_refit_experiment()
+    v5a = pure_neckline_bottom_v5_corridor_experiment()
+    v5b = pure_neckline_bottom_v5_corridor_mixed_experiment()
+    base = RecognitionExperimentConfig("baseline_only")
+    assert resolve_named_experiment("pure_neckline_bottom_v5_corridor") == v5a
+    assert resolve_named_experiment("pure_neckline_bottom_v5_corridor_mixed") == v5b
+    assert resolve_named_experiment("pure_neckline_bottom_v5") == v5b
+    assert len({x.cache_key() for x in (base, v1, v2, v3, v4, v5a, v5b)}) == 7
+
+
+def test_pure_neckline_v6_max_touch_config_and_distinct_cache_keys():
+    v1 = pure_neckline_bottom_experiment()
+    v2 = pure_neckline_bottom_v2_experiment()
+    v3 = pure_neckline_bottom_v3_dual_track_experiment()
+    v4 = pure_neckline_bottom_v4_refit_experiment()
+    v5a = pure_neckline_bottom_v5_corridor_experiment()
+    v5b = pure_neckline_bottom_v5_corridor_mixed_experiment()
+    v6 = pure_neckline_bottom_v6_max_touch_experiment()
+    base = RecognitionExperimentConfig("baseline_only")
+
+    assert v6.experiment_id == "pure_neckline_bottom_v6_max_touch"
+    assert resolve_named_experiment("pure_neckline_bottom_v6_max_touch") == v6
+    assert resolve_named_experiment("pure_neckline_bottom_v6") == v6
+    assert production_default_recognition_config() == v4
+    assert len({x.cache_key() for x in (base, v1, v2, v3, v4, v5a, v5b, v6)}) == 8
+
+
+def test_solve_high_tip_polygon_qp_hugs_highs_respects_all_constraints_and_grid_opt():
+    import numpy as np
+
+    # 1) Exact high-tip hugging inside touch corridors
+    xs = np.array([10.0, 50.0, 90.0, 130.0])
+    highs = np.array([10.40, 10.20, 10.10, 9.90])
+    lowers = np.array([9.90, 9.80, 9.70, 9.50])
+    uppers = np.array([10.55, 10.35, 10.25, 10.05])
+    tols = np.array([0.25, 0.25, 0.25, 0.25])
+    sol = _solve_high_tip_polygon_qp(xs, highs, lowers, uppers, tols, 0.80, 1.05, 0.01)
+    assert sol is not None
+    for k in range(4):
+        val = sol["slope"] * xs[k] + sol["intercept"]
+        assert lowers[k] - 1e-9 <= val <= uppers[k] + 1e-9
+
+    # 2) Respects extra non-touch cutting-plane lower bounds while hugging highs and matching grid optimum
+    extra_cuts = [(30.0, 10.32), (110.0, 10.02)]
+    sol_cut = _solve_high_tip_polygon_qp(
+        xs, highs, lowers, uppers, tols, 0.85, 1.03, 0.01, extra_lower_bounds=extra_cuts,
+    )
+    assert sol_cut is not None
+    for k in range(4):
+        v = sol_cut["slope"] * xs[k] + sol_cut["intercept"]
+        assert lowers[k] - 1e-9 <= v <= uppers[k] + 1e-9
+    for xc, fc in extra_cuts:
+        assert sol_cut["slope"] * xc + sol_cut["intercept"] >= fc - 1e-9
+
+    def obj_fn(yl, yr):
+        sl = (yr - yl) / 120.0
+        ic = yl - sl * 10.0
+        return sum(((sl * xs[k] + ic - highs[k]) / tols[k]) ** 2 for k in range(4))
+
+    yl_opt = sol_cut["slope"] * 10.0 + sol_cut["intercept"]
+    yr_opt = sol_cut["slope"] * 130.0 + sol_cut["intercept"]
+    opt_val = obj_fn(yl_opt, yr_opt)
+
+    best_grid = math.inf if False else float("inf")
+    for yl in np.linspace(lowers[0], uppers[0], 101):
+        for yr in np.linspace(lowers[-1], uppers[-1], 101):
+            if not (0.85 * yl - 1e-12 <= yr <= 1.03 * yl + 1e-12):
+                continue
+            sl = (yr - yl) / 120.0
+            ic = yl - sl * 10.0
+            if all(lowers[k] - 1e-12 <= sl * xs[k] + ic <= uppers[k] + 1e-12 for k in range(4)) and all(
+                sl * xc + ic >= fc - 1e-12 for xc, fc in extra_cuts
+            ):
+                best_grid = min(best_grid, obj_fn(float(yl), float(yr)))
+    assert opt_val <= best_grid + 1e-6
+
+    # 3) Infeasible polygon -> None
+    infeasible = _solve_high_tip_polygon_qp(
+        xs, highs, lowers, uppers, tols, 0.85, 1.03, 0.01, extra_lower_bounds=[(50.0, 10.80)],
+    )
+    assert infeasible is None
+
+
+def test_pure_neckline_v6_corridor_touch_and_unlimited_wicks_capped_at_1_atr():
+    # 1) 4 touches at 13.00 plus 4 non-touch bars piercing 13.00 + tol by ~0.65 ATR (13.55)
+    #    (would fail v3/v4's <=2 pierce count cap), yet v6 accepts unlimited shadow count <= 1.0 ATR
+    frame = _build_3touch_scenario(num_days=280, touch_indices=(25, 95, 145, 195), breakout_index=225, neck_level=13.0)
+    for idx in (25, 95, 145, 195):
+        frame.loc[idx, ["open", "high", "low", "close"]] = [12.70, 13.00, 12.50, 12.85]
+    for spike_idx in (147, 149, 151, 153):
+        frame.loc[spike_idx - 1, ["open", "high", "low", "close"]] = [12.70, 12.90, 12.60, 12.85]
+        frame.loc[spike_idx, ["open", "high", "low", "close"]] = [12.85, 13.48, 12.80, 12.90]
+
+    cfg = pure_neckline_bottom_v6_max_touch_experiment()
+    with recognition_experiment(cfg):
+        rec = recognize_daily_history(frame, "600999", "stock", recognizer="boundary_first")
+    pure_signals = [s for s in rec["signals"] if "pure_neckline_bottom" in s["pattern_types"]]
+    assert len(pure_signals) == 1
+    ev = {item["code"]: item["value"] for item in pure_signals[0]["patterns"][0]["evidence"]}
+    assert ev["touch_distribution"]["independent_test_count"] == 4
+    assert ev["touch_distribution"]["wick_pierce_count"] >= 3
+
+    # 2) Adding a single non-touch bar at 115 whose upper shadow pierces by >1.0 ATR -> rejected
+    bad_wick = frame.copy()
+    bad_wick.loc[115, ["open", "high", "low", "close"]] = [12.60, 14.50, 12.40, 12.80]
+    with recognition_experiment(cfg):
+        rec_bad_wick = recognize_daily_history(bad_wick, "600999", "stock", recognizer="boundary_first")
+    assert [s for s in rec_bad_wick["signals"] if "pure_neckline_bottom" in s["pattern_types"]] == []
+
+    # 3) Adding a bar at 115 whose body_top penetrates above line + tol -> rejected
+    bad_body = frame.copy()
+    bad_body.loc[115, ["open", "high", "low", "close"]] = [13.95, 14.05, 12.60, 14.00]
+    with recognition_experiment(cfg):
+        rec_bad_body = recognize_daily_history(bad_body, "600999", "stock", recognizer="boundary_first")
+    assert [s for s in rec_bad_body["signals"] if "pure_neckline_bottom" in s["pattern_types"]] == []
+
+
+def test_pure_neckline_v6_annualized_slope_allows_slight_rise_and_multiyear_decline() -> None:
+    cfg = resolve_named_experiment("pure_neckline_bottom_v6_max_touch")
+
+    def _run_slope_case(
+        num_days: int,
+        touch_indices: tuple[int, int, int],
+        breakout_index: int,
+        ratio: float,
+        start_y: float = 14.00,
+    ):
+        frame = _build_3touch_scenario(
+            num_days=num_days,
+            touch_indices=touch_indices,
+            breakout_index=breakout_index,
+            neck_level=14.00,
+        )
+        t0, t1, t2 = touch_indices
+        span = float(t2 - t0)
+        end_y = start_y * ratio
+        for idx in touch_indices:
+            y = start_y + (end_y - start_y) * ((idx - t0) / span)
+            frame.loc[idx, ["open", "high", "low", "close"]] = [y - 0.35, y, y - 0.55, y - 0.15]
+        # Keep breakout bar clearly above end_y + 1 ATR
+        b_y = start_y + (end_y - start_y) * ((breakout_index - t0) / span)
+        frame.loc[breakout_index, ["open", "high", "low", "close"]] = [b_y + 0.30, b_y + 1.35, b_y + 0.15, b_y + 1.20]
+        with recognition_experiment(cfg):
+            rec = recognize_daily_history(frame, "600999", "stock", recognizer="boundary_first")
+        return [s for s in rec["signals"] if "pure_neckline_bottom" in s["pattern_types"]]
+
+    # (a) +3.5%/yr rising over ~8 months (170 trading days ~ 245 calendar days) -> passes with slope > 0
+    sigs_slight_rise = _run_slope_case(num_days=220, touch_indices=(25, 110, 195), breakout_index=205, ratio=1.023)
+    assert len(sigs_slight_rise) >= 1
+    assert sigs_slight_rise[0]["patterns"][0]["neckline"]["slope"] > 0.0
+
+    # (b) +30%/yr rising over ~8 months -> rejected (> +5%/yr max_annual_rise even across corridor)
+    sigs_steep_rise = _run_slope_case(num_days=220, touch_indices=(25, 110, 195), breakout_index=205, ratio=1.20)
+    assert sigs_steep_rise == []
+
+    # (c) ~20-month -26% cumulative (~-15.6%/yr) decline -> passes (within -25%/yr & -35% cumulative)
+    sigs_multiyear = _run_slope_case(
+        num_days=490, touch_indices=(30, 260, 465), breakout_index=475, ratio=0.74, start_y=18.00,
+    )
+    assert len(sigs_multiyear) >= 1
+
+    # (d) ~7-month -22% cumulative (~-38%/yr) decline -> rejected (exceeds -25%/yr)
+    sigs_steep_drop = _run_slope_case(
+        num_days=200, touch_indices=(25, 100, 175), breakout_index=185, ratio=0.78, start_y=18.00,
+    )
+    assert sigs_steep_drop == []
+
+
+def test_pure_neckline_v6_discovers_4_touch_corridor_without_valid_pair_and_prefers_high_tips() -> None:
+    cfg_v6 = resolve_named_experiment("pure_neckline_bottom_v6_max_touch")
+
+    # (a) 4 alternating corridor touches share a ~13.05 line inside every [body-tol, high+tol],
+    #     even though no single pair's high-high or body-body hits all 4 cleanly.
+    frame_a = _build_3touch_scenario(
+        num_days=250, touch_indices=(25, 85, 145, 195), breakout_index=210, neck_level=13.0,
+    )
+    frame_a.loc[25, ["open", "high", "low", "close"]] = [12.60, 13.25, 12.50, 12.80]
+    frame_a.loc[85, ["open", "high", "low", "close"]] = [12.75, 13.40, 12.60, 12.90]
+    frame_a.loc[145, ["open", "high", "low", "close"]] = [12.60, 13.20, 12.50, 12.75]
+    frame_a.loc[195, ["open", "high", "low", "close"]] = [12.75, 13.38, 12.60, 12.88]
+    with recognition_experiment(cfg_v6):
+        rec_a = recognize_daily_history(frame_a, "600999", "stock", recognizer="boundary_first")
+    sigs_a = [s for s in rec_a["signals"] if "pure_neckline_bottom" in s["pattern_types"]]
+    assert len(sigs_a) == 1
+    ev_a = {item["code"]: item["value"] for item in sigs_a[0]["patterns"][0]["evidence"]}
+    assert ev_a["touch_distribution"]["independent_test_count"] == 4
+    assert ev_a["touch_distribution"]["fit_source"] == "max_touch_high_tip"
+
+    # (b) 3-touch high-tip line (75, 155, 225) with zero high-tip residual beats longer-span
+    #     3-touch line (45, 155, 225) that misses 155's high tip.
+    frame_b = _build_3touch_scenario(
+        num_days=270, touch_indices=(45, 75, 155, 225), breakout_index=240, neck_level=13.20,
+    )
+    frame_b.loc[45, ["open", "high", "low", "close"]] = [13.90, 14.30, 13.70, 14.00]
+    for idx in (75, 155, 225):
+        frame_b.loc[idx, ["open", "high", "low", "close"]] = [12.70, 13.20, 12.50, 12.90]
+    with recognition_experiment(cfg_v6):
+        rec_b = recognize_daily_history(frame_b, "600999", "stock", recognizer="boundary_first")
+    sigs_b = [s for s in rec_b["signals"] if "pure_neckline_bottom" in s["pattern_types"]]
+    assert len(sigs_b) == 1
+    ev_b = {item["code"]: item["value"] for item in sigs_b[0]["patterns"][0]["evidence"]}
+    assert ev_b["touch_distribution"]["independent_test_count"] == 3
+    assert ev_b["touch_distribution"]["first_touch_date"] == str(frame_b.loc[75, "date"])
+
+
+def test_pure_neckline_v6_is_strictly_prefix_causal_and_supports_scan_watch_and_backtest() -> None:
+    from caisen.decision import synthesize_decision
+
+    cfg_v6 = resolve_named_experiment("pure_neckline_bottom_v6_max_touch")
+    frame = _build_3touch_scenario(
+        num_days=250, touch_indices=(25, 85, 145, 195), breakout_index=210, neck_level=13.0,
+    )
+    # Pre-breakout bar 209 approaches neckline for WATCH test
+    frame.loc[209, ["open", "high", "low", "close"]] = [12.40, 12.95, 12.30, 12.88]
+
+    pre_frame = frame.iloc[:210].copy()
+    with recognition_experiment(cfg_v6):
+        rec_full = recognize_daily_history(frame, "600999", "stock", recognizer="boundary_first")
+        rec_pre = recognize_daily_history(pre_frame, "600999", "stock", recognizer="boundary_first")
+
+    # 1) Strict prefix causality: pre-breakout prefix produces zero breakout signals
+    assert [s for s in rec_pre["signals"] if "pure_neckline_bottom" in s["pattern_types"]] == []
+
+    # 2) Forming patterns at pre-breakout bar support WATCH decision with max_touch_high_tip
+    pure_forming = [
+        p for p in rec_pre.get("patterns", [])
+        if getattr(p, "pattern_type", None) == "pure_neckline_bottom"
+    ]
+    assert len(pure_forming) >= 1
+    ev_f = {item["code"]: item["value"] for item in pure_forming[0].evidence}
+    assert ev_f["neckline_selection"]["fit_source"] == "max_touch_high_tip"
+    decision = synthesize_decision(
+        "600999",
+        "stock",
+        {"1d": pure_forming},
+        {"1d": float(pre_frame.iloc[-1]["close"])},
+        {"1d": "usable"},
+        bars_by_timeframe={"1d": pre_frame},
+        watch_by_timeframe={"1d": {"date": str(pre_frame.iloc[-1]["date"]), "index": 209, "previous_atr": 0.6}},
+    )
+    assert decision["action"] == "WATCH"
+
+    # 3) Full-history breakout signal runs cleanly through simulate_fixed_trades
+    pure_sigs = [s for s in rec_full["signals"] if "pure_neckline_bottom" in s["pattern_types"]]
+    assert len(pure_sigs) == 1
+    bt_res = simulate_fixed_trades(frame, pure_sigs)
+    assert len(bt_res["trades"]) == 1
+    assert bt_res["accounting_checks"]["realized_pnl_matches_ending_equity"] is True
+
+

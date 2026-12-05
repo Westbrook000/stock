@@ -768,7 +768,7 @@ def analyze_directory(research_dir: Path):
         "pure_neckline_by_anchor_mode": _group_by(
             pure_records,
             lambda r: str(r["pure_anchor_mode"] or "unknown"),
-            ["high", "body", "unknown"],
+            ["high", "body", "high_body", "body_high", "corridor_flat", "supply_corridor", "unknown"],
         ),
         "pure_neckline_by_wick_pierce": _group_by(
             pure_records,
@@ -778,7 +778,7 @@ def analyze_directory(research_dir: Path):
         "pure_neckline_by_fit_source": _group_by(
             pure_records,
             lambda r: str(r["pure_fit_source"] or "unknown"),
-            ["pair_direct", "inlier_refit", "horizontal_kde", "unknown"],
+            ["pair_direct", "inlier_refit", "horizontal_kde", "max_touch_high_tip", "unknown"],
         ),
         "signal_competition_counts": dict(signal_competition_counts),
         "by_entry_year": _group_by(records, lambda r: r["entry_year"]),

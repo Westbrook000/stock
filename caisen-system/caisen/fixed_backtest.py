@@ -30,6 +30,8 @@ STARTING_CASH = 100000.0
 STOP_FRACTION = 0.08
 TARGET_FRACTION = None
 TARGET_METHOD = "signal_pattern_first_measured_target"
+SUPPORT_SPRING_TARGET_FRACTION = 0.20
+SUPPORT_SPRING_TARGET_METHOD = "fixed_20pct_entry_target"
 EXPERIMENT_BASELINE = "baseline_four_type_v1"
 EXPERIMENT_OPEN_ADMISSION = "open_admission_four_tags_v1"
 EXPERIMENT_NECKLINE_MIN3 = "neckline_min3_v1"
@@ -155,6 +157,20 @@ def _measured_pattern_target(pattern, signal, bars, date_to_index):
         return None
     signal_date = str(signal.get("signal_date"))[:10]
     breakout = _pattern_value(pattern, "neckline_breakout")
+    if pattern_type == "support_spring":
+        try:
+            ref_entry = float(signal.get("entry_price") or 0.0)
+        except (TypeError, ValueError):
+            ref_entry = 0.0
+        if not math.isfinite(ref_entry) or ref_entry <= 0:
+            return None
+        return {
+            "price": ref_entry * (1.0 + SUPPORT_SPRING_TARGET_FRACTION),
+            "status": "active",
+            "source_pattern_id": pattern.get("pattern_id"),
+            "method": SUPPORT_SPRING_TARGET_METHOD,
+            "target_fraction": SUPPORT_SPRING_TARGET_FRACTION,
+        }
     if pattern_type == "bull_flag":
         flag = _pattern_value(pattern, "flag_breakout")
         geometry = _pattern_value(pattern, "flag_geometry")
@@ -261,6 +277,17 @@ def _select_measured_target(signal, entry_price, bars, date_to_index):
     invalid = False
     for pattern_id, pattern in _signal_pattern_payloads(signal):
         if not isinstance(pattern, dict) or str(pattern.get("pattern_id")) != pattern_id:
+            continue
+        if pattern.get("pattern_type") == "support_spring" and pattern.get("direction") in (None, "bullish"):
+            entry_val = float(entry_price)
+            if math.isfinite(entry_val) and entry_val > 0:
+                return {
+                    "price": entry_val * (1.0 + SUPPORT_SPRING_TARGET_FRACTION),
+                    "status": "active",
+                    "source_pattern_id": pattern.get("pattern_id"),
+                    "method": SUPPORT_SPRING_TARGET_METHOD,
+                    "target_fraction": SUPPORT_SPRING_TARGET_FRACTION,
+                }
             continue
         measured = _measured_pattern_target(pattern, signal, bars, date_to_index)
         if measured is None:
@@ -408,16 +435,24 @@ class _FixedRiskRewardStrategy(bt.Strategy):
             if role == "entry":
                 signal = meta["signal"]
                 measured = meta["measured_target"]
+                executed_price = float(order.executed.price)
+                target_fraction = measured.get("target_fraction")
+                target_price = (
+                    executed_price * (1.0 + float(target_fraction))
+                    if target_fraction is not None
+                    else measured.get("price")
+                )
                 self.position_meta = {"entry_index": len(self) - 1, "entry_date": date,
-                                      "entry_price": float(order.executed.price), "shares": abs(int(order.executed.size)),
+                                      "entry_price": executed_price, "shares": abs(int(order.executed.size)),
                                       "signal_date": signal["signal_date"], "pattern_ids": signal.get("pattern_ids", []),
                                       "pattern_types": signal.get("pattern_types", []),
                                       "pattern_tags": signal.get("pattern_tags", []),
                                       "pattern_labels": signal.get("pattern_labels", []),
-                                      "stop_price": float(order.executed.price) * (1 - STOP_FRACTION),
-                                      "target_price": measured.get("price"),
-                                      "target_fraction": None, "target_method": measured.get("method"),
-                                      "measured_target_price": measured.get("price"),
+                                      "stop_price": executed_price * (1 - STOP_FRACTION),
+                                      "target_price": target_price,
+                                      "target_fraction": float(target_fraction) if target_fraction is not None else None,
+                                      "target_method": measured.get("method"),
+                                      "measured_target_price": target_price,
                                       "measured_target_source_pattern_id": measured.get("source_pattern_id"),
                                       "measured_target_status": measured["status"],
                                       "measured_target_method": measured.get("method"),

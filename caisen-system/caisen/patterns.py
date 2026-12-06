@@ -23,7 +23,10 @@ LEGACY_PATTERN_LABELS = {
     "w_bottom_spring": "W底破底翻",
     "false_breakout_head_shoulders": "假突破（头肩顶）",
 }
-PATTERN_LABELS = {**BOOK_PATTERNS, **LEGACY_PATTERN_LABELS}
+EXPERIMENTAL_PATTERN_LABELS = {
+    "support_spring": "水平破底翻",
+}
+PATTERN_LABELS = {**BOOK_PATTERNS, **LEGACY_PATTERN_LABELS, **EXPERIMENTAL_PATTERN_LABELS}
 
 
 @lru_cache(maxsize=1)

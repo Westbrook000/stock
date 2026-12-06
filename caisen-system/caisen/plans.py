@@ -3,11 +3,12 @@ import math
 
 import pandas as pd
 
-from .fixed_backtest import (STOP_FRACTION, STRATEGY_VERSION, TARGET_METHOD,
-                             _select_measured_target, _signal_global_index)
+from .fixed_backtest import (STOP_FRACTION, STRATEGY_VERSION, SUPPORT_SPRING_TARGET_METHOD,
+                             TARGET_METHOD, _select_measured_target, _signal_global_index)
 
 BUY_CANDIDATE_PATTERN_TYPES = frozenset({
     'w_bottom', 'inverse_head_shoulders', 'triangle_bottom', 'pure_neckline_bottom', 'bull_flag',
+    'support_spring',
 })
 
 
@@ -126,5 +127,8 @@ def build_trade_plan(pattern, entry_price, cash=100000, lot_size=100, bars=None,
         'reason_codes': reasons, 'data_warnings': [],
         'main_bottom_reference': {key: main.get(key) for key in
                                   ('support_lower','support_upper','first_trough_date','latest_anchor_date')} if main else None,
-        'explanation': ';'.join(reasons) if reasons else '仅首次确认日生成候选；参考收盘价止损按实际成交价−8%，首个有效等幅目标按形态冻结。',
+        'explanation': (';'.join(reasons) if reasons else
+                        ('仅首次确认日生成候选；水平破底翻按实际成交价−8%止损、+20%固定止盈。'
+                         if measured.get('method') == SUPPORT_SPRING_TARGET_METHOD
+                         else '仅首次确认日生成候选；参考收盘价止损按实际成交价−8%，首个有效等幅目标按形态冻结。')),
     }

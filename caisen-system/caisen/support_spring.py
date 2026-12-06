@@ -82,6 +82,12 @@ class SupportSpringTracker:
         self._consumed_by_floor: dict[int, list[dict]] = defaultdict(list)
         self.confirmed_patterns: list[Pattern] = []
         self.invalidated_patterns: list[Pattern] = []
+        self._ceil_cap = 0
+        self._ceil_tree: list[float] = []
+        self._high_cap = 0
+        self._high_tree: list[float] = []
+        self._trees_built_through = -1
+        self._fit_cache: dict[tuple[tuple[int, ...], int], dict | None] = {}
 
     def on_bar(self, index: int, high: float, low: float):
         if np.isfinite(low) and low < self.prefix_min_low:
@@ -116,6 +122,92 @@ class SupportSpringTracker:
         self.consumed_phases.append(phase)
         self._consumed_by_floor[self._floor_bin(phase["floor"])].append(phase)
 
+    def _sync_trees(self, session, current_index: int, low_arr: np.ndarray,
+                    body_bot_arr: np.ndarray, high_arr: np.ndarray, atr_arr: np.ndarray):
+        if self._trees_built_through >= current_index:
+            return
+        needed = current_index + 1
+        if needed > self._ceil_cap:
+            new_cap = max(256, self._ceil_cap or 256)
+            while new_cap < needed:
+                new_cap *= 2
+            new_ceil = [math.inf] * (2 * new_cap)
+            new_high = [-math.inf] * (2 * new_cap)
+            if self._ceil_cap > 0:
+                old_c = self._ceil_cap
+                for j in range(self._trees_built_through + 1):
+                    new_ceil[new_cap + j] = self._ceil_tree[old_c + j]
+                    new_high[new_cap + j] = self._high_tree[old_c + j]
+                for k in range(new_cap - 1, 0, -1):
+                    lc, rc = new_ceil[2 * k], new_ceil[2 * k + 1]
+                    new_ceil[k] = lc if lc < rc else rc
+                    lh, rh = new_high[2 * k], new_high[2 * k + 1]
+                    new_high[k] = lh if lh > rh else rh
+            self._ceil_tree = new_ceil
+            self._high_tree = new_high
+            self._ceil_cap = new_cap
+            self._high_cap = new_cap
+
+        cap = self._ceil_cap
+        c_tree = self._ceil_tree
+        h_tree = self._high_tree
+        for j in range(self._trees_built_through + 1, current_index + 1):
+            atr_j = float(atr_arr[j]) if j < len(atr_arr) and math.isfinite(atr_arr[j]) else 0.0
+            body_tol = max(self.min_tol_ticks * self.tick_size, self.tolerance_atr * atr_j)
+            wick_tol = max(self.min_tol_ticks * self.tick_size, 1.0 * atr_j)
+            bb_j = float(body_bot_arr[j])
+            low_j = float(low_arr[j])
+            high_j = float(high_arr[j])
+            c_val = min(bb_j + body_tol, low_j + wick_tol) if (math.isfinite(bb_j) and math.isfinite(low_j)) else -math.inf
+            h_val = high_j if math.isfinite(high_j) else -math.inf
+            pos = cap + j
+            c_tree[pos] = c_val
+            h_tree[pos] = h_val
+            pos >>= 1
+            while pos:
+                lc, rc = c_tree[2 * pos], c_tree[2 * pos + 1]
+                c_tree[pos] = lc if lc < rc else rc
+                lh, rh = h_tree[2 * pos], h_tree[2 * pos + 1]
+                h_tree[pos] = lh if lh > rh else rh
+                pos >>= 1
+        self._trees_built_through = current_index
+
+    def _query_min_ceil(self, left: int, right: int) -> float:
+        l = left + self._ceil_cap
+        r = right + self._ceil_cap + 1
+        res = math.inf
+        tree = self._ceil_tree
+        while l < r:
+            if l & 1:
+                if tree[l] < res:
+                    res = tree[l]
+                l += 1
+            if r & 1:
+                r -= 1
+                if tree[r] < res:
+                    res = tree[r]
+            l >>= 1
+            r >>= 1
+        return res
+
+    def _query_max_high(self, left: int, right: int) -> float:
+        l = left + self._high_cap
+        r = right + self._high_cap + 1
+        res = -math.inf
+        tree = self._high_tree
+        while l < r:
+            if l & 1:
+                if tree[l] > res:
+                    res = tree[l]
+                l += 1
+            if r & 1:
+                r -= 1
+                if tree[r] > res:
+                    res = tree[r]
+            l >>= 1
+            r >>= 1
+        return res
+
     def _body_bottom_array(self, session) -> np.ndarray:
         open_arr = session._cached_float_array("_spring_open_arr", session.open_values)
         close_arr = session._cached_float_array("_spring_close_arr", session.close_values)
@@ -137,11 +229,9 @@ class SupportSpringTracker:
                     continue
                 if pivot.index <= prev.index + 1:
                     continue
-                between = high_arr[prev.index + 1 : pivot.index]
-                finite_between = between[np.isfinite(between)]
-                if not len(finite_between):
+                between_high = self._query_max_high(prev.index + 1, pivot.index - 1)
+                if not math.isfinite(between_high):
                     continue
-                between_high = float(np.max(finite_between))
                 departure = between_high - float(floor)
                 prev_atr = atr_arr[prev.confirmed_at] if prev.confirmed_at < len(atr_arr) else math.nan
                 cur_atr = atr_arr[pivot.confirmed_at] if pivot.confirmed_at < len(atr_arr) else math.nan
@@ -167,17 +257,12 @@ class SupportSpringTracker:
         frozen_idx = max(p.confirmed_at for p in pivots)
         y_lo = max(float(p.price) - tol for p, tol in zip(pivots, tols))
         y_hi = min(bb + tol for bb, tol in zip(body_bots, tols))
-        for j in range(first_idx, frozen_idx + 1):
-            atr_j = float(atr_arr[j]) if j < len(atr_arr) and math.isfinite(atr_arr[j]) else 0.0
-            body_tol = max(self.min_tol_ticks * self.tick_size, self.tolerance_atr * atr_j)
-            wick_tol = max(self.min_tol_ticks * self.tick_size, 1.0 * atr_j)
-            bb_j = float(body_bot_arr[j])
-            low_j = float(low_arr[j])
-            if not (math.isfinite(bb_j) and math.isfinite(low_j)):
-                return None
-            y_hi = min(y_hi, bb_j + body_tol, low_j + wick_tol)
-            if y_lo > y_hi + 1e-12:
-                return None
+        cov_ceil = self._query_min_ceil(first_idx, frozen_idx)
+        if not math.isfinite(cov_ceil):
+            return None
+        y_hi = min(y_hi, cov_ceil)
+        if y_lo > y_hi + 1e-12:
+            return None
         weights = [1.0 / max(tol, self.tick_size) ** 2 for tol in tols]
         w_sum = sum(weights)
         if w_sum <= 0.0:
@@ -245,6 +330,7 @@ class SupportSpringTracker:
         low_arr = session._cached_float_array("_spring_low_arr", session.low_values)
         high_arr = session._cached_float_array("_spring_high_arr", session.high_values)
         body_bot_arr = self._body_bottom_array(session)
+        self._sync_trees(session, current_index, low_arr, body_bot_arr, high_arr, atr_arr)
 
         intervals = []
         endpoints = []
@@ -299,15 +385,21 @@ class SupportSpringTracker:
             sub_tols = [intervals[p][1] for p in pos_tuple]
             sub_bbs = [intervals[p][2] for p in pos_tuple]
             for start in range(0, len(sub_pivots) - self.min_touches + 1):
-                fitted = self._fit_horizontal_floor(
-                    sub_pivots[start:],
-                    sub_tols[start:],
-                    sub_bbs[start:],
-                    low_arr,
-                    body_bot_arr,
-                    high_arr,
-                    atr_arr,
-                )
+                slice_pivots = sub_pivots[start:]
+                fit_key = (tuple(p.index for p in slice_pivots), max(p.confirmed_at for p in slice_pivots))
+                if fit_key in self._fit_cache:
+                    fitted = self._fit_cache[fit_key]
+                else:
+                    fitted = self._fit_horizontal_floor(
+                        slice_pivots,
+                        sub_tols[start:],
+                        sub_bbs[start:],
+                        low_arr,
+                        body_bot_arr,
+                        high_arr,
+                        atr_arr,
+                    )
+                    self._fit_cache[fit_key] = fitted
                 if fitted is None:
                     continue
                 tsig = fitted["touch_indices"]

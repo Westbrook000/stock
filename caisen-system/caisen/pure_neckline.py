@@ -11,6 +11,14 @@ import math
 
 import numpy as np
 
+from ._accel import (
+    accel_available,
+    create_max_touch_cache,
+    discover_and_solve_max_touch_candidates,
+    discover_max_touch_sets,
+    free_max_touch_cache,
+    solve_high_tip_cutting_plane,
+)
 from .indicators import volume_ratio
 from .main_bottoms import (
     MAIN_RULES,
@@ -545,11 +553,21 @@ class PureNecklineTracker:
         self._max_touch_solve_cache = {}
         self._body_top_len = -1
         self._body_top_arr = None
+        self._date_ord_cache = {}
+        self._plus_months_ord_cache = {}
+        self._accel_cache = create_max_touch_cache() if self.max_touch_mode else None
         self.active_candidates = []
         self.consumed_phases = []
+        self._consumed_revision = 0
         self._consumed_by_line = defaultdict(list)
         self._consumed_by_pivot = defaultdict(list)
         self.confirmed_patterns = []
+
+    def __del__(self):
+        cache = getattr(self, "_accel_cache", None)
+        if cache:
+            self._accel_cache = None
+            free_max_touch_cache(cache)
 
     def on_bar(self, index: int, high: float, low: float):
         if np.isfinite(low) and low < self.prefix_min_low:
@@ -635,6 +653,7 @@ class PureNecklineTracker:
             "reason": reason,
         }
         self.consumed_phases.append(phase)
+        self._consumed_revision += 1
         self._consumed_by_line[self._line_bin(line)].append(phase)
         for p_idx in set(pivot_indices):
             self._consumed_by_pivot[p_idx].append(phase)
@@ -673,6 +692,21 @@ class PureNecklineTracker:
 
     def _qualify_slope(self, left: Pivot, right: Pivot):
         return self._qualify_slope_prices(int(left.index), float(left.price), int(right.index), float(right.price))
+
+    def _date_ord(self, date_str: str) -> int:
+        cached = self._date_ord_cache.get(date_str)
+        if cached is None:
+            cached = _date.fromisoformat(date_str[:10]).toordinal()
+            self._date_ord_cache[date_str] = cached
+        return cached
+
+    def _plus_months_ord(self, date_str: str, months: int) -> int:
+        key = (date_str, months)
+        cached = self._plus_months_ord_cache.get(key)
+        if cached is None:
+            cached = _date.fromisoformat(_add_calendar_months_str(date_str, months)[:10]).toordinal()
+            self._plus_months_ord_cache[key] = cached
+        return cached
 
     def _get_body_top_arr(self, session, close_arr: np.ndarray) -> np.ndarray:
         n = len(close_arr)
@@ -1047,6 +1081,19 @@ class PureNecklineTracker:
             body_top_arr = None
             pool_body = None
 
+        cov_cache = session.neckline_coverage_cache
+        cross_cache = session.boundary_crossing_cache
+        cand_by_sig = {}
+        if self.max_touch_mode and accel_available():
+            low_arr = session._cached_float_array("_low_arr_cache", low_list)
+            self._refresh_candidates_max_touch(
+                pool, pool_indices, pool_prices, pool_body, pool_tol,
+                current_index, date_strings, high_arr, close_arr, atr_arr,
+                body_top_arr, tolerances, low_arr, cov_cache, cross_cache, cand_by_sig,
+            )
+            self.active_candidates = sorted(cand_by_sig.values(), key=lambda c: c["score"])
+            return
+
         # Precompute consecutive gap minima in pure Python (O(N) once per update instead of O(P^2) numpy calls)
         adj_min = [math.inf] * max(0, pool_count - 1)
         for k in range(pool_count - 1):
@@ -1073,9 +1120,6 @@ class PureNecklineTracker:
                     cur_min = gap_val
                 pair_min_low[(idx_a, int(pool_indices[b]))] = cur_min
 
-        cov_cache = session.neckline_coverage_cache
-        cross_cache = session.boundary_crossing_cache
-        cand_by_sig = {}
         if self.max_touch_mode:
             self._refresh_candidates_max_touch(
                 pool, pool_indices, pool_prices, pool_body, pool_tol,
@@ -1349,83 +1393,146 @@ class PureNecklineTracker:
         min_span_days = self.min_touch_span_days
         discovered_sets = {}
 
-        for left_pos in range(pool_count):
-            left = pool[left_pos]
-            left_idx = int(left.index)
-            left_date = date_strings[left_idx]
-            sub_indices = pool_indices[left_pos:]
-            sub_prices = pool_prices[left_pos:]
-            sub_body = p_body[left_pos:]
-            sub_tol = pool_tol[left_pos:]
-            sub_lo = pool_lo[left_pos:]
-            sub_hi = pool_hi[left_pos:]
+        if isinstance(pair_min_low, np.ndarray) and accel_available():
+            low_arr = pair_min_low
+            pool_ord = np.asarray([self._date_ord(date_strings[int(idx)]) for idx in pool_indices], dtype=np.int32)
+            if min_span_months > 0:
+                pool_pm_ord = np.asarray(
+                    [self._plus_months_ord(date_strings[int(idx)], min_span_months) for idx in pool_indices],
+                    dtype=np.int32,
+                )
+            else:
+                pool_pm_ord = pool_ord
+            pool_conf_at = np.asarray([int(p.confirmed_at) for p in pool], dtype=np.int32)
+            pool_conf_atr = np.asarray([float(atr_arr[p.confirmed_at]) for p in pool], dtype=np.float64)
+            accel_res = discover_and_solve_max_touch_candidates(
+                pool_indices, pool_prices, p_body, pool_tol, pool_lo, pool_hi, pool_bc,
+                pool_conf_at, pool_ord, pool_pm_ord, pool_conf_atr, low_arr,
+                b_top, wick_caps, bar_floor,
+                self.min_gap, self.min_tests, min_span_months, min_span_days,
+                self.interior_pos_min, self.interior_pos_max,
+                self.min_departure_atr, self.use_annualized_slope,
+                self.max_annual_decline, self.max_annual_rise,
+                self.max_cumulative_decline, self.max_cumulative_rise,
+                self.max_decline, self.max_rise, self.tick_size,
+                cache_ptr=self._accel_cache,
+            )
+            if accel_res is not None:
+                solved_items, pair_min_mat = accel_res
+                idx_to_pos = {int(pool_indices[k]): k for k in range(pool_count)}
 
-            l_hi_v = float(pool_hi[left_pos])
-            l_p_v = float(pool_prices[left_pos])
-            l_lo_v = float(pool_lo[left_pos])
-            l_bc_v = float(pool_bc[left_pos])
+                class _PairMinView:
+                    def __init__(self, mat, mapping):
+                        self._mat = mat
+                        self._map = mapping
 
-            for right_pos in range(left_pos + 1, pool_count):
-                right = pool[right_pos]
-                right_idx = int(right.index)
-                span_x = right_idx - left_idx
-                if span_x < self.min_gap:
-                    continue
-                r_min, r_max = self._slope_bounds_for_dates(left_date, date_strings[right_idx])
-                r_hi_v = float(pool_hi[right_pos])
-                r_p_v = float(pool_prices[right_pos])
-                r_lo_v = float(pool_lo[right_pos])
-                r_bc_v = float(pool_bc[right_pos])
+                    def get(self, key, default=math.inf):
+                        a = self._map.get(key[0])
+                        b = self._map.get(key[1])
+                        if a is None or b is None:
+                            return default
+                        return float(self._mat[a, b])
 
-                raw_pairs = [
-                    (l_p_v, r_p_v),
-                    (l_lo_v, r_lo_v),
-                    (l_hi_v, r_lo_v),
-                    (l_lo_v, r_hi_v),
-                    (l_bc_v, r_bc_v),
-                ]
-                if right_pos == pool_count - 1:
-                    for lp_ray in (l_p_v, l_lo_v):
-                        raw_pairs.append((lp_ray, lp_ray))
-                        raw_pairs.append((lp_ray, lp_ray * (1.0 + r_min)))
-                        raw_pairs.append((lp_ray, lp_ray * (1.0 + r_max)))
-
-                seen_vals = set()
-                for lp_v, rp_v in raw_pairs:
-                    if lp_v <= 0.0 or rp_v <= 0.0:
-                        continue
-                    rel_chg = (rp_v - lp_v) / lp_v
-                    if rel_chg < r_min - 1e-12 or rel_chg > r_max + 1e-12:
-                        continue
-                    v_key = (round(lp_v, 6), round(rp_v, 6))
-                    if v_key in seen_vals:
-                        continue
-                    seen_vals.add(v_key)
-
-                    slope = (rp_v - lp_v) / span_x
-                    intercept = lp_v - slope * left_idx
-                    line_sub = slope * sub_indices + intercept
-                    match_offsets = np.flatnonzero((line_sub >= sub_lo - 1e-12) & (line_sub <= sub_hi + 1e-12))
-                    if len(match_offsets) < self.min_tests:
-                        continue
-                    first_d = date_strings[int(pool_indices[left_pos + int(match_offsets[0])])]
-                    last_d = date_strings[int(pool_indices[left_pos + int(match_offsets[-1])])]
-                    span_ok = (
-                        last_d >= _add_calendar_months_str(first_d, min_span_months)
-                        if min_span_months > 0
-                        else _days_between_str(first_d, last_d) >= min_span_days
+                pair_view = _PairMinView(pair_min_mat, idx_to_pos)
+                for sig, frozen_index, slope_val, intercept_val in solved_items:
+                    solved_line = {"slope": slope_val, "intercept": intercept_val}
+                    final_grouped = [
+                        (
+                            pool[idx_to_pos[idx]],
+                            float(pool_tol[idx_to_pos[idx]]),
+                            abs(float(pool_prices[idx_to_pos[idx]]) - float(_at(solved_line, idx))),
+                            "corridor",
+                            float(_at(solved_line, idx)),
+                        )
+                        for idx in sig
+                    ]
+                    self._register_candidate(
+                        final_grouped, solved_line, "supply_corridor", "max_touch_high_tip",
+                        current_index, date_strings, high_arr, close_arr, atr_arr,
+                        body_top_arr, tolerances, pair_view, cov_cache, cross_cache, cand_by_sig,
+                        min_frozen_index=frozen_index,
                     )
-                    if not span_ok:
+                return
+            pair_min_low = {}
+
+        if not discovered_sets and not isinstance(pair_min_low, np.ndarray) and not hasattr(pair_min_low, "_mat"):
+            for left_pos in range(pool_count):
+                left = pool[left_pos]
+                left_idx = int(left.index)
+                left_date = date_strings[left_idx]
+                sub_indices = pool_indices[left_pos:]
+                sub_prices = pool_prices[left_pos:]
+                sub_body = p_body[left_pos:]
+                sub_tol = pool_tol[left_pos:]
+                sub_lo = pool_lo[left_pos:]
+                sub_hi = pool_hi[left_pos:]
+
+                l_hi_v = float(pool_hi[left_pos])
+                l_p_v = float(pool_prices[left_pos])
+                l_lo_v = float(pool_lo[left_pos])
+                l_bc_v = float(pool_bc[left_pos])
+
+                for right_pos in range(left_pos + 1, pool_count):
+                    right = pool[right_pos]
+                    right_idx = int(right.index)
+                    span_x = right_idx - left_idx
+                    if span_x < self.min_gap:
                         continue
-                    high_devs = np.abs(sub_prices - line_sub)
-                    grouped = self._group_independent_touches(
-                        pool, left_pos, match_offsets, sub_prices, sub_body, sub_tol,
-                        high_devs, None, slope, intercept, pair_min_low, atr_arr,
-                    )
-                    if len(grouped) >= self.min_tests:
-                        sig = tuple(int(e[0].index) for e in grouped)
-                        if sig not in discovered_sets:
-                            discovered_sets[sig] = grouped
+                    r_min, r_max = self._slope_bounds_for_dates(left_date, date_strings[right_idx])
+                    r_hi_v = float(pool_hi[right_pos])
+                    r_p_v = float(pool_prices[right_pos])
+                    r_lo_v = float(pool_lo[right_pos])
+                    r_bc_v = float(pool_bc[right_pos])
+
+                    raw_pairs = [
+                        (l_p_v, r_p_v),
+                        (l_lo_v, r_lo_v),
+                        (l_hi_v, r_lo_v),
+                        (l_lo_v, r_hi_v),
+                        (l_bc_v, r_bc_v),
+                    ]
+                    if right_pos == pool_count - 1:
+                        for lp_ray in (l_p_v, l_lo_v):
+                            raw_pairs.append((lp_ray, lp_ray))
+                            raw_pairs.append((lp_ray, lp_ray * (1.0 + r_min)))
+                            raw_pairs.append((lp_ray, lp_ray * (1.0 + r_max)))
+
+                    seen_vals = set()
+                    for lp_v, rp_v in raw_pairs:
+                        if lp_v <= 0.0 or rp_v <= 0.0:
+                            continue
+                        rel_chg = (rp_v - lp_v) / lp_v
+                        if rel_chg < r_min - 1e-12 or rel_chg > r_max + 1e-12:
+                            continue
+                        v_key = (round(lp_v, 6), round(rp_v, 6))
+                        if v_key in seen_vals:
+                            continue
+                        seen_vals.add(v_key)
+
+                        slope = (rp_v - lp_v) / span_x
+                        intercept = lp_v - slope * left_idx
+                        line_sub = slope * sub_indices + intercept
+                        match_offsets = np.flatnonzero((line_sub >= sub_lo - 1e-12) & (line_sub <= sub_hi + 1e-12))
+                        if len(match_offsets) < self.min_tests:
+                            continue
+                        first_d = date_strings[int(pool_indices[left_pos + int(match_offsets[0])])]
+                        last_d = date_strings[int(pool_indices[left_pos + int(match_offsets[-1])])]
+                        span_ok = (
+                            last_d >= _add_calendar_months_str(first_d, min_span_months)
+                            if min_span_months > 0
+                            else _days_between_str(first_d, last_d) >= min_span_days
+                        )
+                        if not span_ok:
+                            continue
+                        high_devs = np.abs(sub_prices - line_sub)
+                        grouped = self._group_independent_touches(
+                            pool, left_pos, match_offsets, sub_prices, sub_body, sub_tol,
+                            high_devs, None, slope, intercept, pair_min_low, atr_arr,
+                        )
+                        if len(grouped) >= self.min_tests:
+                            sig = tuple(int(e[0].index) for e in grouped)
+                            if sig not in discovered_sets:
+                                discovered_sets[sig] = grouped
 
         ordered_sigs = sorted(
             discovered_sets.keys(),
@@ -1471,33 +1578,39 @@ class PureNecklineTracker:
                 alpha_max = 1.0 + r_max
 
                 x0 = xs[0]
-                cuts: list[tuple[int, float]] = []
-                solved_line = None
-                for _ in range(6):
-                    cand_line = _solve_high_tip_polygon_qp(
+                if accel_available():
+                    solved_line = solve_high_tip_cutting_plane(
                         xs, highs, lowers, uppers, tols,
-                        alpha_min, alpha_max, self.tick_size, extra_lower_bounds=cuts,
+                        alpha_min, alpha_max, self.tick_size, bar_floor, frozen_index,
                     )
-                    if cand_line is None:
-                        solved_line = None
-                        break
-                    idx_arr = np.arange(x0, frozen_index + 1, dtype=float)
-                    line_vals = cand_line["slope"] * idx_arr + cand_line["intercept"]
-                    viol = bar_floor[x0:frozen_index + 1] - line_vals
-                    finite_mask = np.isfinite(viol)
-                    if not np.any(finite_mask):
-                        solved_line = cand_line
-                        break
-                    worst_rel = int(np.argmax(np.where(finite_mask, viol, -np.inf)))
-                    if viol[worst_rel] <= 1e-9:
-                        solved_line = cand_line
-                        break
-                    xc = x0 + worst_rel
-                    fc = float(bar_floor[xc])
-                    if (xc, fc) in cuts:
-                        solved_line = None
-                        break
-                    cuts.append((xc, fc))
+                else:
+                    cuts: list[tuple[int, float]] = []
+                    solved_line = None
+                    for _ in range(6):
+                        cand_line = _solve_high_tip_polygon_qp(
+                            xs, highs, lowers, uppers, tols,
+                            alpha_min, alpha_max, self.tick_size, extra_lower_bounds=cuts,
+                        )
+                        if cand_line is None:
+                            solved_line = None
+                            break
+                        idx_arr = np.arange(x0, frozen_index + 1, dtype=float)
+                        line_vals = cand_line["slope"] * idx_arr + cand_line["intercept"]
+                        viol = bar_floor[x0:frozen_index + 1] - line_vals
+                        finite_mask = np.isfinite(viol)
+                        if not np.any(finite_mask):
+                            solved_line = cand_line
+                            break
+                        worst_rel = int(np.argmax(np.where(finite_mask, viol, -np.inf)))
+                        if viol[worst_rel] <= 1e-9:
+                            solved_line = cand_line
+                            break
+                        xc = x0 + worst_rel
+                        fc = float(bar_floor[xc])
+                        if (xc, fc) in cuts:
+                            solved_line = None
+                            break
+                        cuts.append((xc, fc))
                 self._max_touch_solve_cache[solve_key] = solved_line
 
             if solved_line is None:
@@ -1581,8 +1694,10 @@ class PureNecklineTracker:
 
             if candidate["frozen_index"] >= current_index:
                 continue
-            if self._is_consumed(candidate, current_index):
-                continue
+            if candidate.get("_consumed_checked_rev") != self._consumed_revision:
+                if self._is_consumed(candidate, current_index):
+                    continue
+                candidate["_consumed_checked_rev"] = self._consumed_revision
 
             line = candidate["line"]
             first_idx = candidate["first_pivot"].index

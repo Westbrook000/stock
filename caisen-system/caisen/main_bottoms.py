@@ -16,6 +16,7 @@ from typing import Iterable
 import numpy as np
 import pandas as pd
 
+from ._accel import accel_available, triangle_find_candidates
 from .indicators import atr, volume_ratio
 from .rules.catalog import load_rule_catalog
 from .research_config import current_recognition_experiment
@@ -639,7 +640,8 @@ def _independent_neckline_tests(pivots, first_trough, last_anchor, atr_values, d
                                 lower_index=None, upper_index=None, minimum_level=None,
                                 maximum_level=None, bars=None,
                                 return_candidates=False, diagnostics=None,
-                                trusted_readonly_cache=False, search_window_start=None):
+                                trusted_readonly_cache=False, search_window_start=None,
+                                fixed_line=None):
     """Select a causal pressure boundary by independent tests and interval coverage.
 
     Candidate lines are anchored by pairs of confirmed touches, then collect
@@ -814,7 +816,7 @@ def _independent_neckline_tests(pivots, first_trough, last_anchor, atr_values, d
     interval_minima, interval_state = _touch_interval_minima(
         candidate_indices, low_indices, low_prices, low_range_index,
         previous=(prior.get("interval_state") if prior is not None else None))
-    if memo is not None or pair_memo is not None:
+    if fixed_line is None and (memo is not None or pair_memo is not None):
         # Departures depend only on interval minima between pressure touches;
         # a new, higher internal low must not force the same pool to be rebuilt.
         memo_key = (tuple((p.index, p.price, p.confirmed_at, p.scale) for p in candidates),
@@ -918,7 +920,18 @@ def _independent_neckline_tests(pivots, first_trough, last_anchor, atr_values, d
     else:
         anchor_pairs = ([] if use_potential_pairs else list(combinations(candidates, 2)))
     prechecked_pairs = None
-    if use_potential_pairs:
+    if fixed_line is not None:
+        use_potential_pairs = False
+        prechecked_pairs = None
+        f_slope = float(fixed_line["slope"])
+        f_intercept = float(fixed_line["intercept"])
+        f_devs = np.abs(candidate_prices[:candidate_end] - (f_slope * candidate_indices[:candidate_end] + f_intercept))
+        f_tols = np.maximum(candidate_tolerances[:candidate_end], 2.0 * tick_size)
+        f_matches = np.flatnonzero(f_devs <= f_tols)
+        if len(f_matches) < minimum_test_count:
+            return []
+        anchor_pairs = list(combinations([candidates[int(k)] for k in f_matches], 2))
+    elif use_potential_pairs:
         matching_pairs = potential_pair_cache.matching_pairs(candidates, minimum_gap)
         if incremental_pair_keys is not None:
             matching_pairs = [pair for pair in matching_pairs
@@ -942,7 +955,10 @@ def _independent_neckline_tests(pivots, first_trough, last_anchor, atr_values, d
         cached_pair = (prechecked_pairs.get((potential_pair_cache._pivot_key(left),
                                              potential_pair_cache._pivot_key(right)))
                        if prechecked_pairs is not None else None)
-        if cached_pair is not None:
+        if fixed_line is not None:
+            line = dict(fixed_line)
+            base_line = line
+        elif cached_pair is not None:
             if (cached_pair["line"] is None
                     or not cached_pair["anchors_within_tolerance"]
                     or cached_pair["coverage_passed"] is False):
@@ -1439,6 +1455,26 @@ def _structure_candidates(pivots, timeframe, atr_values=None, tick_size=0.01,
                     -item[4][2].index, -item[4][0].index, item[1], item[3]))[4])
             candidates.append(("inverse_head_shoulders", selected))
     if "triangle_bottom" in allowed:
+      if accel_available() and len(lows) >= 3 and len(high_indices) >= 2:
+          h_idx, h_prc, h_tol, l_idx, l_prc, l_tol = vectors
+          tri_tuples = triangle_find_candidates(
+              l_idx, l_prc, l_tol,
+              h_idx, h_prc, h_tol,
+          )
+          if tri_tuples is not None:
+              high_idx_list = high_indices.tolist()
+              for k1, h1, k2, h2, k3 in tri_tuples:
+                  candidates.append([
+                      "triangle_bottom",
+                      [
+                          lows[k1],
+                          high_pivot_by_index[high_idx_list[h1]],
+                          lows[k2],
+                          high_pivot_by_index[high_idx_list[h2]],
+                          lows[k3],
+                      ],
+                  ])
+              return candidates
       high_indices_list = high_indices.tolist()
       high_prices_list = high_prices.tolist()
       pair_max_high = {}
@@ -1619,6 +1655,16 @@ def _make_main_pattern(bars, code, kind, timeframe, family, sequence, pivots,
 
     from .structure_boundary import pressure_search_start, formation_start_index, has_new_tests_after_failure
     search_start = pressure_search_start(dates, timeframe)
+    triangle_fixed_neckline = None
+    if family == "triangle_bottom":
+        triangle_fixed_neckline = _qualify_neckline_slope(
+            _line((triangle_highs[0].index, triangle_highs[0].price),
+                  (triangle_highs[-1].index, triangle_highs[-1].price)),
+            triangle_highs[0].index,
+            triangle_highs[-1].index,
+        )
+        if triangle_fixed_neckline is None:
+            return None
     neckline_candidates = _independent_neckline_tests(
         pivots, first_trough, last_anchor, atr_values, dates, tick_size, timeframe,
         search_window_start=(search_start if family in {"w_bottom", "inverse_head_shoulders"} else None),
@@ -1633,6 +1679,7 @@ def _make_main_pattern(bars, code, kind, timeframe, family, sequence, pivots,
         bars=frame, return_candidates=True,
         diagnostics=neckline_diagnostics if collect_diagnostics else None,
         trusted_readonly_cache=True,
+        fixed_line=triangle_fixed_neckline,
     )
     neckline_candidates = [candidate for candidate in neckline_candidates
                            if len(candidate["tests"]) >= minimum_test_count]

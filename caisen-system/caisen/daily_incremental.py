@@ -135,6 +135,7 @@ class DailyRecognitionSession:
                             "date_index_builds": 0}
         self._prefix_frame_cache = None
         self._prefix_frame_cache_length = -1
+        self._growing_buffers = {}
 
     def _ensure_bar_views(self):
         """Synchronize columnar bar caches when callers populate `self.bars` directly."""
@@ -151,13 +152,35 @@ class DailyRecognitionSession:
             self.close_values = [float(bar["close"]) if "close" in bar else np.nan for bar in self.bars]
 
     def _cached_float_array(self, attr_name: str, values: List[float]) -> np.ndarray:
-        """Return a cached float64 ndarray for `values`, rebuilt only when its length grows."""
-        cached = getattr(self, attr_name, None)
-        if cached is not None and len(cached) == len(values):
-            return cached
-        arr = np.asarray(values, dtype=float)
-        setattr(self, attr_name, arr)
-        return arr
+        """Return a cached float64 ndarray view for `values` using an exponentially growing buffer."""
+        n = len(values)
+        entry = self._growing_buffers.get(attr_name)
+        if entry is None:
+            cap = max(256, n)
+            buf = np.empty(cap, dtype=float)
+            if n:
+                buf[:n] = values
+            self._growing_buffers[attr_name] = [buf, n]
+            return buf[:n]
+        buf, filled = entry
+        if n == filled:
+            return buf[:n]
+        if n < filled:
+            buf[:n] = values
+            entry[1] = n
+            return buf[:n]
+        if n > len(buf):
+            new_cap = max(256, len(buf))
+            while new_cap < n:
+                new_cap *= 2
+            new_buf = np.empty(new_cap, dtype=float)
+            if filled:
+                new_buf[:filled] = buf[:filled]
+            buf = new_buf
+            entry[0] = buf
+        buf[filled:n] = values[filled:n]
+        entry[1] = n
+        return buf[:n]
 
     def _frame_for_current_prefix(self):
         """Build one reusable frame and immutable numeric views for this prefix."""
@@ -1562,6 +1585,11 @@ class DailyRecognitionSession:
             # new high. Slightly rising lines are flattened to horizontal, so
             # this point also cannot add a touch to an older qualified line.
             return False
+        if family == "triangle_bottom":
+            last_anchor_idx = max(p.index for p in candidate["sequence"])
+            if not candidate.get("needs_initial_eval") and pressure_pivot.index > last_anchor_idx:
+                return False
+            return True
         return True
 
     def _evaluate(self, pressure_pivot=None):
@@ -2215,6 +2243,7 @@ class DailyRecognitionSession:
         self.volume_values.append(float(row.get("volume", np.nan)))
         self._prefix_frame_cache = None
         self._prefix_frame_cache_length = -1
+        self._growing_buffers = {}
         date_text = str(row["date"].date())
         previous_date_count = len(self.date_strings)
         self.date_strings.append(date_text)
@@ -2242,7 +2271,7 @@ class DailyRecognitionSession:
             pressure_locations = {(item.index, item.kind) for item in self.pressure["pivots"]}
             changed_pressure_variant = any((pivot.index, pivot.kind) in pressure_locations
                                            for _, pivot in refreshed)
-        if self.include_main_structures and self.boundary_first and (pressure_pivot is not None or changed_pressure_variant):
+        if self.include_main_structures and self.boundary_first and not self.pure_neckline_mode and (pressure_pivot is not None or changed_pressure_variant):
             self._prepare_boundary_pairs()
         if self.include_main_structures and self.pure_neckline_tracker is not None and (pressure_pivot is not None or changed_pressure_variant):
             self.pure_neckline_tracker.refresh_candidates(self, i)

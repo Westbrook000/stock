@@ -55,6 +55,7 @@ class RecognitionExperimentConfig:
     pure_neckline_max_annual_rise: float = 0.05
     pure_neckline_max_cumulative_decline: float = 0.35
     pure_neckline_max_cumulative_rise: float = 0.08
+    bull_flag_min_impulse_ratio: float = 0.0
 
     def __post_init__(self):
         if not self.experiment_id:
@@ -132,6 +133,8 @@ class RecognitionExperimentConfig:
             raise ValueError("pure_neckline_max_cumulative_decline must be in [0, 1)")
         if float(self.pure_neckline_max_cumulative_rise) < 0.0:
             raise ValueError("pure_neckline_max_cumulative_rise must be >= 0.0")
+        if float(self.bull_flag_min_impulse_ratio) < 0.0:
+            raise ValueError("bull_flag_min_impulse_ratio must be >= 0.0")
 
     def cache_key(self):
         base = (
@@ -217,6 +220,11 @@ class RecognitionExperimentConfig:
                 float(self.pure_neckline_max_annual_rise),
                 float(self.pure_neckline_max_cumulative_decline),
                 float(self.pure_neckline_max_cumulative_rise),
+            )
+        if float(self.bull_flag_min_impulse_ratio) > 0.0:
+            key = key + (
+                "bull_flag_min_impulse_ratio",
+                float(self.bull_flag_min_impulse_ratio),
             )
         return key
 
@@ -354,6 +362,31 @@ def pure_neckline_bottom_v6_max_touch_experiment() -> RecognitionExperimentConfi
     )
 
 
+def pure_neckline_bottom_v6_flag_a1_experiment() -> RecognitionExperimentConfig:
+    """Pure-neckline bottom v6 + bull_flag minimum 15% flagpole impulse ratio (A1)."""
+    return RecognitionExperimentConfig(
+        experiment_id="pure_neckline_bottom_v6_flag_a1",
+        pure_neckline_mode=True,
+        pure_neckline_min_touch_span_months=6,
+        pure_neckline_enforce_overall_maturity=False,
+        pure_neckline_interior_pos_min=0.50,
+        pure_neckline_interior_pos_max=1.0,
+        pure_neckline_dual_track_coverage=True,
+        pure_neckline_max_wick_pierce_bars=0,
+        pure_neckline_max_wick_pierce_atr=1.0,
+        pure_neckline_unlimited_wick_pierce_bars=True,
+        pure_neckline_use_annualized_slope=True,
+        pure_neckline_max_annual_decline=0.25,
+        pure_neckline_max_annual_rise=0.05,
+        pure_neckline_max_cumulative_decline=0.35,
+        pure_neckline_max_cumulative_rise=0.08,
+        pure_neckline_max_touch_mode=True,
+        pure_neckline_reject_rising_slope=False,
+        pure_neckline_flat_snap_decline=0.0,
+        bull_flag_min_impulse_ratio=0.15,
+    )
+
+
 def production_default_recognition_config() -> RecognitionExperimentConfig:
     """Default recognition configuration (pure_neckline_bottom_v6_max_touch) used by production backtests and market scans."""
     return pure_neckline_bottom_v6_max_touch_experiment()
@@ -380,6 +413,8 @@ def resolve_named_experiment(name: Optional[str]) -> Optional[RecognitionExperim
         return pure_neckline_bottom_v5_corridor_mixed_experiment()
     if normalized in {"pure_neckline_bottom_v6_max_touch", "pure_neckline_bottom_v6"}:
         return pure_neckline_bottom_v6_max_touch_experiment()
+    if normalized in {"pure_neckline_bottom_v6_flag_a1", "flag_a1"}:
+        return pure_neckline_bottom_v6_flag_a1_experiment()
     raise ValueError(f"unknown recognition experiment: {name}")
 
 
@@ -439,6 +474,8 @@ def recognition_context_snapshot():
             "max_cumulative_decline": float(config.pure_neckline_max_cumulative_decline),
             "max_cumulative_rise": float(config.pure_neckline_max_cumulative_rise),
         }
+    if float(config.bull_flag_min_impulse_ratio) > 0.0:
+        payload["bull_flag_min_impulse_ratio"] = float(config.bull_flag_min_impulse_ratio)
     return {"recognition_experiment": payload}
 
 

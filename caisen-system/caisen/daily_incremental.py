@@ -838,6 +838,9 @@ class DailyRecognitionSession:
                 continue
             self._flag_floor_checked[cache_seq_key] = i
             impulse, correction = hi0 - lo0, hi0 - lo2
+            min_impulse_ratio = float(getattr(self.recognition_config, "bull_flag_min_impulse_ratio", 0.0) or 0.0)
+            if min_impulse_ratio > 0.0 and (lo0 <= 0.0 or (impulse / lo0) < min_impulse_ratio - 1e-12):
+                continue
             if (i1 - i0 < 4 or i4 - i1 < 5 or impulse <= 0 or
                     correction < impulse * 0.12 or correction > impulse * 0.50 or
                     lo1 <= lo0 or lo2 <= lo0 or hi1 >= hi0 or hi1 <= lo2):

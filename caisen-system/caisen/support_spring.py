@@ -1,0 +1,595 @@
+"""Causal detector for independent horizontal Support Spring reversals."""
+
+from __future__ import annotations
+
+from bisect import bisect_left
+from collections import defaultdict
+from copy import deepcopy
+from datetime import date as _date
+import math
+
+import numpy as np
+
+from .main_bottoms import MAIN_RULES, _subtract_calendar_years_str
+from .schemas import Pattern, Pivot
+
+SOURCE_RULE_VERSION = str(MAIN_RULES.get("source_rule_version", "unknown"))
+
+
+def _days_between_str(d1: str, d2: str) -> int:
+    return (_date.fromisoformat(str(d2)[:10]) - _date.fromisoformat(str(d1)[:10])).days
+
+
+class SupportSpringTracker:
+    """Tracks causal horizontal Support Floors, bounded breakdowns, and zero-buffer reclaims."""
+
+    def __init__(
+        self,
+        code,
+        kind,
+        timeframe,
+        tick_size,
+        config,
+        recognition_context,
+        prior_price_context=None,
+    ):
+        self.code = str(code)
+        self.kind = str(kind)
+        self.timeframe = str(timeframe)
+        self.tick_size = max(float(tick_size), 1e-6)
+        self.config = config
+        self.recognition_context = deepcopy(recognition_context or {})
+        self.prior_price_context = prior_price_context or {}
+
+        self.weekly = self.timeframe in {"1w", "weekly", "week"}
+        self.window_years = int(
+            MAIN_RULES.get("timeframes", {})
+            .get(self.timeframe, {})
+            .get("structure_window_calendar_years", 10 if self.weekly else 5)
+        )
+        neckline_rules = MAIN_RULES.get("neckline_tests", {})
+        self.min_gap = int(
+            neckline_rules.get(
+                "minimum_separation_weekly_bars"
+                if self.weekly
+                else "minimum_separation_daily_sessions",
+                2 if self.weekly else 10,
+            )
+        )
+        self.min_departure_atr = float(neckline_rules.get("minimum_departure_atr", 1.0))
+        self.tolerance_atr = float(neckline_rules.get("tolerance_atr", 0.5))
+        self.min_tol_ticks = int(neckline_rules.get("minimum_tolerance_ticks", 2))
+
+        self.min_touches = int(config.support_spring_min_touches)
+        self.max_breakdown_depth = float(config.support_spring_max_breakdown_depth)
+        self.reclaim_window_bars = int(
+            config.support_spring_reclaim_window_weekly
+            if self.weekly
+            else config.support_spring_reclaim_window_daily
+        )
+        self.max_last_touch_age_days = int(config.support_spring_max_last_touch_age_days)
+        self.enforce_low_position = bool(config.support_spring_enforce_low_position)
+        self.max_history_position = float(config.support_spring_max_history_position)
+        self.min_pre_drawdown = float(config.support_spring_min_pre_drawdown)
+        self.pre_drawdown_years = int(config.support_spring_pre_drawdown_years)
+
+        self.prefix_min_low = np.inf
+        self.prefix_max_high = -np.inf
+        self.last_bar_index = -1
+
+        self.active_candidates: list[dict] = []
+        self.consumed_phases: list[dict] = []
+        self._consumed_by_floor: dict[int, list[dict]] = defaultdict(list)
+        self.confirmed_patterns: list[Pattern] = []
+        self.invalidated_patterns: list[Pattern] = []
+
+    def on_bar(self, index: int, high: float, low: float):
+        if np.isfinite(low) and low < self.prefix_min_low:
+            self.prefix_min_low = float(low)
+        if np.isfinite(high) and high > self.prefix_max_high:
+            self.prefix_max_high = float(high)
+        self.last_bar_index = int(index)
+
+    def _floor_bin(self, floor: float) -> int:
+        return int(math.floor(float(floor) / max(self.tick_size, 1e-6)))
+
+    def _is_consumed(self, floor: float, touch_indices: tuple[int, ...]) -> bool:
+        b = self._floor_bin(floor)
+        tset = set(touch_indices)
+        tol = 0.5 * self.tick_size
+        for db in (-1, 0, 1):
+            for phase in self._consumed_by_floor.get(b + db, ()):
+                if abs(float(phase["floor"]) - float(floor)) <= tol and (
+                    len(tset & phase["touch_indices"]) >= 2
+                    or tset == phase["touch_indices"]
+                ):
+                    return True
+        return False
+
+    def _remember_consumed(self, candidate: dict, bar_index: int, reason: str):
+        phase = {
+            "floor": float(candidate["floor"]),
+            "touch_indices": set(candidate["touch_indices"]),
+            "bar_index": int(bar_index),
+            "reason": str(reason),
+        }
+        self.consumed_phases.append(phase)
+        self._consumed_by_floor[self._floor_bin(phase["floor"])].append(phase)
+
+    def _body_bottom_array(self, session) -> np.ndarray:
+        open_arr = session._cached_float_array("_spring_open_arr", session.open_values)
+        close_arr = session._cached_float_array("_spring_close_arr", session.close_values)
+        return np.minimum(open_arr, close_arr)
+
+    def _group_independent_touches(
+        self,
+        pivots: list[Pivot],
+        floor: float,
+        high_arr: np.ndarray,
+        atr_arr: np.ndarray,
+        tols: list[float],
+    ) -> list[tuple[Pivot, float]]:
+        grouped: list[tuple[Pivot, float]] = []
+        for pivot, tol in zip(pivots, tols):
+            if grouped:
+                prev = grouped[-1][0]
+                if pivot.index - prev.index < self.min_gap:
+                    continue
+                if pivot.index <= prev.index + 1:
+                    continue
+                between = high_arr[prev.index + 1 : pivot.index]
+                finite_between = between[np.isfinite(between)]
+                if not len(finite_between):
+                    continue
+                between_high = float(np.max(finite_between))
+                departure = between_high - float(floor)
+                prev_atr = atr_arr[prev.confirmed_at] if prev.confirmed_at < len(atr_arr) else math.nan
+                cur_atr = atr_arr[pivot.confirmed_at] if pivot.confirmed_at < len(atr_arr) else math.nan
+                ref_atr = max(
+                    float(prev_atr) if math.isfinite(prev_atr) else 0.0,
+                    float(cur_atr) if math.isfinite(cur_atr) else 0.0,
+                )
+                if ref_atr <= 0.0 or departure < self.min_departure_atr * ref_atr:
+                    continue
+            grouped.append((pivot, float(tol)))
+        return grouped
+
+    def _fit_horizontal_floor(
+        self,
+        sub_pivots: list[Pivot],
+        sub_tols: list[float],
+        sub_body_bots: list[float],
+        low_arr: np.ndarray,
+        body_bot_arr: np.ndarray,
+        high_arr: np.ndarray,
+        atr_arr: np.ndarray,
+    ) -> dict | None:
+        if len(sub_pivots) < self.min_touches:
+            return None
+        first_idx = sub_pivots[0].index
+        frozen_idx = max(p.confirmed_at for p in sub_pivots)
+        y_lo = max(float(p.price) - tol for p, tol in zip(sub_pivots, sub_tols))
+        y_hi = min(bb + tol for bb, tol in zip(sub_body_bots, sub_tols))
+
+        # Formation-period Body-Strict Support Coverage & 1.0 ATR lower-wick cap
+        for j in range(first_idx, frozen_idx + 1):
+            atr_j = float(atr_arr[j]) if j < len(atr_arr) and math.isfinite(atr_arr[j]) else 0.0
+            body_tol = max(self.min_tol_ticks * self.tick_size, self.tolerance_atr * atr_j)
+            wick_tol = max(self.min_tol_ticks * self.tick_size, 1.0 * atr_j)
+            bb_j = float(body_bot_arr[j])
+            low_j = float(low_arr[j])
+            if not (math.isfinite(bb_j) and math.isfinite(low_j)):
+                return None
+            y_hi = min(y_hi, bb_j + body_tol, low_j + wick_tol)
+            if y_lo > y_hi + 1e-12:
+                return None
+
+        weights = [1.0 / max(tol, self.tick_size) ** 2 for tol in sub_tols]
+        w_sum = sum(weights)
+        if w_sum <= 0.0:
+            return None
+        y_raw = sum(w * float(p.price) for w, p in zip(weights, sub_pivots)) / w_sum
+        floor = min(max(y_raw, y_lo), y_hi)
+
+        grouped = self._group_independent_touches(sub_pivots, floor, high_arr, atr_arr, sub_tols)
+        if len(grouped) < self.min_touches:
+            return None
+
+        # Refit cleanly on the independent touches
+        ind_pivots = [p for p, _ in grouped]
+        ind_tols = [t for _, t in grouped]
+        ind_frozen = max(p.confirmed_at for p in ind_pivots)
+        ind_lo = max(float(p.price) - tol for p, tol in zip(ind_pivots, ind_tols))
+        ind_hi = min(float(body_bot_arr[p.index]) + tol for p, tol in zip(ind_pivots, ind_tols))
+        for j in range(ind_pivots[0].index, ind_frozen + 1):
+            atr_j = float(atr_arr[j]) if j < len(atr_arr) and math.isfinite(atr_arr[j]) else 0.0
+            body_tol = max(self.min_tol_ticks * self.tick_size, self.tolerance_atr * atr_j)
+            wick_tol = max(self.min_tol_ticks * self.tick_size, 1.0 * atr_j)
+            ind_hi = min(ind_hi, float(body_bot_arr[j]) + body_tol, float(low_arr[j]) + wick_tol)
+            if ind_lo > ind_hi + 1e-12:
+                return None
+        ind_w = [1.0 / max(tol, self.tick_size) ** 2 for tol in ind_tols]
+        ind_y_raw = sum(w * float(p.price) for w, p in zip(ind_w, ind_pivots)) / sum(ind_w)
+        ind_floor = min(max(ind_y_raw, ind_lo), ind_hi)
+        residual = sum(w * (float(p.price) - ind_floor) ** 2 for w, p in zip(ind_w, ind_pivots))
+        return {
+            "floor": float(ind_floor),
+            "touches": ind_pivots,
+            "touch_tols": ind_tols,
+            "touch_indices": tuple(p.index for p in ind_pivots),
+            "first_pivot": ind_pivots[0],
+            "last_pivot": ind_pivots[-1],
+            "frozen_index": int(ind_frozen),
+            "residual": float(residual),
+        }
+
+    def refresh_candidates(self, session, current_index: int):
+        pivots = session.support["pivots"]
+        if len(pivots) < self.min_touches:
+            return
+        date_strings = session.date_strings
+        current_date = date_strings[current_index]
+        window_cutoff = _subtract_calendar_years_str(current_date, self.window_years)
+        pool = [p for p in pivots if p.date >= window_cutoff]
+        if len(pool) < self.min_touches:
+            return
+
+        atr_arr = session._cached_float_array("_spring_atr_arr", session.atr_values)
+        low_arr = session._cached_float_array("_spring_low_arr", session.low_values)
+        high_arr = session._cached_float_array("_spring_high_arr", session.high_values)
+        body_bot_arr = self._body_bottom_array(session)
+
+        intervals = []
+        endpoints = []
+        for idx, pivot in enumerate(pool):
+            if pivot.confirmed_at >= len(atr_arr):
+                continue
+            atr_val = float(atr_arr[pivot.confirmed_at])
+            if not math.isfinite(atr_val) or atr_val <= 0.0:
+                continue
+            tol = max(self.min_tol_ticks * self.tick_size, self.tolerance_atr * atr_val)
+            bb = float(body_bot_arr[pivot.index])
+            lo_bound = float(pivot.price) - tol
+            hi_bound = bb + tol
+            if lo_bound > hi_bound:
+                continue
+            intervals.append((pivot, tol, bb, lo_bound, hi_bound))
+            endpoints.append((lo_bound, 0, idx))
+            endpoints.append((hi_bound, 1, idx))
+
+        if len(intervals) < self.min_touches:
+            return
+
+        endpoints.sort(key=lambda item: (item[0], item[1]))
+        active_set: set[int] = set()
+        maximal_sets: list[tuple[int, ...]] = []
+        seen_sets: set[tuple[int, ...]] = set()
+        prev_was_add = False
+        for _, kind_flag, pos in endpoints:
+            if kind_flag == 0:
+                active_set.add(pos)
+                prev_was_add = True
+            else:
+                if prev_was_add and len(active_set) >= self.min_touches:
+                    sig = tuple(sorted(active_set))
+                    if sig not in seen_sets:
+                        seen_sets.add(sig)
+                        maximal_sets.append(sig)
+                active_set.discard(pos)
+                prev_was_add = False
+
+        # Preserve in-progress breakdown candidates when new pivots confirm
+        existing_by_sig = {
+            cand["touch_indices"]: cand for cand in self.active_candidates
+        }
+        cand_by_sig: dict[tuple[int, ...], dict] = {}
+        for sig, cand in existing_by_sig.items():
+            if cand["first_pivot"].date >= window_cutoff and not self._is_consumed(cand["floor"], sig):
+                cand_by_sig[sig] = cand
+
+        for pos_tuple in maximal_sets:
+            sub_pivots = [intervals[p][0] for p in pos_tuple]
+            sub_tols = [intervals[p][1] for p in pos_tuple]
+            sub_bbs = [intervals[p][2] for p in pos_tuple]
+            for start in range(0, len(sub_pivots) - self.min_touches + 1):
+                fitted = self._fit_horizontal_floor(
+                    sub_pivots[start:],
+                    sub_tols[start:],
+                    sub_bbs[start:],
+                    low_arr,
+                    body_bot_arr,
+                    high_arr,
+                    atr_arr,
+                )
+                if fitted is None:
+                    continue
+                tsig = fitted["touch_indices"]
+                if self._is_consumed(fitted["floor"], tsig):
+                    continue
+                if tsig not in cand_by_sig:
+                    cand_by_sig[tsig] = {
+                        **fitted,
+                        "phase": "forming",
+                        "breakdown_start_index": None,
+                        "breakdown_start_date": None,
+                        "breakdown_min_low": None,
+                        "breakdown_min_low_index": None,
+                    }
+                break
+
+        self.active_candidates = list(cand_by_sig.values())
+
+    def _passes_low_position(self, session, floor: float, first_date: str, current_index: int) -> dict:
+        range_low = min(self.prefix_min_low, float(self.prior_price_context.get("low", np.inf)))
+        range_high = max(self.prefix_max_high, float(self.prior_price_context.get("high", -np.inf)))
+        pos_ratio = (
+            (floor - range_low) / (range_high - range_low)
+            if np.isfinite(range_low) and np.isfinite(range_high) and range_high > range_low
+            else np.inf
+        )
+        position_pass = bool(0.0 <= pos_ratio <= self.max_history_position + 1e-12)
+
+        date_strings = session.date_strings
+        high_arr = session.high_values
+        pre_cutoff = _subtract_calendar_years_str(first_date, self.pre_drawdown_years)
+        lo_bound = bisect_left(date_strings, pre_cutoff)
+        hi_bound = min(current_index, bisect_left(date_strings, first_date))
+        local_pre_high = -np.inf
+        if lo_bound < hi_bound:
+            high_slice = np.asarray(high_arr[lo_bound:hi_bound], dtype=float)
+            finite_h = high_slice[np.isfinite(high_slice)]
+            if len(finite_h):
+                local_pre_high = float(np.max(finite_h))
+        ctx_pre_high = float(self.prior_price_context.get("two_year_high", {}).get(first_date, -np.inf))
+        pre_high = max(local_pre_high, ctx_pre_high)
+        if not np.isfinite(pre_high) or pre_high <= 0.0:
+            pre_high = None
+            pre_drawdown = None
+        else:
+            pre_drawdown = (pre_high - floor) / pre_high
+        drawdown_pass = bool(
+            pre_drawdown is not None and pre_drawdown >= self.min_pre_drawdown - 1e-12
+        )
+        passed = True if not self.enforce_low_position else (position_pass or drawdown_pass)
+        return {
+            "passed": passed,
+            "position_pass": position_pass,
+            "drawdown_pass": drawdown_pass,
+            "pos_ratio": float(pos_ratio) if np.isfinite(pos_ratio) else None,
+            "pre_high": pre_high,
+            "pre_drawdown": float(pre_drawdown) if pre_drawdown is not None else None,
+            "range_low": float(range_low) if np.isfinite(range_low) else None,
+            "range_high": float(range_high) if np.isfinite(range_high) else None,
+        }
+
+    def step_bar(self, session, current_index: int) -> list[Pattern]:
+        date_strings = session.date_strings
+        current_date = date_strings[current_index]
+        close_curr = float(session.close_values[current_index])
+        low_curr = float(session.low_values[current_index])
+        atr_arr = session.atr_values
+
+        # Advance post-confirmation invalidation for confirmed patterns
+        for pattern in self.confirmed_patterns:
+            if pattern.state != "confirmed" or pattern.confirmed_at is None:
+                continue
+            if current_index <= int(pattern.confirmed_at):
+                continue
+            floor_val = float(pattern.invalidation)
+            pattern.last_observed_date = current_date
+            if close_curr < floor_val:
+                pattern.state = "invalidated"
+                self.invalidated_patterns.append(pattern)
+
+        if not self.active_candidates:
+            return []
+
+        window_cutoff = _subtract_calendar_years_str(current_date, self.window_years)
+        retained: list[dict] = []
+        emitted: list[tuple[dict, dict]] = []
+
+        for cand in self.active_candidates:
+            if cand["first_pivot"].date < window_cutoff:
+                continue
+            if self._is_consumed(cand["floor"], cand["touch_indices"]):
+                continue
+            if current_index <= cand["frozen_index"]:
+                retained.append(cand)
+                continue
+
+            floor = float(cand["floor"])
+            if cand["phase"] == "forming":
+                if close_curr < floor:
+                    depth_ratio = (floor - low_curr) / floor if floor > 0 else 1.0
+                    if depth_ratio > self.max_breakdown_depth + 1e-12:
+                        self._remember_consumed(cand, current_index, "breakdown_depth_exceeded")
+                        continue
+                    cand["phase"] = "breakdown"
+                    cand["breakdown_start_index"] = current_index
+                    cand["breakdown_start_date"] = current_date
+                    cand["breakdown_min_low"] = low_curr
+                    cand["breakdown_min_low_index"] = current_index
+                retained.append(cand)
+                continue
+
+            # phase == "breakdown"
+            if low_curr < float(cand["breakdown_min_low"]):
+                cand["breakdown_min_low"] = low_curr
+                cand["breakdown_min_low_index"] = current_index
+
+            min_low = float(cand["breakdown_min_low"])
+            min_low_idx = int(cand["breakdown_min_low_index"])
+            depth_ratio = (floor - min_low) / floor if floor > 0 else 1.0
+            if depth_ratio > self.max_breakdown_depth + 1e-12:
+                self._remember_consumed(cand, current_index, "breakdown_depth_exceeded")
+                continue
+
+            if current_index - int(cand["breakdown_start_index"]) > self.reclaim_window_bars:
+                self._remember_consumed(cand, current_index, "reclaim_window_exceeded")
+                continue
+
+            if close_curr > floor + 2.0 * self.tick_size:
+                atr_at_low = (
+                    float(atr_arr[min_low_idx])
+                    if min_low_idx < len(atr_arr) and math.isfinite(atr_arr[min_low_idx])
+                    else 0.0
+                )
+                min_depth = max(2.0 * self.tick_size, 0.5 * atr_at_low)
+                if (floor - min_low) < min_depth - 1e-12:
+                    # Shallow noise dip: reset back to forming without consuming floor
+                    cand["phase"] = "forming"
+                    cand["breakdown_start_index"] = None
+                    cand["breakdown_start_date"] = None
+                    cand["breakdown_min_low"] = None
+                    cand["breakdown_min_low_index"] = None
+                    retained.append(cand)
+                    continue
+
+                last_touch_age = _days_between_str(
+                    cand["last_pivot"].date, cand["breakdown_start_date"]
+                )
+                if self.max_last_touch_age_days > 0 and last_touch_age > self.max_last_touch_age_days:
+                    self._remember_consumed(cand, current_index, "last_touch_too_old")
+                    continue
+
+                low_pos_info = self._passes_low_position(
+                    session, floor, cand["first_pivot"].date, current_index
+                )
+                if not low_pos_info["passed"]:
+                    self._remember_consumed(cand, current_index, "low_position_failed")
+                    continue
+
+                emitted.append(
+                    (
+                        cand,
+                        {
+                            "floor": floor,
+                            "min_low": min_low,
+                            "min_low_idx": min_low_idx,
+                            "min_low_date": date_strings[min_low_idx],
+                            "depth_ratio": float(depth_ratio),
+                            "last_touch_age_days": int(last_touch_age),
+                            "low_position": low_pos_info,
+                        },
+                    )
+                )
+                continue
+
+            retained.append(cand)
+
+        if not emitted:
+            self.active_candidates = retained
+            return []
+
+        best_cand, info = min(
+            emitted,
+            key=lambda pair: (
+                -len(pair[0]["touches"]),
+                pair[0]["residual"],
+                -(pair[0]["last_pivot"].index - pair[0]["first_pivot"].index),
+                pair[0]["first_pivot"].index,
+            ),
+        )
+        self._remember_consumed(best_cand, current_index, "support_spring_reclaim")
+        # Drop any retained candidates that share the consumed boundary phase
+        self.active_candidates = [
+            c for c in retained if not self._is_consumed(c["floor"], c["touch_indices"])
+        ]
+        pattern = self._build_pattern(session, best_cand, current_index, info)
+        self.confirmed_patterns.append(pattern)
+        return [pattern]
+
+    def _build_pattern(self, session, cand: dict, current_index: int, info: dict) -> Pattern:
+        date_strings = session.date_strings
+        current_date = date_strings[current_index]
+        offset = int(session.coordinate_offset)
+        touches: list[Pivot] = cand["touches"]
+        floor = float(info["floor"])
+        first_p = cand["first_pivot"]
+        last_p = cand["last_pivot"]
+        anchor_key = "-".join(f"{p.index + offset}:low" for p in touches)
+        tf_prefix = "support_spring" if self.timeframe == "1d" else f"support_spring:{self.timeframe}"
+        pattern_id = f"{self.code}:{tf_prefix}:{anchor_key}"
+
+        key_points = {
+            "first_trough_index": first_p.index + offset,
+            "first_trough_date": first_p.date,
+            "latest_anchor_index": last_p.index + offset,
+            "latest_anchor_date": last_p.date,
+            "pivot_scale": "support_spring_2ATR",
+            "floor": floor,
+        }
+        for idx_num, p in enumerate(touches, 1):
+            key_points[f"pivot_{idx_num}_index"] = p.index + offset
+            key_points[f"pivot_{idx_num}_date"] = p.date
+            key_points[f"pivot_{idx_num}"] = float(p.price)
+            key_points[f"pivot_{idx_num}_kind"] = "low"
+
+        evidence = [
+            {
+                "code": "support_floor",
+                "value": {
+                    "floor": floor,
+                    "touch_count": len(touches),
+                    "touches": [
+                        {
+                            "index": p.index + offset,
+                            "date": p.date,
+                            "low": float(p.price),
+                            "confirmed_at": p.confirmed_at + offset,
+                        }
+                        for p in touches
+                    ],
+                },
+            },
+            {
+                "code": "spring_reclaim",
+                "value": {
+                    "breakdown_start_date": cand["breakdown_start_date"],
+                    "breakdown_min_low": float(info["min_low"]),
+                    "breakdown_min_low_date": info["min_low_date"],
+                    "breakdown_depth_ratio": float(info["depth_ratio"]),
+                    "reclaim_date": current_date,
+                    "reclaim_close": float(session.close_values[current_index]),
+                    "last_touch_age_days": info["last_touch_age_days"],
+                },
+            },
+            {"code": "low_position", "value": info["low_position"]},
+            {
+                "code": "targets",
+                "value": {
+                    "prices": [],
+                    "available": False,
+                    "method": "fixed_20pct_entry_target",
+                    "target_fraction": 0.20,
+                },
+            },
+            {
+                "code": "recognition_context",
+                "value": deepcopy(
+                    session.provenance.get("recognition_context")
+                    or {"recognition_experiment": None}
+                ),
+            },
+        ]
+
+        return Pattern(
+            pattern_id=pattern_id,
+            code=self.code,
+            kind=self.kind,
+            timeframe=self.timeframe,
+            pattern_type="support_spring",
+            direction="bullish",
+            state="confirmed",
+            formed_at=first_p.date,
+            confirmed_at=current_index + offset,
+            key_points=key_points,
+            neckline={"slope": 0.0, "intercept": floor},
+            invalidation=floor,
+            targets=[],
+            evidence=evidence,
+            data_version=session.provenance.get("data_version", "unknown"),
+            last_observed_date=current_date,
+            rule_version=SOURCE_RULE_VERSION,
+            confirmation_date=current_date,
+        )

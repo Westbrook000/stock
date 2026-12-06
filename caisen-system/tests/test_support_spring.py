@@ -1,0 +1,242 @@
+"""Tests for Ticket 04 & Ticket 05: causal horizontal Support Spring recognition."""
+
+from __future__ import annotations
+
+import pandas as pd
+import pytest
+
+from caisen.daily_incremental import (
+    generate_daily_signals_boundary_first,
+    recognize_daily_history,
+)
+from caisen.fixed_backtest import simulate_fixed_trades
+from caisen.research_config import (
+    RecognitionExperimentConfig,
+    production_default_recognition_config,
+    recognition_experiment,
+)
+
+
+def _core_spring_config() -> RecognitionExperimentConfig:
+    """Opt-in Support Spring config with low-position/recency disabled for geometric tests."""
+    return RecognitionExperimentConfig(
+        experiment_id="support_spring_core_test",
+        pure_neckline_mode=True,
+        pure_neckline_min_touch_span_months=6,
+        pure_neckline_enforce_overall_maturity=False,
+        pure_neckline_interior_pos_min=0.50,
+        pure_neckline_interior_pos_max=1.0,
+        pure_neckline_dual_track_coverage=True,
+        pure_neckline_max_wick_pierce_bars=0,
+        pure_neckline_max_wick_pierce_atr=1.0,
+        pure_neckline_unlimited_wick_pierce_bars=True,
+        pure_neckline_use_annualized_slope=True,
+        pure_neckline_max_annual_decline=0.25,
+        pure_neckline_max_annual_rise=0.05,
+        pure_neckline_max_cumulative_decline=0.35,
+        pure_neckline_max_cumulative_rise=0.08,
+        pure_neckline_max_touch_mode=True,
+        pure_neckline_reject_rising_slope=False,
+        pure_neckline_flat_snap_decline=0.0,
+        support_spring_mode=True,
+        support_spring_enforce_low_position=False,
+        support_spring_max_last_touch_age_days=0,
+    )
+
+
+def _make_spring_bars(
+    *,
+    floor: float = 10.0,
+    second_touch: bool = True,
+    break_close: float = 9.75,
+    break_low: float = 9.50,
+    reclaim_close: float = 10.10,
+    reclaim_offset: int = 3,
+    second_dip_and_reclaim: bool = False,
+    post_reclaim_invalidation: bool = False,
+    reclaim_confirms_break_pivot: bool = False,
+    followthrough_to_20pct: bool = False,
+) -> pd.DataFrame:
+    """Build a synthetic daily series with small ATR (~0.15) and two 2-ATR support pivots."""
+    # Warmup 0..15 at 11.2, touch1 at 18 (low=floor), bounce to 11.2 at 25,
+    # touch2 at 32 (low=floor) if second_touch else 10.8, bounce to 11.0 at 39,
+    # drift to 10.15 at 43, breakdown at 45, reclaim at 45 + reclaim_offset.
+    anchors = {
+        0: 11.20,
+        14: 11.20,
+        18: floor,
+        25: 11.20,
+        32: floor if second_touch else 10.80,
+        39: 11.00,
+        43: 10.15,
+    }
+    total_bars = 95
+    xs = sorted(anchors)
+    closes = []
+    for idx in range(total_bars):
+        if idx <= xs[-1]:
+            left = max(x for x in xs if x <= idx)
+            right = min(x for x in xs if x > idx) if idx < xs[-1] else left
+            t = 0.0 if left == right else (idx - left) / (right - left)
+            closes.append(anchors[left] * (1.0 - t) + anchors[right] * t)
+        else:
+            closes.append(10.15)
+
+    reclaim_idx = 45 + reclaim_offset
+    for idx in range(44, total_bars):
+        if idx == 44:
+            closes[idx] = floor + 0.08
+        elif idx == 45:
+            closes[idx] = break_close
+        elif 45 < idx < reclaim_idx:
+            closes[idx] = break_close
+        elif idx == reclaim_idx:
+            closes[idx] = reclaim_close
+        else:
+            closes[idx] = reclaim_close + 0.05
+
+    if second_dip_and_reclaim:
+        dip_idx = reclaim_idx + 6
+        closes[dip_idx] = floor - 0.25
+        closes[dip_idx + 1] = floor - 0.25
+        closes[dip_idx + 2] = floor + 0.15
+
+    if post_reclaim_invalidation:
+        closes[reclaim_idx + 3] = floor - 0.20
+
+    if followthrough_to_20pct:
+        for idx in range(reclaim_idx + 1, min(total_bars, reclaim_idx + 8)):
+            closes[idx] = reclaim_close + (idx - reclaim_idx) * 0.35
+
+    dates = pd.bdate_range("2025-01-02", periods=total_bars)
+    rows = []
+    for idx, (dt, close) in enumerate(zip(dates, closes)):
+        pad = 0.04
+        high = close + pad
+        low = close - pad
+        open_p = close - 0.01
+        if idx in (18, 32) and (idx == 18 or second_touch):
+            low = floor
+            open_p = floor + 0.03
+            close = floor + 0.02
+            high = close + pad
+        elif idx == 45:
+            low = break_low
+            open_p = floor + 0.02
+            high = max(open_p, close) + 0.02
+        elif idx == reclaim_idx and reclaim_confirms_break_pivot:
+            # Large enough rebound on reclaim bar to confirm break_low as a 2-ATR pivot
+            open_p = floor - 0.05
+            high = reclaim_close + 0.05
+            low = open_p - 0.02
+        rows.append(
+            {
+                "date": dt.strftime("%Y-%m-%d"),
+                "open": open_p,
+                "high": high,
+                "low": low,
+                "close": close,
+                "volume": 1_000_000.0,
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def _spring_signals(bars: pd.DataFrame, config) -> list[dict]:
+    with recognition_experiment(config):
+        signals = generate_daily_signals_boundary_first(bars, "000001", "stock")
+    return [s for s in signals if "support_spring" in s.get("pattern_types", [])]
+
+
+def test_support_spring_tracer_bullet_recognizes_and_executes_20pct_target():
+    cfg = _core_spring_config()
+    bars = _make_spring_bars(followthrough_to_20pct=True)
+
+    with recognition_experiment(cfg):
+        history = recognize_daily_history(bars, "000001", "stock")
+    spring_signals = [s for s in history["signals"] if "support_spring" in s.get("pattern_types", [])]
+    assert len(spring_signals) == 1
+    sig = spring_signals[0]
+    pat = sig["pattern"]
+    assert pat["pattern_type"] == "support_spring"
+    assert pat["neckline"]["slope"] == 0.0
+    assert pat["targets"] == []
+
+    bt = simulate_fixed_trades(bars, spring_signals)
+    assert bt["rejections"] == []
+    assert len(bt["trades"]) == 1
+    assert bt["trades"][0]["exit_reason"] == "take_profit"
+    assert bt["trades"][0]["target_method"] == "fixed_20pct_entry_target"
+
+
+def test_support_spring_disabled_in_production_default():
+    prod = production_default_recognition_config()
+    bars = _make_spring_bars()
+    assert prod.support_spring_mode is False
+    assert _spring_signals(bars, prod) == []
+
+
+def test_support_spring_rejects_single_touch_too_shallow_too_deep_and_expired_window():
+    cfg = _core_spring_config()
+
+    # 1. Only 1 support pivot -> no horizontal Support Floor
+    assert _spring_signals(_make_spring_bars(second_touch=False), cfg) == []
+
+    # 2. Breakdown depth < 0.5 ATR (tiny 0.03 dip below 10.0) -> rejected
+    assert _spring_signals(
+        _make_spring_bars(break_close=9.98, break_low=9.97, reclaim_close=10.10),
+        cfg,
+    ) == []
+
+    # 3. Breakdown depth > 12% (10.0 -> 8.50 = 15% deep) -> rejected & consumed
+    assert _spring_signals(
+        _make_spring_bars(break_close=8.80, break_low=8.50, reclaim_close=10.10),
+        cfg,
+    ) == []
+
+    # 4. Reclaim after > 25 daily sessions (offset 28 > 25) -> rejected & consumed
+    assert _spring_signals(
+        _make_spring_bars(reclaim_offset=28),
+        cfg,
+    ) == []
+
+
+def test_support_spring_consumed_boundary_phase_and_post_reclaim_invalidation():
+    cfg = _core_spring_config()
+
+    # Consumed boundary phase prevents second dip & reclaim on same floor
+    bars_twice = _make_spring_bars(second_dip_and_reclaim=True)
+    assert len(_spring_signals(bars_twice, cfg)) == 1
+
+    # Reclaim bar confirming break_low as a new 2-ATR pivot must NOT erase breakdown candidate
+    bars_pivot_on_reclaim = _make_spring_bars(
+        break_close=9.60,
+        break_low=9.40,
+        reclaim_close=10.25,
+        reclaim_offset=2,
+        reclaim_confirms_break_pivot=True,
+    )
+    assert len(_spring_signals(bars_pivot_on_reclaim, cfg)) == 1
+
+    # Post-reclaim close below Support Floor transitions pattern to invalidated
+    bars_inv = _make_spring_bars(post_reclaim_invalidation=True)
+    with recognition_experiment(cfg):
+        history = recognize_daily_history(bars_inv, "000001", "stock")
+    springs = [p for p in history["patterns"] if p.pattern_type == "support_spring"]
+    assert len(springs) == 1
+    assert springs[0].state == "invalidated"
+
+
+def test_support_spring_preserves_prefix_causality():
+    cfg = _core_spring_config()
+    full_bars = _make_spring_bars()
+    prefix_bars = full_bars.iloc[:52].copy()
+    cutoff = str(prefix_bars.iloc[-1]["date"])
+
+    prefix_dates = [s["signal_date"] for s in _spring_signals(prefix_bars, cfg)]
+    full_dates = [
+        s["signal_date"]
+        for s in _spring_signals(full_bars, cfg)
+        if s["signal_date"] <= cutoff
+    ]
+    assert prefix_dates == full_dates

@@ -56,6 +56,16 @@ class RecognitionExperimentConfig:
     pure_neckline_max_cumulative_decline: float = 0.35
     pure_neckline_max_cumulative_rise: float = 0.08
     bull_flag_min_impulse_ratio: float = 0.0
+    support_spring_mode: bool = False
+    support_spring_min_touches: int = 2
+    support_spring_max_breakdown_depth: float = 0.12
+    support_spring_reclaim_window_daily: int = 25
+    support_spring_reclaim_window_weekly: int = 5
+    support_spring_max_last_touch_age_days: int = 180
+    support_spring_enforce_low_position: bool = True
+    support_spring_max_history_position: float = 0.35
+    support_spring_min_pre_drawdown: float = 0.40
+    support_spring_pre_drawdown_years: int = 2
 
     def __post_init__(self):
         if not self.experiment_id:
@@ -135,6 +145,26 @@ class RecognitionExperimentConfig:
             raise ValueError("pure_neckline_max_cumulative_rise must be >= 0.0")
         if float(self.bull_flag_min_impulse_ratio) < 0.0:
             raise ValueError("bull_flag_min_impulse_ratio must be >= 0.0")
+        if not isinstance(self.support_spring_mode, bool):
+            raise TypeError("support_spring_mode must be bool")
+        if self.support_spring_min_touches < 2:
+            raise ValueError("support_spring_min_touches must be >= 2")
+        if not 0.0 < float(self.support_spring_max_breakdown_depth) < 1.0:
+            raise ValueError("support_spring_max_breakdown_depth must be in (0, 1)")
+        if self.support_spring_reclaim_window_daily < 1:
+            raise ValueError("support_spring_reclaim_window_daily must be positive")
+        if self.support_spring_reclaim_window_weekly < 1:
+            raise ValueError("support_spring_reclaim_window_weekly must be positive")
+        if self.support_spring_max_last_touch_age_days < 0:
+            raise ValueError("support_spring_max_last_touch_age_days must be >= 0")
+        if not isinstance(self.support_spring_enforce_low_position, bool):
+            raise TypeError("support_spring_enforce_low_position must be bool")
+        if not 0.0 < float(self.support_spring_max_history_position) <= 1.0:
+            raise ValueError("support_spring_max_history_position must be in (0, 1]")
+        if not 0.0 <= float(self.support_spring_min_pre_drawdown) <= 1.0:
+            raise ValueError("support_spring_min_pre_drawdown must be in [0, 1]")
+        if self.support_spring_pre_drawdown_years < 1:
+            raise ValueError("support_spring_pre_drawdown_years must be positive")
 
     def cache_key(self):
         base = (
@@ -225,6 +255,19 @@ class RecognitionExperimentConfig:
             key = key + (
                 "bull_flag_min_impulse_ratio",
                 float(self.bull_flag_min_impulse_ratio),
+            )
+        if self.support_spring_mode:
+            key = key + (
+                "support_spring_mode",
+                int(self.support_spring_min_touches),
+                float(self.support_spring_max_breakdown_depth),
+                int(self.support_spring_reclaim_window_daily),
+                int(self.support_spring_reclaim_window_weekly),
+                int(self.support_spring_max_last_touch_age_days),
+                bool(self.support_spring_enforce_low_position),
+                float(self.support_spring_max_history_position),
+                float(self.support_spring_min_pre_drawdown),
+                int(self.support_spring_pre_drawdown_years),
             )
         return key
 
@@ -476,6 +519,19 @@ def recognition_context_snapshot():
         }
     if float(config.bull_flag_min_impulse_ratio) > 0.0:
         payload["bull_flag_min_impulse_ratio"] = float(config.bull_flag_min_impulse_ratio)
+    if config.support_spring_mode:
+        payload["support_spring_mode"] = True
+        payload["support_spring_params"] = {
+            "min_touches": int(config.support_spring_min_touches),
+            "max_breakdown_depth": float(config.support_spring_max_breakdown_depth),
+            "reclaim_window_daily": int(config.support_spring_reclaim_window_daily),
+            "reclaim_window_weekly": int(config.support_spring_reclaim_window_weekly),
+            "max_last_touch_age_days": int(config.support_spring_max_last_touch_age_days),
+            "enforce_low_position": bool(config.support_spring_enforce_low_position),
+            "max_history_position": float(config.support_spring_max_history_position),
+            "min_pre_drawdown": float(config.support_spring_min_pre_drawdown),
+            "pre_drawdown_years": int(config.support_spring_pre_drawdown_years),
+        }
     return {"recognition_experiment": payload}
 
 

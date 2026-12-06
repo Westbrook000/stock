@@ -71,6 +71,18 @@ class DailyRecognitionSession:
             )
         else:
             self.pure_neckline_tracker = None
+        self.support_spring_mode = bool(
+            self.recognition_config is not None
+            and getattr(self.recognition_config, "support_spring_mode", False)
+        )
+        if self.support_spring_mode:
+            from .support_spring import SupportSpringTracker
+            self.support_spring_tracker = SupportSpringTracker(
+                self.code, self.kind, self.timeframe, self.tick_size,
+                self.recognition_config, self.recognition_context, self.prior_price_context,
+            )
+        else:
+            self.support_spring_tracker = None
         self.progress_callback = progress_callback
         self.total_bars = int(total_bars) if total_bars is not None else None
         self.progress_started_at = time.perf_counter()
@@ -93,6 +105,7 @@ class DailyRecognitionSession:
         self.low_pivot_range_size = 1
         self.low_pivot_range_tree = np.full(2, np.inf, dtype=float)
         self.pressure = {"candidate": None, "pivots": []}
+        self.support = {"candidate": None, "pivots": []}
         self._pressure_pivot_revision = 0
         self._topology_pressure_revision = 0
         self.local_raw: List[Pivot] = []
@@ -606,6 +619,30 @@ class DailyRecognitionSession:
                 and close <= float(self.bars[candidate]["high"]) - reversal_distance):
             pivot = self._pivot(candidate, "high", float(self.bars[candidate]["high"]), i,
                                 f"neckline_test_{reversal_multiple:g}ATR")
+            state["pivots"].append(pivot)
+            state["candidate"] = None
+            self.performance["pivot_updates"] += 1
+            return pivot
+        return None
+
+    def _append_support_pivot(self, i):
+        low = float(self.bars[i]["low"])
+        close = float(self.bars[i]["close"])
+        state = self.support
+        candidate = state["candidate"]
+        if candidate is None:
+            if low <= float(self.bars[i - 1]["low"]):
+                state["candidate"] = i
+            return None
+        if low < float(self.bars[candidate]["low"]):
+            state["candidate"] = i
+            return None
+        reversal_multiple = _neckline_candidate_reversal_atr_multiple()
+        reversal_distance = max(reversal_multiple * float(self.atr_values[candidate]), 2 * self.tick_size)
+        if (np.isfinite(reversal_distance) and reversal_distance > 0
+                and close >= float(self.bars[candidate]["low"]) + reversal_distance):
+            pivot = self._pivot(candidate, "low", float(self.bars[candidate]["low"]), i,
+                                f"support_spring_{reversal_multiple:g}ATR")
             state["pivots"].append(pivot)
             state["candidate"] = None
             self.performance["pivot_updates"] += 1
@@ -2178,6 +2215,8 @@ class DailyRecognitionSession:
         i = len(self.bars) - 1
         if self.pure_neckline_tracker is not None:
             self.pure_neckline_tracker.on_bar(i, row["high"], row["low"])
+        if self.support_spring_tracker is not None:
+            self.support_spring_tracker.on_bar(i, row["high"], row["low"])
         previous_close = float(self.bars[i - 1]["close"]) if i else row["close"]
         true_range = max(row["high"] - row["low"], abs(row["high"] - previous_close),
                          abs(row["low"] - previous_close))
@@ -2197,6 +2236,9 @@ class DailyRecognitionSession:
             self._prepare_boundary_pairs()
         if self.include_main_structures and self.pure_neckline_tracker is not None and (pressure_pivot is not None or changed_pressure_variant):
             self.pure_neckline_tracker.refresh_candidates(self, i)
+        support_pivot = self._append_support_pivot(i) if i and self.support_spring_tracker is not None else None
+        if support_pivot is not None and self.support_spring_tracker is not None:
+            self.support_spring_tracker.refresh_candidates(self, i)
         local_added = self._append_local_pivot(i) if i else False
         if self.include_main_structures and refreshed:
             changed_scales = ({name for name, _ in refreshed}
@@ -2228,6 +2270,12 @@ class DailyRecognitionSession:
                 signals = self._merge_pure_neckline_signals(pure_patterns, signals, current_date)
         if local_added or i >= 1:
             signals += self._check_bull_flag()
+        if self.support_spring_tracker is not None:
+            spring_patterns = self.support_spring_tracker.step_bar(self, i)
+            for sp in spring_patterns:
+                if sp.pattern_id not in self.emitted_ids:
+                    self.emitted_ids.add(sp.pattern_id)
+                    signals.append(self._signal(sp, current_date))
         self._advance_flag_lifecycles(i)
         if len(signals) > 1:
             merged = []
@@ -2351,6 +2399,11 @@ def recognize_daily_history(bars, code, kind, trade_start=None, progress_callbac
         for pattern in session.pure_neckline_tracker.confirmed_patterns:
             remember_pattern(deepcopy(pattern))
         for pattern in session.pure_neckline_tracker.export_forming_patterns(session):
+            remember_pattern(deepcopy(pattern))
+    if session.support_spring_tracker is not None:
+        for pattern in session.support_spring_tracker.confirmed_patterns:
+            remember_pattern(deepcopy(pattern))
+        for pattern in session.support_spring_tracker.invalidated_patterns:
             remember_pattern(deepcopy(pattern))
     for event in session.emitted_events:
         for payload in event.get("patterns", [event.get("pattern")]):

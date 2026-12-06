@@ -159,3 +159,61 @@ for(const first of [0,3500]){
  assert(Math.abs(pressure[1].price-(3.12+4*triangleLine.slope))<1e-9);
  assert.deepEqual(pressure[1],extension[0],'the frozen extension shares the same coordinate origin');
 }
+
+// Support Spring renders horizontal support floor, touch anchors, and breakdown/reclaim markers (1d & 1w).
+{
+ const springBars=Array.from({length:60},(_,i)=>({
+  date:new Date(Date.UTC(2025,0,1)+i*86400000).toISOString().slice(0,10),
+  open:10.3,high:10.6,low:10.0,close:10.4
+ }));
+ const springConfirmed={
+  pattern_type:'support_spring',
+  timeframe:'1d',
+  state:'confirmed',
+  confirmation_date:springBars[42].date,
+  key_points:{
+   pivot_1_index:10,pivot_1_date:springBars[10].date,pivot_1:10.0,
+   pivot_2_index:28,pivot_2_date:springBars[28].date,pivot_2:10.02
+  },
+  neckline:{slope:0,intercept:10.01},
+  evidence:[
+   {code:'support_floor',value:{floor:10.01,touch_count:2}},
+   {code:'spring_reclaim',value:{
+    breakdown_start_date:springBars[38].date,
+    breakdown_min_low:9.55,
+    breakdown_min_low_date:springBars[40].date,
+    reclaim_date:springBars[42].date,
+    reclaim_close:10.2
+   }}
+  ]
+ };
+ const geom=patternGeometry({_bars:springBars},springConfirmed);
+ assert.deepEqual(geom.anchors.map(a=>a.name),['支撑触点1','支撑触点2']);
+ const floorLine=geom.boundaries.find(b=>b.name==='水平支撑底');
+ assert(floorLine,'Support Spring must render 水平支撑底');
+ assert.equal(floorLine.points[0].price,10.01);
+ assert.deepEqual(geom.markers.map(m=>m.name),['跌破起始','破底最低','收盘收回']);
+
+ const springFormingWeekly={
+  pattern_type:'support_spring',
+  timeframe:'1w',
+  state:'forming',
+  key_points:{
+   pivot_1_index:10,pivot_1_date:springBars[10].date,pivot_1:10.0,
+   pivot_2_index:28,pivot_2_date:springBars[28].date,pivot_2:10.02
+  },
+  neckline:{slope:0,intercept:10.01},
+  evidence:[
+   {code:'support_floor',value:{floor:10.01,touch_count:2}},
+   {code:'spring_breakdown',value:{
+    breakdown_start_date:springBars[38].date,
+    breakdown_min_low:9.55,
+    breakdown_min_low_date:springBars[40].date
+   }}
+  ]
+ };
+ const geomW=patternGeometry({_bars:springBars},springFormingWeekly);
+ const floorW=geomW.boundaries.find(b=>b.name==='水平支撑底');
+ assert.equal(floorW.points.at(-1).index,springBars.length-1);
+ assert.deepEqual(geomW.markers.map(m=>m.name),['跌破起始','破底最低']);
+}

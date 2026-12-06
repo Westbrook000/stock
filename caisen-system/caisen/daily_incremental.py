@@ -2463,6 +2463,8 @@ def recognize_daily_history(bars, code, kind, trade_start=None, progress_callbac
             remember_pattern(deepcopy(pattern))
         for pattern in session.support_spring_tracker.invalidated_patterns:
             remember_pattern(deepcopy(pattern))
+        for pattern in session.support_spring_tracker.export_forming_patterns(session):
+            remember_pattern(deepcopy(pattern))
     for event in session.emitted_events:
         for payload in event.get("patterns", [event.get("pattern")]):
             if payload:

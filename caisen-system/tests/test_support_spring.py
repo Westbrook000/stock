@@ -171,11 +171,16 @@ def test_support_spring_tracer_bullet_recognizes_and_executes_20pct_target():
     assert bt["trades"][0]["target_method"] == "fixed_20pct_entry_target"
 
 
-def test_support_spring_disabled_in_production_default():
+def test_support_spring_enabled_in_production_default_and_flag_a1_disabled():
     prod = production_default_recognition_config()
+    v6 = pure_neckline_bottom_v6_max_touch_experiment()
+    assert prod == resolve_named_experiment("pure_neckline_bottom_v6_support_spring")
+    assert prod.support_spring_mode is True
+    assert prod.bull_flag_min_impulse_ratio == 0.0
+    assert v6.support_spring_mode is False
     bars = _make_spring_bars()
-    assert prod.support_spring_mode is False
-    assert _spring_signals(bars, prod) == []
+    assert len(_spring_signals(bars, prod)) == 1
+    assert _spring_signals(bars, v6) == []
 
 
 def test_support_spring_rejects_single_touch_too_shallow_too_deep_and_expired_window():
@@ -336,3 +341,109 @@ def test_support_spring_not_nested_suppressed_and_same_day_priority():
         "support_spring",
         "bull_flag",
     ]
+
+
+def _make_weekly_spring_bars(
+    *,
+    n: int = 80,
+    touch_1: int = 12,
+    touch_2: int = 24,
+    break_bar: int = 34,
+    reclaim_bar: int = 37,
+    floor: float = 10.0,
+) -> pd.DataFrame:
+    dates = pd.bdate_range("2022-01-07", periods=n, freq="W-FRI")
+    rows = []
+    for i, dt in enumerate(dates):
+        o = h = l = c = 11.4
+        if i == touch_1 or i == touch_2:
+            o, h, l, c = 10.2, 10.5, floor, 10.3
+        elif i == touch_1 + 2 or i == touch_2 + 2:
+            o, h, l, c = 11.2, 12.2, 11.1, 12.0
+        elif break_bar <= i < reclaim_bar:
+            o, h, l, c = 9.9, 9.95, 9.5, 9.75
+        elif i == reclaim_bar:
+            o, h, l, c = 9.8, 10.25, 9.75, 10.15
+        elif i > reclaim_bar:
+            o, h, l, c = 10.3, 10.7, 10.2, 10.6
+        rows.append(
+            {
+                "date": dt.strftime("%Y-%m-%d"),
+                "open": o,
+                "high": h,
+                "low": l,
+                "close": c,
+                "volume": 500000.0,
+            }
+        )
+    df = pd.DataFrame(rows)
+    df.attrs["quality"] = {"tick_size": 0.01}
+    return df
+
+
+def test_support_spring_weekly_parity_and_reclaim_window():
+    from caisen.daily_incremental import recognize_weekly_history
+
+    cfg = _core_spring_config()
+    bars_ok = _make_weekly_spring_bars(break_bar=34, reclaim_bar=37)  # 3 weekly bars <= 5
+    bars_expired = _make_weekly_spring_bars(break_bar=34, reclaim_bar=40)  # 6 weekly bars > 5
+
+    with recognition_experiment(cfg):
+        res_ok = recognize_weekly_history(bars_ok, "000001", "stock")
+        res_exp = recognize_weekly_history(bars_expired, "000001", "stock")
+
+    springs_ok = [s for s in res_ok["signals"] if "support_spring" in s.get("pattern_types", [])]
+    springs_exp = [s for s in res_exp["signals"] if "support_spring" in s.get("pattern_types", [])]
+    assert len(springs_ok) == 1
+    assert springs_ok[0]["pattern"]["timeframe"] == "1w"
+    assert springs_ok[0]["pattern_ids"][0].startswith("000001:support_spring:1w:")
+    assert springs_exp == []
+
+
+def test_support_spring_weekly_prefix_causality():
+    from caisen.daily_incremental import recognize_weekly_history
+
+    cfg = _core_spring_config()
+    bars = _make_weekly_spring_bars(break_bar=34, reclaim_bar=37)
+    with recognition_experiment(cfg):
+        full = recognize_weekly_history(bars, "000001", "stock")
+        sig = next(s for s in full["signals"] if "support_spring" in s["pattern_types"])
+        conf_idx = next(i for i, d in enumerate(bars["date"]) if d == sig["signal_date"])
+        prefix = recognize_weekly_history(bars.iloc[: conf_idx + 1].copy(), "000001", "stock")
+
+    pref_sig = next(s for s in prefix["signals"] if "support_spring" in s["pattern_types"])
+    assert pref_sig["signal_date"] == sig["signal_date"]
+    assert pref_sig["pattern_ids"] == sig["pattern_ids"]
+
+
+def test_support_spring_windowed_invalidation_uses_coordinate_offset():
+    cfg = _core_spring_config()
+    bars = _make_spring_bars()
+    # Add post-reclaim breakdown bar at the end so confirmed support_spring invalidates
+    last_dt = pd.Timestamp(bars["date"].iloc[-1]) + pd.offsets.BDay(1)
+    extra = pd.DataFrame(
+        [
+            {
+                "date": last_dt.strftime("%Y-%m-%d"),
+                "open": 9.8,
+                "high": 9.9,
+                "low": 9.4,
+                "close": 9.5,
+                "volume": 100000.0,
+            }
+        ]
+    )
+    bars_with_inv = pd.concat([bars, extra], ignore_index=True)
+    bars_with_inv.attrs["quality"] = {"tick_size": 0.01}
+    bars_with_inv.attrs["chart_offset"] = 100
+
+    with recognition_experiment(cfg):
+        res = recognize_daily_history(bars_with_inv, "000001", "stock")
+
+    springs = [p for p in res["patterns"] if p.pattern_type == "support_spring"]
+    assert len(springs) == 1
+    assert springs[0].state == "invalidated"
+    inv_ev = [e for e in springs[0].evidence if e.get("code") == "structure_invalidation"]
+    assert len(inv_ev) == 1
+    assert inv_ev[0]["value"]["date"] == last_dt.strftime("%Y-%m-%d")
+    assert inv_ev[0]["value"]["index"] == 100 + len(bars_with_inv) - 1

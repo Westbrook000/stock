@@ -17,10 +17,11 @@
     const fallbackOffset=Number.isInteger(pattern.chart_offset)?pattern.chart_offset:(data._chart_offset||0);
     const offset=anchorOffsets.size===1?anchorOffsets.values().next().value:fallbackOffset;
     const indexOf=(value)=>value?.date?byDate.get(value.date):(Number.isInteger(value?.index)?value.index+offset:undefined);
+    const isSupportSpring=pattern.pattern_type==='support_spring';
     const anchors=Object.entries(points).filter(([key,value])=>/^pivot_\d+_index$/.test(key)&&Number.isInteger(value)).map(([key,value])=>{
       const ordinal=Number(key.match(/\d+/)[0])-1;
       const date=points[key.replace('_index','_date')]||points[key.replace('_index','')]?.date;
-      return {index:date?byDate.get(date):value+offset,price:Number(points[key.replace('_index','')]?.price??points[key.replace('_index','')]??points[key.replace('_index','_price')]),name:(pointLabels?.length===Object.keys(points).filter(key=>/^pivot_\d+_index$/.test(key)).length?pointLabels[ordinal]:null)||`结构点${ordinal+1}`};
+      return {index:date?byDate.get(date):value+offset,price:Number(points[key.replace('_index','')]?.price??points[key.replace('_index','')]??points[key.replace('_index','_price')]),name:(isSupportSpring?`支撑触点${ordinal+1}`:(pointLabels?.length===Object.keys(points).filter(key=>/^pivot_\d+_index$/.test(key)).length?pointLabels[ordinal]:null))||`结构点${ordinal+1}`};
     }).sort((a,b)=>a.index-b.index);
     if(!anchors.length||anchors.some(p=>!bars[p.index]||!Number.isFinite(p.price)))throw new Error('缺少该历史形态对应的K线或结构点');
     const evidence=pattern.evidence||[];
@@ -30,7 +31,20 @@
     if(!lifecycle){
       const confirmation=evidence.find(e=>e.code==='close_confirmation')?.value;
       const ci=pattern.confirmation_date?byDate.get(pattern.confirmation_date):undefined;
-      if(ci!==undefined&&confirmation!==false)markers.push({index:ci,price:bars[ci].close,name:'价格确认'});
+      if(isSupportSpring&&values.spring_reclaim){
+        const sr=values.spring_reclaim;
+        const startIdx=byDate.get(sr.breakdown_start_date),lowIdx=byDate.get(sr.breakdown_min_low_date),recIdx=byDate.get(sr.reclaim_date);
+        if(startIdx!==undefined&&bars[startIdx])markers.push({index:startIdx,price:bars[startIdx].close,name:'跌破起始'});
+        if(lowIdx!==undefined&&bars[lowIdx])markers.push({index:lowIdx,price:Number(sr.breakdown_min_low??bars[lowIdx].low),name:'破底最低'});
+        if(recIdx!==undefined&&bars[recIdx])markers.push({index:recIdx,price:Number(sr.reclaim_close??bars[recIdx].close),name:'收盘收回'});
+      }else if(isSupportSpring&&values.spring_breakdown){
+        const sb=values.spring_breakdown;
+        const startIdx=byDate.get(sb.breakdown_start_date),lowIdx=byDate.get(sb.breakdown_min_low_date);
+        if(startIdx!==undefined&&bars[startIdx])markers.push({index:startIdx,price:bars[startIdx].close,name:'跌破起始'});
+        if(lowIdx!==undefined&&bars[lowIdx])markers.push({index:lowIdx,price:Number(sb.breakdown_min_low??bars[lowIdx].low),name:'破底最低'});
+      }else if(ci!==undefined&&confirmation!==false){
+        markers.push({index:ci,price:bars[ci].close,name:'价格确认'});
+      }
       const terminalNames={target_reached:'目标已达',structure_invalidation:'结构失效',neckline_invalidation:'颈线失效',neckline_projection_invalidation:'颈线失效',followthrough_confirmed:'后续边界确认'};
       for(const e of evidence){if(!terminalNames[e.code])continue;const index=indexOf(e.value);if(index===undefined||!bars[index])throw new Error('缺少该形态结束位置的K线');markers.push({index,price:Number(e.value.price??e.value.level??bars[index].close),name:terminalNames[e.code]})}
     }
@@ -85,6 +99,12 @@
     const hasLifecycle=evidence.some(item=>item.code==='joint_lifecycle');
     let neckline=pattern.neckline&&!hasLifecycle?Array.from({length:end-start+1},(_,i)=>({index:start+i,price:pattern.neckline.slope*(start+i-offset)+pattern.neckline.intercept})):[];
     const boundaries=neckline.length?[{name:'颈线 / 边界',points:neckline}]:[];
+    if(isSupportSpring&&Number.isFinite(Number(values.support_floor?.floor))){
+      const floor=Number(values.support_floor.floor);
+      const floorEnd=pattern.state==='forming'?Math.max(end,bars.length-1):end;
+      boundaries.length=0;
+      boundaries.push({name:'水平支撑底',color:'#1f7a6d',width:2,type:'solid',points:[{index:start,price:floor},{index:floorEnd,price:floor}]});
+    }
     const selection=values.neckline_selection,mainStructure=values.main_structure||{};
     const instanceBoundary=lifecycle?.boundary;
     const selectedLine=lifecycle?instanceBoundary:selection?.selected_line;

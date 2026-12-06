@@ -426,8 +426,8 @@ def pure_neckline_bottom_v6_support_spring_experiment() -> RecognitionExperiment
 
 
 def production_default_recognition_config() -> RecognitionExperimentConfig:
-    """Default recognition configuration (pure_neckline_bottom_v6_max_touch) used by production backtests and market scans."""
-    return pure_neckline_bottom_v6_max_touch_experiment()
+    """Default recognition configuration (pure_neckline_bottom_v6_support_spring) used by production backtests and market scans."""
+    return pure_neckline_bottom_v6_support_spring_experiment()
 
 
 def resolve_named_experiment(name: Optional[str]) -> Optional[RecognitionExperimentConfig]:

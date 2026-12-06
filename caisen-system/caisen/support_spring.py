@@ -472,12 +472,24 @@ class SupportSpringTracker:
         for pattern in self.confirmed_patterns:
             if pattern.state != "confirmed" or pattern.confirmed_at is None:
                 continue
-            if current_index <= int(pattern.confirmed_at):
+            if int(current_index) + int(session.coordinate_offset) <= int(pattern.confirmed_at):
                 continue
             floor_val = float(pattern.invalidation)
             pattern.last_observed_date = current_date
             if close_curr < floor_val:
                 pattern.state = "invalidated"
+                pattern.evidence.append(
+                    {
+                        "code": "structure_invalidation",
+                        "value": {
+                            "date": current_date,
+                            "index": int(current_index) + int(session.coordinate_offset),
+                            "level": floor_val,
+                            "close": close_curr,
+                            "reason": "close_below_support_floor",
+                        },
+                    }
+                )
                 self.invalidated_patterns.append(pattern)
 
         if not self.active_candidates:
@@ -602,17 +614,15 @@ class SupportSpringTracker:
         self.confirmed_patterns.append(pattern)
         return [pattern]
 
-    def _build_pattern(self, session, cand: dict, current_index: int, info: dict) -> Pattern:
-        date_strings = session.date_strings
-        current_date = date_strings[current_index]
-        offset = int(session.coordinate_offset)
+    def _build_key_points_and_floor(
+        self, cand: dict, floor: float, offset: int
+    ) -> tuple[str, dict, dict]:
         touches: list[Pivot] = cand["touches"]
-        floor = float(info["floor"])
         first_p = cand["first_pivot"]
         last_p = cand["last_pivot"]
         anchor_key = "-".join(f"{p.index + offset}:low" for p in touches)
         tf_prefix = "support_spring" if self.timeframe == "1d" else f"support_spring:{self.timeframe}"
-        pattern_id = f"{self.code}:{tf_prefix}:{anchor_key}"
+        base_id = f"{self.code}:{tf_prefix}:{anchor_key}"
 
         key_points = {
             "first_trough_index": first_p.index + offset,
@@ -628,23 +638,177 @@ class SupportSpringTracker:
             key_points[f"pivot_{idx_num}"] = float(p.price)
             key_points[f"pivot_{idx_num}_kind"] = "low"
 
+        support_floor_ev = {
+            "code": "support_floor",
+            "value": {
+                "floor": floor,
+                "touch_count": len(touches),
+                "touches": [
+                    {
+                        "index": p.index + offset,
+                        "date": p.date,
+                        "low": float(p.price),
+                        "confirmed_at": p.confirmed_at + offset,
+                    }
+                    for p in touches
+                ],
+            },
+        }
+        return base_id, key_points, support_floor_ev
+
+    def export_forming_patterns(self, session) -> list[Pattern]:
+        """Export at most one active breakdown-phase Support Spring candidate for WATCH synthesis."""
+        if not session.date_strings or not self.active_candidates:
+            return []
+        date_strings = session.date_strings
+        current_index = len(date_strings) - 1
+        current_date = date_strings[current_index]
+        close_curr = float(session.close_values[current_index])
+        atr_arr = session.atr_values
+        window_cutoff = _subtract_calendar_years_str(current_date, self.window_years)
+        offset = int(session.coordinate_offset)
+
+        eligible: list[tuple[dict, dict]] = []
+        for cand in self.active_candidates:
+            if cand.get("phase") != "breakdown":
+                continue
+            if cand["first_pivot"].date < window_cutoff:
+                continue
+            if self._is_consumed(cand["floor"], cand["touch_indices"]):
+                continue
+            if current_index <= int(cand["frozen_index"]):
+                continue
+            floor = float(cand["floor"])
+            if close_curr >= floor:
+                continue
+            min_low = float(cand["breakdown_min_low"])
+            min_low_idx = int(cand["breakdown_min_low_index"])
+            depth_ratio = (floor - min_low) / floor if floor > 0 else 1.0
+            if depth_ratio > self.max_breakdown_depth + 1e-12:
+                continue
+            bars_since = current_index - int(cand["breakdown_start_index"])
+            if bars_since < 0 or bars_since > self.reclaim_window_bars:
+                continue
+            atr_at_low = (
+                float(atr_arr[min_low_idx])
+                if min_low_idx < len(atr_arr) and math.isfinite(atr_arr[min_low_idx])
+                else 0.0
+            )
+            min_depth = max(2.0 * self.tick_size, 0.5 * atr_at_low)
+            if (floor - min_low) < min_depth - 1e-12:
+                continue
+            last_touch_age = _days_between_str(
+                cand["last_pivot"].date, cand["breakdown_start_date"]
+            )
+            if self.max_last_touch_age_days > 0 and last_touch_age > self.max_last_touch_age_days:
+                continue
+            low_pos_info = self._passes_low_position(
+                session, floor, cand["first_pivot"].date, current_index
+            )
+            if not low_pos_info["passed"]:
+                continue
+            eligible.append(
+                (
+                    cand,
+                    {
+                        "floor": floor,
+                        "min_low": min_low,
+                        "min_low_idx": min_low_idx,
+                        "min_low_date": date_strings[min_low_idx],
+                        "depth_ratio": float(depth_ratio),
+                        "bars_since_breakdown": int(bars_since),
+                        "last_touch_age_days": int(last_touch_age),
+                        "low_position": low_pos_info,
+                    },
+                )
+            )
+
+        if not eligible:
+            return []
+
+        best_cand, info = min(
+            eligible,
+            key=lambda pair: (
+                -len(pair[0]["touches"]),
+                pair[0]["residual"],
+                -(pair[0]["last_pivot"].index - pair[0]["first_pivot"].index),
+                pair[0]["first_pivot"].index,
+            ),
+        )
+        floor = float(info["floor"])
+        base_id, key_points, support_floor_ev = self._build_key_points_and_floor(
+            best_cand, floor, offset
+        )
         evidence = [
+            support_floor_ev,
             {
-                "code": "support_floor",
+                "code": "spring_breakdown",
                 "value": {
-                    "floor": floor,
-                    "touch_count": len(touches),
-                    "touches": [
-                        {
-                            "index": p.index + offset,
-                            "date": p.date,
-                            "low": float(p.price),
-                            "confirmed_at": p.confirmed_at + offset,
-                        }
-                        for p in touches
-                    ],
+                    "in_breakdown": True,
+                    "known_at": best_cand["breakdown_start_date"],
+                    "breakdown_start_date": best_cand["breakdown_start_date"],
+                    "breakdown_start_index": int(best_cand["breakdown_start_index"]) + offset,
+                    "breakdown_min_low": float(info["min_low"]),
+                    "breakdown_min_low_date": info["min_low_date"],
+                    "breakdown_depth_ratio": float(info["depth_ratio"]),
+                    "bars_since_breakdown": info["bars_since_breakdown"],
+                    "reclaim_window_bars": int(self.reclaim_window_bars),
+                    "last_touch_age_days": info["last_touch_age_days"],
                 },
             },
+            {"code": "low_position", "value": info["low_position"]},
+            {
+                "code": "targets",
+                "value": {
+                    "prices": [],
+                    "available": False,
+                    "method": "fixed_20pct_entry_target",
+                    "target_fraction": 0.20,
+                },
+            },
+            {
+                "code": "recognition_context",
+                "value": deepcopy(
+                    session.provenance.get("recognition_context")
+                    or {"recognition_experiment": None}
+                ),
+            },
+        ]
+        return [
+            Pattern(
+                pattern_id=f"{base_id}:forming",
+                code=self.code,
+                kind=self.kind,
+                timeframe=self.timeframe,
+                pattern_type="support_spring",
+                direction="bullish",
+                state="forming",
+                formed_at=best_cand["first_pivot"].date,
+                confirmed_at=None,
+                key_points=key_points,
+                neckline={"slope": 0.0, "intercept": floor},
+                invalidation=floor,
+                targets=[],
+                evidence=evidence,
+                data_version=session.provenance.get("data_version", "unknown"),
+                last_observed_date=current_date,
+                rule_version=SOURCE_RULE_VERSION,
+                confirmation_date=None,
+            )
+        ]
+
+    def _build_pattern(self, session, cand: dict, current_index: int, info: dict) -> Pattern:
+        date_strings = session.date_strings
+        current_date = date_strings[current_index]
+        offset = int(session.coordinate_offset)
+        floor = float(info["floor"])
+        first_p = cand["first_pivot"]
+        pattern_id, key_points, support_floor_ev = self._build_key_points_and_floor(
+            cand, floor, offset
+        )
+
+        evidence = [
+            support_floor_ev,
             {
                 "code": "spring_reclaim",
                 "value": {

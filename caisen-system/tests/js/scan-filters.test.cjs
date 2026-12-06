@@ -27,3 +27,13 @@ test('empty filters preserve all rows and original order', () => {
 test('a filter with no matches returns an empty list', () => {
   assert.deepEqual(filterScanRows(rows, { action: 'CONSIDER_BUY', patternType: 'bear_flag' }), []);
 });
+
+test('filters active support_spring rows and excludes invalidated ones', () => {
+  const springRows = [
+    { code: '000010', action: 'CONSIDER_BUY', patterns: [{ pattern_type: 'support_spring', state: 'confirmed' }] },
+    { code: '000011', action: 'WATCH', patterns: [{ pattern_type: 'support_spring', state: 'forming' }] },
+    { code: '000012', action: 'WAIT', patterns: [{ pattern_type: 'support_spring', state: 'invalidated' }] },
+  ];
+  const filtered = filterScanRows(springRows, { patternType: 'support_spring' });
+  assert.deepEqual(filtered.map(r => r.code), ['000010', '000011']);
+});

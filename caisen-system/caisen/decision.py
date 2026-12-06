@@ -63,7 +63,11 @@ def _label(pattern):
     state = _value(pattern, "state")
     main_bottom = isinstance(_evidence_value(pattern, "main_structure"), dict)
     if state == "forming":
-        label = name + ("，已成型，等待颈线有效突破" if main_bottom else "，未确认")
+        if (_value(pattern, "pattern_type") == "support_spring"
+                and isinstance(_evidence_value(pattern, "spring_breakdown"), dict)):
+            label = name + "，已跌破支撑底，等待收盘收回"
+        else:
+            label = name + ("，已成型，等待颈线有效突破" if main_bottom else "，未确认")
     elif state == "confirmed":
         label = name + "，价格确认"
     elif state == "invalidated":
@@ -107,6 +111,19 @@ def _watch_candidates(patterns_by_timeframe, prices, qualities, bars, contexts):
                 known = flag.get("known_at")
                 if flag.get("buffered_crossing_consumed_at"):
                     continue
+            elif family == "support_spring":
+                breakdown = _evidence_value(pattern, "spring_breakdown") or {}
+                if not isinstance(breakdown, dict) or breakdown.get("in_breakdown") is not True:
+                    continue
+                depth_ratio = breakdown.get("breakdown_depth_ratio")
+                bars_since = breakdown.get("bars_since_breakdown")
+                window_bars = breakdown.get("reclaim_window_bars")
+                if (depth_ratio is None or not isfinite(float(depth_ratio))
+                        or float(depth_ratio) > 0.12 + 1e-12
+                        or bars_since is None or window_bars is None
+                        or int(bars_since) < 0 or int(bars_since) > int(window_bars)):
+                    continue
+                known = breakdown.get("known_at") or breakdown.get("breakdown_start_date")
             else:
                 structure = _evidence_value(pattern, "main_structure") or {}
                 selection = _evidence_value(pattern, "neckline_selection") or {}

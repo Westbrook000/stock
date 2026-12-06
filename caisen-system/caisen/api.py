@@ -192,6 +192,9 @@ def _main_selection(pattern):
     return next((item.get("value") for item in evidence if item.get("code")=="main_selection"
                  and isinstance(item.get("value"),dict)),{})
 
+_STANDALONE_NEW_PATH_TYPES = frozenset({"bull_flag", "support_spring"})
+
+
 def _decision_patterns_by_timeframe(patterns_by_timeframe):
     """Use only selected events recognized by the causal main-structure engine."""
     terminal={"expired","invalidated","target_reached","followthrough_confirmed"}
@@ -199,7 +202,7 @@ def _decision_patterns_by_timeframe(patterns_by_timeframe):
     for timeframe,patterns in patterns_by_timeframe.items():
         selected[timeframe]=[pattern for pattern in patterns
                               if getattr(pattern,"pattern_type",None) in SUPPORTED_NEW_PATH_TYPES
-                              and (getattr(pattern,"pattern_type",None) == "bull_flag"
+                              and (getattr(pattern,"pattern_type",None) in _STANDALONE_NEW_PATH_TYPES
                                    or (_is_main_bottom(pattern)
                                        and _main_selection(pattern).get("selected") is True))
                               and getattr(pattern,"state",None) not in terminal]
@@ -209,7 +212,7 @@ def _decision_patterns_by_timeframe(patterns_by_timeframe):
 def _supported_main_patterns(patterns):
     return [pattern for pattern in patterns
             if getattr(pattern, "pattern_type", None) in SUPPORTED_NEW_PATH_TYPES
-            and (_is_main_bottom(pattern) or getattr(pattern, "pattern_type", None) == "bull_flag")]
+            and (_is_main_bottom(pattern) or getattr(pattern, "pattern_type", None) in _STANDALONE_NEW_PATH_TYPES)]
 
 def _main_bottom_windows(daily_bars, weekly_bars):
     """Limit main-bottom structure search to five daily or ten weekly years."""

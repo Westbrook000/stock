@@ -1,6 +1,6 @@
 # Caisen Volume-Price Recognition
 
-Canonical domain language for causal pure-neckline bottom recognition, **Supply Corridor** touch matching, formation coverage invariants, and breakout confirmation in the Caisen volume-price system.
+Canonical domain language for causal pure-neckline bottom recognition, **Support Spring** recognition, corridor touch matching, formation coverage invariants, and boundary confirmation in the Caisen volume-price system.
 
 ## Language
 
@@ -45,5 +45,25 @@ The first closing price strictly after the **Frozen Neckline** date that exceeds
 _Avoid_: weak crossing, intraday break
 
 **Consumed Boundary Phase**:
-A **Frozen Neckline** whose first **Buffered Breakout** has already occurred (whether eligible or prematurely rejected), preventing duplicate or retroactive signals on equivalent boundaries.
+A **Frozen Neckline** or **Support Floor** whose first breakout or reclaim confirmation (or invalidation) has already occurred, preventing duplicate or retroactive signals on equivalent boundaries.
 _Avoid_: retired line, dead pair
+
+**Support Pivot**:
+A causally confirmed swing low produced by the single-scale reversal detector (`2 ATR` support pool) that serves as a candidate bottom touch location.
+_Avoid_: swing bottom, raw bar low, multiscale trough
+
+**Demand Corridor**:
+The vertical price interval `[low, body_bottom]` of a **Support Pivot** candle, representing the demand absorption zone between intraday low and candle body bottom (`min(open, close)`).
+_Avoid_: lower wick box, shadow range
+
+**Support Touch**:
+A **Support Pivot** whose **Demand Corridor** expanded by contemporaneous tolerance (`max(2 ticks, 0.5 ATR14)`) is intersected by a horizontal **Support Floor**, with closer proximity to `low` strictly preferred.
+_Avoid_: low hit, floor contact
+
+**Support Floor**:
+A strictly horizontal support boundary (`slope = 0`) established by at least two independent **Support Touch**es (separated by at least 10 daily sessions or 2 weekly bars with at least `1 ATR` intervening bounce), locked on the latest supporting touch's confirmation bar under body-strict formation support and a `1 ATR` lower-wick cap.
+_Avoid_: lower neckline, bottom neckline, box bottom
+
+**Support Spring**:
+An independent low-position bullish reversal structure in which price closes below an established **Support Floor** within a bounded breakdown depth (`max(2 ticks, 0.5 ATR14)` to `12%`) and then closes back above the **Support Floor** (`+2 ticks`) within the reclaim window (25 daily sessions or 5 weekly bars).
+_Avoid_: w_bottom_spring, box spring, false breakdown buy

@@ -154,6 +154,39 @@ class SupportSpringTracker:
             grouped.append((pivot, float(tol)))
         return grouped
 
+    def _compute_weighted_floor(
+        self,
+        pivots: list[Pivot],
+        tols: list[float],
+        body_bots: list[float],
+        low_arr: np.ndarray,
+        body_bot_arr: np.ndarray,
+        atr_arr: np.ndarray,
+    ) -> tuple[float, int, float] | None:
+        first_idx = pivots[0].index
+        frozen_idx = max(p.confirmed_at for p in pivots)
+        y_lo = max(float(p.price) - tol for p, tol in zip(pivots, tols))
+        y_hi = min(bb + tol for bb, tol in zip(body_bots, tols))
+        for j in range(first_idx, frozen_idx + 1):
+            atr_j = float(atr_arr[j]) if j < len(atr_arr) and math.isfinite(atr_arr[j]) else 0.0
+            body_tol = max(self.min_tol_ticks * self.tick_size, self.tolerance_atr * atr_j)
+            wick_tol = max(self.min_tol_ticks * self.tick_size, 1.0 * atr_j)
+            bb_j = float(body_bot_arr[j])
+            low_j = float(low_arr[j])
+            if not (math.isfinite(bb_j) and math.isfinite(low_j)):
+                return None
+            y_hi = min(y_hi, bb_j + body_tol, low_j + wick_tol)
+            if y_lo > y_hi + 1e-12:
+                return None
+        weights = [1.0 / max(tol, self.tick_size) ** 2 for tol in tols]
+        w_sum = sum(weights)
+        if w_sum <= 0.0:
+            return None
+        y_raw = sum(w * float(p.price) for w, p in zip(weights, pivots)) / w_sum
+        floor = min(max(y_raw, y_lo), y_hi)
+        residual = sum(w * (float(p.price) - floor) ** 2 for w, p in zip(weights, pivots))
+        return float(floor), int(frozen_idx), float(residual)
+
     def _fit_horizontal_floor(
         self,
         sub_pivots: list[Pivot],
@@ -166,61 +199,35 @@ class SupportSpringTracker:
     ) -> dict | None:
         if len(sub_pivots) < self.min_touches:
             return None
-        first_idx = sub_pivots[0].index
-        frozen_idx = max(p.confirmed_at for p in sub_pivots)
-        y_lo = max(float(p.price) - tol for p, tol in zip(sub_pivots, sub_tols))
-        y_hi = min(bb + tol for bb, tol in zip(sub_body_bots, sub_tols))
-
-        # Formation-period Body-Strict Support Coverage & 1.0 ATR lower-wick cap
-        for j in range(first_idx, frozen_idx + 1):
-            atr_j = float(atr_arr[j]) if j < len(atr_arr) and math.isfinite(atr_arr[j]) else 0.0
-            body_tol = max(self.min_tol_ticks * self.tick_size, self.tolerance_atr * atr_j)
-            wick_tol = max(self.min_tol_ticks * self.tick_size, 1.0 * atr_j)
-            bb_j = float(body_bot_arr[j])
-            low_j = float(low_arr[j])
-            if not (math.isfinite(bb_j) and math.isfinite(low_j)):
-                return None
-            y_hi = min(y_hi, bb_j + body_tol, low_j + wick_tol)
-            if y_lo > y_hi + 1e-12:
-                return None
-
-        weights = [1.0 / max(tol, self.tick_size) ** 2 for tol in sub_tols]
-        w_sum = sum(weights)
-        if w_sum <= 0.0:
+        initial = self._compute_weighted_floor(
+            sub_pivots, sub_tols, sub_body_bots, low_arr, body_bot_arr, atr_arr
+        )
+        if initial is None:
             return None
-        y_raw = sum(w * float(p.price) for w, p in zip(weights, sub_pivots)) / w_sum
-        floor = min(max(y_raw, y_lo), y_hi)
+        floor, _, _ = initial
 
         grouped = self._group_independent_touches(sub_pivots, floor, high_arr, atr_arr, sub_tols)
         if len(grouped) < self.min_touches:
             return None
 
-        # Refit cleanly on the independent touches
         ind_pivots = [p for p, _ in grouped]
         ind_tols = [t for _, t in grouped]
-        ind_frozen = max(p.confirmed_at for p in ind_pivots)
-        ind_lo = max(float(p.price) - tol for p, tol in zip(ind_pivots, ind_tols))
-        ind_hi = min(float(body_bot_arr[p.index]) + tol for p, tol in zip(ind_pivots, ind_tols))
-        for j in range(ind_pivots[0].index, ind_frozen + 1):
-            atr_j = float(atr_arr[j]) if j < len(atr_arr) and math.isfinite(atr_arr[j]) else 0.0
-            body_tol = max(self.min_tol_ticks * self.tick_size, self.tolerance_atr * atr_j)
-            wick_tol = max(self.min_tol_ticks * self.tick_size, 1.0 * atr_j)
-            ind_hi = min(ind_hi, float(body_bot_arr[j]) + body_tol, float(low_arr[j]) + wick_tol)
-            if ind_lo > ind_hi + 1e-12:
-                return None
-        ind_w = [1.0 / max(tol, self.tick_size) ** 2 for tol in ind_tols]
-        ind_y_raw = sum(w * float(p.price) for w, p in zip(ind_w, ind_pivots)) / sum(ind_w)
-        ind_floor = min(max(ind_y_raw, ind_lo), ind_hi)
-        residual = sum(w * (float(p.price) - ind_floor) ** 2 for w, p in zip(ind_w, ind_pivots))
+        ind_bbs = [float(body_bot_arr[p.index]) for p in ind_pivots]
+        refit = self._compute_weighted_floor(
+            ind_pivots, ind_tols, ind_bbs, low_arr, body_bot_arr, atr_arr
+        )
+        if refit is None:
+            return None
+        ind_floor, ind_frozen, residual = refit
         return {
-            "floor": float(ind_floor),
+            "floor": ind_floor,
             "touches": ind_pivots,
             "touch_tols": ind_tols,
             "touch_indices": tuple(p.index for p in ind_pivots),
             "first_pivot": ind_pivots[0],
             "last_pivot": ind_pivots[-1],
-            "frozen_index": int(ind_frozen),
-            "residual": float(residual),
+            "frozen_index": ind_frozen,
+            "residual": residual,
         }
 
     def refresh_candidates(self, session, current_index: int):
@@ -400,6 +407,10 @@ class SupportSpringTracker:
             floor = float(cand["floor"])
             if cand["phase"] == "forming":
                 if close_curr < floor:
+                    last_touch_age = _days_between_str(cand["last_pivot"].date, current_date)
+                    if self.max_last_touch_age_days > 0 and last_touch_age > self.max_last_touch_age_days:
+                        self._remember_consumed(cand, current_index, "last_touch_too_old")
+                        continue
                     depth_ratio = (floor - low_curr) / floor if floor > 0 else 1.0
                     if depth_ratio > self.max_breakdown_depth + 1e-12:
                         self._remember_consumed(cand, current_index, "breakdown_depth_exceeded")

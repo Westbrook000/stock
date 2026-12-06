@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import FrozenSet, Optional
 
 
@@ -407,50 +407,18 @@ def pure_neckline_bottom_v6_max_touch_experiment() -> RecognitionExperimentConfi
 
 def pure_neckline_bottom_v6_flag_a1_experiment() -> RecognitionExperimentConfig:
     """Pure-neckline bottom v6 + bull_flag minimum 15% flagpole impulse ratio (A1)."""
-    return RecognitionExperimentConfig(
+    return replace(
+        pure_neckline_bottom_v6_max_touch_experiment(),
         experiment_id="pure_neckline_bottom_v6_flag_a1",
-        pure_neckline_mode=True,
-        pure_neckline_min_touch_span_months=6,
-        pure_neckline_enforce_overall_maturity=False,
-        pure_neckline_interior_pos_min=0.50,
-        pure_neckline_interior_pos_max=1.0,
-        pure_neckline_dual_track_coverage=True,
-        pure_neckline_max_wick_pierce_bars=0,
-        pure_neckline_max_wick_pierce_atr=1.0,
-        pure_neckline_unlimited_wick_pierce_bars=True,
-        pure_neckline_use_annualized_slope=True,
-        pure_neckline_max_annual_decline=0.25,
-        pure_neckline_max_annual_rise=0.05,
-        pure_neckline_max_cumulative_decline=0.35,
-        pure_neckline_max_cumulative_rise=0.08,
-        pure_neckline_max_touch_mode=True,
-        pure_neckline_reject_rising_slope=False,
-        pure_neckline_flat_snap_decline=0.0,
         bull_flag_min_impulse_ratio=0.15,
     )
 
 
 def pure_neckline_bottom_v6_support_spring_experiment() -> RecognitionExperimentConfig:
     """Pure-neckline bottom v6 + independent horizontal Support Spring experiment."""
-    return RecognitionExperimentConfig(
+    return replace(
+        pure_neckline_bottom_v6_max_touch_experiment(),
         experiment_id="pure_neckline_bottom_v6_support_spring",
-        pure_neckline_mode=True,
-        pure_neckline_min_touch_span_months=6,
-        pure_neckline_enforce_overall_maturity=False,
-        pure_neckline_interior_pos_min=0.50,
-        pure_neckline_interior_pos_max=1.0,
-        pure_neckline_dual_track_coverage=True,
-        pure_neckline_max_wick_pierce_bars=0,
-        pure_neckline_max_wick_pierce_atr=1.0,
-        pure_neckline_unlimited_wick_pierce_bars=True,
-        pure_neckline_use_annualized_slope=True,
-        pure_neckline_max_annual_decline=0.25,
-        pure_neckline_max_annual_rise=0.05,
-        pure_neckline_max_cumulative_decline=0.35,
-        pure_neckline_max_cumulative_rise=0.08,
-        pure_neckline_max_touch_mode=True,
-        pure_neckline_reject_rising_slope=False,
-        pure_neckline_flat_snap_decline=0.0,
         support_spring_mode=True,
         support_spring_enforce_low_position=True,
         support_spring_max_last_touch_age_days=180,

@@ -150,6 +150,19 @@ def _signal_global_index(pattern, signal_date, bars, date_to_index):
     return local_signal
 
 
+def _fixed_20pct_target_payload(pattern, entry_price):
+    entry_val = float(entry_price)
+    if not math.isfinite(entry_val) or entry_val <= 0:
+        return None
+    return {
+        "price": entry_val * (1.0 + SUPPORT_SPRING_TARGET_FRACTION),
+        "status": "active",
+        "source_pattern_id": pattern.get("pattern_id"),
+        "method": SUPPORT_SPRING_TARGET_METHOD,
+        "target_fraction": SUPPORT_SPRING_TARGET_FRACTION,
+    }
+
+
 def _measured_pattern_target(pattern, signal, bars, date_to_index):
     """Return an active frozen target or a bull-flag target that awaits its high break."""
     pattern_type = pattern.get("pattern_type")
@@ -162,15 +175,7 @@ def _measured_pattern_target(pattern, signal, bars, date_to_index):
             ref_entry = float(signal.get("entry_price") or 0.0)
         except (TypeError, ValueError):
             ref_entry = 0.0
-        if not math.isfinite(ref_entry) or ref_entry <= 0:
-            return None
-        return {
-            "price": ref_entry * (1.0 + SUPPORT_SPRING_TARGET_FRACTION),
-            "status": "active",
-            "source_pattern_id": pattern.get("pattern_id"),
-            "method": SUPPORT_SPRING_TARGET_METHOD,
-            "target_fraction": SUPPORT_SPRING_TARGET_FRACTION,
-        }
+        return _fixed_20pct_target_payload(pattern, ref_entry)
     if pattern_type == "bull_flag":
         flag = _pattern_value(pattern, "flag_breakout")
         geometry = _pattern_value(pattern, "flag_geometry")
@@ -279,15 +284,9 @@ def _select_measured_target(signal, entry_price, bars, date_to_index):
         if not isinstance(pattern, dict) or str(pattern.get("pattern_id")) != pattern_id:
             continue
         if pattern.get("pattern_type") == "support_spring" and pattern.get("direction") in (None, "bullish"):
-            entry_val = float(entry_price)
-            if math.isfinite(entry_val) and entry_val > 0:
-                return {
-                    "price": entry_val * (1.0 + SUPPORT_SPRING_TARGET_FRACTION),
-                    "status": "active",
-                    "source_pattern_id": pattern.get("pattern_id"),
-                    "method": SUPPORT_SPRING_TARGET_METHOD,
-                    "target_fraction": SUPPORT_SPRING_TARGET_FRACTION,
-                }
+            fixed_target = _fixed_20pct_target_payload(pattern, entry_price)
+            if fixed_target is not None:
+                return fixed_target
             continue
         measured = _measured_pattern_target(pattern, signal, bars, date_to_index)
         if measured is None:

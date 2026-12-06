@@ -31,9 +31,9 @@ def test_window_and_causal_prior_context(period, expected):
     assert context["two_year_high"][expected] == (9 if period=="1d" else 99)
 
 
-@pytest.mark.parametrize("close,expected", [(7,"WATCH"),(6.99,"WAIT"),
+@pytest.mark.parametrize("close,expected", [(8,"WATCH"),(7.99,"WAIT"),(7,"WAIT"),
     (10,"WAIT"),(10.2,"WAIT"),(9.9,"WATCH")])
-def test_watch_only_strictly_below_frozen_boundary_within_three_atr(close, expected):
+def test_watch_only_strictly_below_frozen_boundary_within_two_atr(close, expected):
     p = forming()
     bars = pd.DataFrame([{"date":"2025-01-03","close":close}])
     result = synthesize_decision("test","stock",{"1d":[p]}, {"1d":close}, {"1d":"usable"},

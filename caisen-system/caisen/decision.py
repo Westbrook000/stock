@@ -10,6 +10,7 @@ from .structure_boundary import TERMINAL_PATTERN_STATES
 
 
 _ACTION_ORDER = {"CONSIDER_BUY": 0, "WATCH": 1, "WAIT": 2, "HOLD": 3, "SELL_IF_HELD": 4, "INSUFFICIENT_DATA": 5}
+WATCH_MAX_DISTANCE_ATR = 2.0
 
 
 
@@ -122,7 +123,7 @@ def _watch_candidates(patterns_by_timeframe, prices, qualities, bars, contexts):
                 continue
             level = float(line["slope"]) * index + float(line["intercept"])
             distance = level - close
-            if 1e-12 < distance <= 3 * atr + 1e-12:
+            if 1e-12 < distance <= WATCH_MAX_DISTANCE_ATR * atr + 1e-12:
                 matches.append({"pattern_id": _value(pattern, "pattern_id"), "pattern_type": family,
                                 "timeframe": tf, "observed_date": observed, "boundary": level,
                                 "close": close, "previous_atr": atr, "distance_atr": distance / atr})
@@ -335,7 +336,7 @@ def _explain(action, reasons):
     if action == "CONSIDER_BUY":
         return "结构已有效突破确认；下一交易日开盘介入，按实际成交价止损8%，止盈参考形态冻结第一等幅目标。"
     if action == "WATCH":
-        return "形态已成型，收盘在冻结边界下方 3 ATR 内，尚未确认突破。"
+        return "形态已成型，收盘在冻结边界下方 2 ATR 内，尚未确认突破。"
     if action == "SELL_IF_HELD":
         return "检测到已确认的空头/顶部结构；若已有持仓，作为退出风险提示，不代表做空或自动卖出。"
     if action == "INSUFFICIENT_DATA":

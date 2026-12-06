@@ -43,7 +43,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 WEB = os.path.join(os.path.dirname(__file__), "static")
 LIFECYCLE_SCHEMA_VERSION = JOINT_LIFECYCLE_SCHEMA_VERSION
-DISPLAY_DERIVATION_VERSION = "scan_decision_v3_watch_window"
+DISPLAY_DERIVATION_VERSION = "scan_decision_v4_watch_2atr"
 
 
 def _scan_version_metadata():

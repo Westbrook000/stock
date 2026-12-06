@@ -535,7 +535,7 @@ def test_pure_neckline_v4_market_scan_considers_buy_and_watches_forming(monkeypa
     assert buy_row["action"] == "CONSIDER_BUY"
     assert any(p["pattern_type"] == "pure_neckline_bottom" for p in buy_row["patterns"])
 
-    # 2) Forming pure neckline with latest close just below neckline (within 3 ATR) -> WATCH
+    # 2) Forming pure neckline with latest close just below neckline (within 2 ATR) -> WATCH
     watch_frame = _build_3touch_scenario(num_days=260, touch_indices=(25, 130, 175), breakout_index=205)
     watch_frame = watch_frame.iloc[:205].copy().reset_index(drop=True)
     watch_frame.loc[204, ["open", "high", "low", "close"]] = [12.3, 12.6, 12.2, 12.5]
@@ -657,7 +657,7 @@ def test_pure_neckline_v6_max_touch_config_and_distinct_cache_keys():
     assert v6.experiment_id == "pure_neckline_bottom_v6_max_touch"
     assert resolve_named_experiment("pure_neckline_bottom_v6_max_touch") == v6
     assert resolve_named_experiment("pure_neckline_bottom_v6") == v6
-    assert production_default_recognition_config() == v4
+    assert production_default_recognition_config() == v6
     assert len({x.cache_key() for x in (base, v1, v2, v3, v4, v5a, v5b, v6)}) == 8
 
 

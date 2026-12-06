@@ -13,7 +13,9 @@ from caisen.fixed_backtest import simulate_fixed_trades
 from caisen.research_config import (
     RecognitionExperimentConfig,
     production_default_recognition_config,
+    pure_neckline_bottom_v6_max_touch_experiment,
     recognition_experiment,
+    resolve_named_experiment,
 )
 
 
@@ -240,3 +242,97 @@ def test_support_spring_preserves_prefix_causality():
         if s["signal_date"] <= cutoff
     ]
     assert prefix_dates == full_dates
+
+
+def test_support_spring_named_experiment_enforces_low_position_and_180d_recency():
+    cfg = resolve_named_experiment("pure_neckline_bottom_v6_support_spring")
+    v6 = pure_neckline_bottom_v6_max_touch_experiment()
+    assert cfg.support_spring_mode is True
+    assert cfg.support_spring_enforce_low_position is True
+    assert cfg.support_spring_max_last_touch_age_days == 180
+    assert cfg.cache_key() != v6.cache_key()
+
+    # 1. High-position floor (> 35% full-history and < 40% 2y drawdown) -> rejected
+    high_pos_bars = _make_spring_bars(floor=10.0)
+    # Place an early low at 4.0 so floor=10.0 sits at (10-4)/(11.2-4) = 83% > 35%
+    high_pos_bars.loc[1, ["open", "high", "low", "close"]] = [4.05, 4.10, 4.00, 4.05]
+    assert _spring_signals(high_pos_bars, cfg) == []
+
+    # 2. Low-position via 2y pre-touch drawdown >= 40% (18.0 -> 10.0 = 44.4%) -> admitted
+    # Even with short 14-bar touch separation (no 6-month maturity!)
+    low_pos_bars = _make_spring_bars(floor=10.0)
+    low_pos_bars.loc[1, ["open", "high", "low", "close"]] = [17.90, 18.00, 17.80, 17.90]
+    assert len(_spring_signals(low_pos_bars, cfg)) == 1
+
+    # 3. Last touch > 180 calendar days before breakdown -> rejected
+    stale_bars = low_pos_bars.copy()
+    dates = list(pd.bdate_range("2024-01-02", periods=len(stale_bars)))
+    # Stretch dates from index 33 onward by +200 calendar days
+    shifted = []
+    for idx, dt in enumerate(dates):
+        if idx >= 33:
+            dt = dt + pd.Timedelta(days=200)
+        shifted.append(dt.strftime("%Y-%m-%d"))
+    stale_bars["date"] = shifted
+    assert _spring_signals(stale_bars, cfg) == []
+
+
+def test_support_spring_not_nested_suppressed_and_same_day_priority():
+    from caisen.daily_incremental import DailyRecognitionSession
+    from caisen.schemas import Pattern
+
+    cfg = resolve_named_experiment("pure_neckline_bottom_v6_support_spring")
+    with recognition_experiment(cfg):
+        session = DailyRecognitionSession("000001", "stock", boundary_first=True)
+
+    def _pat(ptype: str, pid: str, scale: str = "pure_neckline") -> Pattern:
+        return Pattern(
+            pattern_id=pid,
+            code="000001",
+            kind="stock",
+            timeframe="1d",
+            pattern_type=ptype,
+            direction="bullish",
+            state="confirmed",
+            formed_at="2025-01-02",
+            confirmed_at=50,
+            key_points={
+                "pivot_1_date": "2025-01-10",
+                "pivot_2_date": "2025-02-10",
+                "pivot_scale": scale,
+            },
+            neckline={"slope": 0.0, "intercept": 10.0},
+            invalidation=9.5,
+            evidence=[
+                {
+                    "code": "main_structure",
+                    "value": {
+                        "first_trough_date": "2025-01-02",
+                        "structure_end_date": "2025-03-01",
+                        "support_lower": 8.0,
+                    },
+                }
+            ],
+            data_version="test",
+            last_observed_date="2025-03-05",
+            rule_version="test",
+            confirmation_date="2025-03-05",
+        )
+
+    pure_p = _pat("pure_neckline_bottom", "p1", "pure_neckline")
+    tri_p = _pat("triangle_bottom", "t1", "2atr_5pct")
+    spring_p = _pat("support_spring", "s1", "support_spring_2ATR")
+    flag_p = _pat("bull_flag", "f1", "flag")
+
+    # Never nested-suppressed by pure_neckline_bottom or triangle_bottom
+    nested = session._nested_ids([pure_p, tri_p, spring_p, flag_p], "2025-03-05")
+    assert "s1" not in nested
+
+    # Strict same-day rank: pure_neckline_bottom > triangle_bottom > support_spring > bull_flag
+    ranked = sorted([flag_p, spring_p, tri_p, pure_p], key=session._main_rank, reverse=True)
+    assert [p.pattern_type for p in ranked] == [
+        "pure_neckline_bottom",
+        "triangle_bottom",
+        "support_spring",
+        "bull_flag",
+    ]

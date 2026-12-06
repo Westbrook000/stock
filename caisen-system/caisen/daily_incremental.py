@@ -2000,15 +2000,23 @@ class DailyRecognitionSession:
     @staticmethod
     def _main_rank(pattern):
         family_order = {
-            "w_bottom": 2,
-            "pure_neckline_bottom": 2,
-            "inverse_head_shoulders": 1,
-            "triangle_bottom": 0,
+            "w_bottom": 3,
+            "pure_neckline_bottom": 3,
+            "inverse_head_shoulders": 2,
+            "triangle_bottom": 1,
+            "support_spring": 0,
+            "bull_flag": -1,
         }
         detail = {item["code"]: item["value"] for item in pattern.evidence}
         tests = detail.get("neckline_tests", [])
         span = max((int(item.get("test_span_bars", 0)) for item in tests), default=0)
-        rank = {"2atr_5pct": 0, "3atr_8pct": 1, "5atr_12pct": 2, "pure_neckline": 2}
+        rank = {
+            "2atr_5pct": 0,
+            "3atr_8pct": 1,
+            "5atr_12pct": 2,
+            "pure_neckline": 2,
+            "support_spring_2ATR": 0,
+        }
         scale = rank.get(pattern.key_points.get("pivot_scale"), -1)
         right_date = pattern.key_points.get("pivot_3_date", "") if pattern.pattern_type == "inverse_head_shoulders" else ""
         left_date = pattern.key_points.get("pivot_1_date", "") if pattern.pattern_type == "inverse_head_shoulders" else ""
@@ -2061,6 +2069,8 @@ class DailyRecognitionSession:
         # Terminal parents must release their nested-structure suppression.
         active = [p for p in patterns if p.state in {"forming", "confirmed"}]
         for child in active:
+            if child.pattern_type == "support_spring":
+                continue
             child_points = child.key_points
             child_dates = [pd.Timestamp(value) for key, value in child_points.items()
                            if key.startswith("pivot_") and key.endswith("_date") and value]
@@ -2284,7 +2294,26 @@ class DailyRecognitionSession:
                 if item["signal_date"] == today_str:
                     merged.extend(item.get("patterns", [item["pattern"]]))
             if merged:
-                patterns = [Pattern(**item) for item in merged]
+                by_id = {}
+                for item in merged:
+                    pat = Pattern(**item) if isinstance(item, dict) else item
+                    by_id[pat.pattern_id] = pat
+                patterns = sorted(by_id.values(), key=self._main_rank, reverse=True)
+                primary = patterns[0]
+                primary_instance_id = self._attach_session_lifecycle(
+                    primary, discovered_at=today_str
+                )["instance_id"]
+                for idx_p, pat in enumerate(patterns):
+                    self._write_main_selection_evidence(
+                        pat,
+                        {
+                            "date": today_str,
+                            "selected": idx_p == 0,
+                            "primary_pattern_id": primary.pattern_id,
+                            "primary_instance_id": primary_instance_id,
+                            "reason": "same_day_signal_priority_v1",
+                        },
+                    )
                 signals = [self._signal_many(patterns, today_str)]
         self._report_progress()
         return self._remember(signals)

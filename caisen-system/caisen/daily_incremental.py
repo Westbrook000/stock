@@ -1047,7 +1047,10 @@ class DailyRecognitionSession:
                                           "required_close": float(required),
                                           "atr14_previous": float(prior_atr),
                                           "prior_high": hi0, "impulse_size": impulse,
+                                          "pullback_low": lo2,
                                           "measured_target_locked": not unlocked,
+                                          "flag_breakout_stage": ("prior_high_cleared" if unlocked
+                                                                  else "channel_breakout"),
                                           "target": first_target}},
                                         {"code": "flag_lifecycle", "value": {
                                           "state": "confirmed", "known_at": formation.last_observed_date,

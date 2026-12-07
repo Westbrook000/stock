@@ -48,7 +48,7 @@ def scan_summary(row):
             data[key] = value
     reasons = row.get("reason_codes") or []
     if reasons:
-        data["reason_codes"] = [str(reasons[0])[:120]]
+        data["reason_codes"] = list(dict.fromkeys(str(code)[:120] for code in reasons))[:4]
     if row.get("error"):
         data["error"] = str(row["error"])[:240]
     data["patterns"] = list(representative_patterns(row))

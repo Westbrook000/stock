@@ -91,7 +91,11 @@ def _is_first_confirmation_today(pattern, timeframe, bars_by_timeframe):
 
 
 def _label(pattern):
-    name = PATTERN_LABELS.get(_value(pattern, "pattern_type"), _value(pattern, "pattern_type", "形态"))
+    ptype = _value(pattern, "pattern_type")
+    if ptype == "triangle_top" and _value(pattern, "direction") == "bullish":
+        name = "收敛三角形"
+    else:
+        name = PATTERN_LABELS.get(ptype, ptype or "形态")
     state = _value(pattern, "state")
     main_bottom = isinstance(_evidence_value(pattern, "main_structure"), dict)
     if state == "forming":

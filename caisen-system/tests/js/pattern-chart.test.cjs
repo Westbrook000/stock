@@ -236,3 +236,88 @@ for(const first of [0,3500]){
  assert.deepEqual(geomLc.markers.map(m=>m.name),['跌破起始','破底最低','收盘收回']);
  assert(geomLc.last>=42,'Support Spring chart window must include reclaim bar');
 }
+
+// Bull Flag V2 renders V2 anchors, fitted upper+lower channel rails, and prior-high-cleared markers.
+{
+ const v2Bars=Array.from({length:60},(_,i)=>({
+  date:new Date(Date.UTC(2025,0,1)+i*86400000).toISOString().slice(0,10),
+  open:10,high:10.5,low:9.8,close:10.2
+ }));
+ const flagV2={
+  pattern_type:'bull_flag',
+  timeframe:'1d',
+  state:'confirmed',
+  confirmation_date:v2Bars[36].date,
+  key_points:{
+   pivot_1_index:15,pivot_1_date:v2Bars[15].date,pivot_1:10.0,pivot_1_kind:'low',
+   pivot_2_index:27,pivot_2_date:v2Bars[27].date,pivot_2:12.0,pivot_2_kind:'high',
+   pivot_3_index:35,pivot_3_date:v2Bars[35].date,pivot_3:11.2,pivot_3_kind:'low',
+   pivot_scale:'flag_v2'
+  },
+  neckline:{slope:-0.05,intercept:13.2},
+  evidence:[
+   {code:'flag_geometry',value:{
+    version:'v2',
+    pole_lo0_index:15,pole_lo0_date:v2Bars[15].date,
+    pole_hi0_index:27,pole_hi0_date:v2Bars[27].date,
+    lower_rail:{slope:-0.05,intercept:12.9},
+    known_at:v2Bars[35].date
+   }},
+   {code:'flag_breakout',value:{
+    date:v2Bars[36].date,close:11.9,prior_high:12.0,
+    measured_target_locked:false,
+    flag_breakout_stage:'prior_high_cleared',
+    target_unlocked_date:v2Bars[39].date
+   }}
+  ]
+ };
+ const fg=patternGeometry({_bars:v2Bars},flagV2);
+ assert.deepEqual(fg.anchors.map(a=>a.name),['推动起点','前高','整理低点']);
+ assert(fg.boundaries.some(b=>b.name==='旗形上轨'));
+ assert(fg.boundaries.some(b=>b.name==='旗形下轨'));
+ assert.equal(fg.boundaries.find(b=>b.name==='旗形上轨').points[0].index,27);
+ assert(fg.markers.some(m=>m.name==='站上前高 · 目标解锁'&&m.index===39));
+}
+
+// Bullish Triangle Top renders touch labels, Prior Rally markers, and dual QP upper+lower rails.
+{
+ const triBars=Array.from({length:70},(_,i)=>({
+  date:new Date(Date.UTC(2025,0,1)+i*86400000).toISOString().slice(0,10),
+  open:11,high:11.4,low:10.6,close:11.1
+ }));
+ const triTop={
+  pattern_type:'triangle_top',
+  direction:'bullish',
+  timeframe:'1d',
+  state:'confirmed',
+  confirmation_date:triBars[47].date,
+  key_points:{
+   pivot_1_index:30,pivot_1_date:triBars[30].date,pivot_1:12.4,pivot_1_kind:'high',
+   pivot_2_index:34,pivot_2_date:triBars[34].date,pivot_2:10.9,pivot_2_kind:'low',
+   pivot_3_index:39,pivot_3_date:triBars[39].date,pivot_3:12.04,pivot_3_kind:'high',
+   pivot_4_index:44,pivot_4_date:triBars[44].date,pivot_4:11.15,pivot_4_kind:'low',
+   pivot_scale:'triangle_top_v8'
+  },
+  neckline:{slope:-0.04,intercept:13.6},
+  evidence:[
+   {code:'triangle_geometry',value:{
+    version:'v8',
+    rally_lo0_index:15,rally_lo0_date:triBars[15].date,
+    rally_hi0_index:30,rally_hi0_date:triBars[30].date,
+    upper_rail:{slope:-0.04,intercept:13.6},
+    lower_rail:{slope:0.025,intercept:10.05},
+    known_at:triBars[46].date
+   }},
+   {code:'neckline_breakout',value:{date:triBars[47].date,close:12.17,frozen_neckline:11.72,required_close:11.82}}
+  ]
+ };
+ const tg=patternGeometry({_bars:triBars},triTop);
+ assert.deepEqual(tg.anchors.map(a=>a.name),['上轨触点1','下轨触点1','上轨触点2','下轨触点2']);
+ assert(tg.boundaries.some(b=>b.name==='三角形上轨'));
+ assert(tg.boundaries.some(b=>b.name==='三角形下轨'));
+ assert(!tg.boundaries.some(b=>b.name==='另一侧结构边界'));
+ const lower=tg.boundaries.find(b=>b.name==='三角形下轨');
+ assert(Math.abs(lower.points[0].price-(0.025*lower.points[0].index+10.05))<1e-9);
+ assert(tg.markers.some(m=>m.name==='前推起点'&&m.index===15));
+ assert(tg.markers.some(m=>m.name.includes('确认')&&m.index===47));
+}

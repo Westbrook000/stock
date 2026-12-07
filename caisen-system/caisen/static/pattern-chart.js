@@ -1,9 +1,14 @@
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else root.CaisenPatternChart=api})(typeof globalThis!=='undefined'?globalThis:this,function(){
   const labels={bull_flag:['推动起点','前高','整理低点1','整理高点','整理低点2'],bear_flag:['推动起点','前低','整理高点1','整理低点','整理高点2'],w_bottom:['左底','颈线拐点','右底'],m_top:['左顶','颈线拐点','右顶'],inverse_head_shoulders:['左肩','颈线左点','头部','颈线右点','右肩'],head_shoulders:['左肩','颈线左点','头部','颈线右点','右肩']};
+  const bullFlagV2Labels={3:['推动起点','前高','整理低点'],4:['推动起点','前高','整理低点','通道冻结']};
   const mainLabels={w_bottom:['左底','右底'],inverse_head_shoulders:['左肩','头部','右肩'],triangle_bottom:['左底','上折点1','中底','上折点2','右底']};
   function patternGeometry(data,pattern){
     const bars=data._bars||[],points=pattern.key_points||{};
-    const main=Boolean((pattern.evidence||[]).some(item=>item.code==='main_structure'&&item.value?.role==='main'));
+    const evidence=pattern.evidence||[];
+    const values=Object.fromEntries(evidence.map(e=>[e.code,e.value]));
+    const main=Boolean(evidence.some(item=>item.code==='main_structure'&&item.value?.role==='main'));
+    const isFlagV2=pattern.pattern_type==='bull_flag'&&(points.pivot_scale==='flag_v2'||values.flag_geometry?.version==='v2');
+    const isTriangleTopV8=pattern.pattern_type==='triangle_top'&&Boolean(values.triangle_geometry);
     const pointLabels=main?mainLabels[pattern.pattern_type]:labels[pattern.pattern_type];
     const byDate=new Map(bars.map((bar,i)=>[bar.date,i]));
     // Historical and current patterns can store indices in different windows.
@@ -18,14 +23,23 @@
     const offset=anchorOffsets.size===1?anchorOffsets.values().next().value:fallbackOffset;
     const indexOf=(value)=>value?.date?byDate.get(value.date):(Number.isInteger(value?.index)?value.index+offset:undefined);
     const isSupportSpring=pattern.pattern_type==='support_spring';
-    const anchors=Object.entries(points).filter(([key,value])=>/^pivot_\d+_index$/.test(key)&&Number.isInteger(value)).map(([key,value])=>{
+    const rawAnchors=Object.entries(points).filter(([key,value])=>/^pivot_\d+_index$/.test(key)&&Number.isInteger(value)).map(([key,value])=>{
+      const base=key.slice(0,-6);
       const ordinal=Number(key.match(/\d+/)[0])-1;
-      const date=points[key.replace('_index','_date')]||points[key.replace('_index','')]?.date;
-      return {index:date?byDate.get(date):value+offset,price:Number(points[key.replace('_index','')]?.price??points[key.replace('_index','')]??points[key.replace('_index','_price')]),name:(isSupportSpring?`支撑触点${ordinal+1}`:(pointLabels?.length===Object.keys(points).filter(key=>/^pivot_\d+_index$/.test(key)).length?pointLabels[ordinal]:null))||`结构点${ordinal+1}`};
-    }).sort((a,b)=>a.index-b.index);
+      const date=points[base+'_date']||points[base]?.date;
+      return {index:date?byDate.get(date):value+offset,price:Number(points[base]?.price??points[base]??points[base+'_price']),kind:points[base+'_kind']||points[base]?.kind||null,ordinal};
+    }).sort((a,b)=>a.index-b.index||a.ordinal-b.ordinal);
+    let upperTouch=0,lowerTouch=0;
+    const anchors=rawAnchors.map(item=>{
+      let name;
+      if(isSupportSpring)name=`支撑触点${item.ordinal+1}`;
+      else if(isFlagV2&&bullFlagV2Labels[rawAnchors.length])name=bullFlagV2Labels[rawAnchors.length][item.ordinal]||`结构点${item.ordinal+1}`;
+      else if(isTriangleTopV8&&item.kind==='high')name=`上轨触点${++upperTouch}`;
+      else if(isTriangleTopV8&&item.kind==='low')name=`下轨触点${++lowerTouch}`;
+      else name=(pointLabels?.length===rawAnchors.length?pointLabels[item.ordinal]:null)||`结构点${item.ordinal+1}`;
+      return {index:item.index,price:item.price,name};
+    });
     if(!anchors.length||anchors.some(p=>!bars[p.index]||!Number.isFinite(p.price)))throw new Error('缺少该历史形态对应的K线或结构点');
-    const evidence=pattern.evidence||[];
-    const values=Object.fromEntries(evidence.map(e=>[e.code,e.value]));
     const lifecycle=values.joint_lifecycle||null;
     const markers=[];
     if(isSupportSpring){
@@ -99,6 +113,21 @@
           name:`${label} · 发生 ${date} · 记录 ${date}`});
       }
     }
+    if(isFlagV2&&values.flag_breakout){
+      const fb=values.flag_breakout;
+      if(fb.flag_breakout_stage==='prior_high_cleared'||fb.measured_target_locked===false){
+        const unlockDate=fb.target_unlocked_date||fb.date;
+        const unlockIdx=unlockDate?byDate.get(unlockDate):undefined;
+        if(unlockIdx!==undefined&&bars[unlockIdx])markers.push({index:unlockIdx,price:Number(fb.prior_high??bars[unlockIdx].close),name:'站上前高 · 目标解锁'});
+      }
+    }
+    if(isTriangleTopV8&&values.triangle_geometry){
+      const tg=values.triangle_geometry;
+      const rLoIdx=tg.rally_lo0_date?byDate.get(tg.rally_lo0_date):undefined;
+      const rHiIdx=tg.rally_hi0_date?byDate.get(tg.rally_hi0_date):undefined;
+      if(rLoIdx!==undefined&&bars[rLoIdx])markers.push({index:rLoIdx,price:bars[rLoIdx].low,name:'前推起点'});
+      if(rHiIdx!==undefined&&bars[rHiIdx]&&!anchors.some(a=>a.index===rHiIdx))markers.push({index:rHiIdx,price:bars[rHiIdx].high,name:'前推高点'});
+    }
     const start=Math.min(...anchors.map(p=>p.index),...markers.map(p=>p.index));
     const end=Math.max(...anchors.map(p=>p.index),...markers.map(p=>p.index));
     const pad=Math.max(10,Math.ceil((end-start+1)*.12));
@@ -163,6 +192,27 @@
     if(Number.isFinite(values.box_upper)&&Number.isFinite(values.box_lower)){
       boundaries.length=0;
       for(const [key,name] of [['box_upper','箱体上沿'],['box_lower','箱体下沿']])boundaries.push({name,points:[{index:start,price:values[key]},{index:end,price:values[key]}]});
+    }else if((isFlagV2&&values.flag_geometry?.lower_rail&&pattern.neckline)||(isTriangleTopV8&&values.triangle_geometry?.lower_rail&&(values.triangle_geometry?.upper_rail||pattern.neckline))){
+      const railEnd=pattern.state==='forming'?Math.max(end,bars.length-1):end;
+      const buildRail=(railStart,name,line,color,type)=>({
+        name,color,width:2,type,
+        points:Array.from({length:Math.max(1,railEnd-railStart+1)},(_,i)=>({
+          index:railStart+i,
+          price:Number(line.slope)*(railStart+i-offset)+Number(line.intercept)
+        }))
+      });
+      boundaries.length=0;
+      if(isFlagV2){
+        const fg=values.flag_geometry;
+        const hi0Idx=(fg.pole_hi0_date?byDate.get(fg.pole_hi0_date):undefined)??anchors[1]?.index??start;
+        boundaries.push(buildRail(hi0Idx,'旗形上轨',pattern.neckline,'#176b87','solid'));
+        boundaries.push(buildRail(hi0Idx,'旗形下轨',fg.lower_rail,'#5d4eaa','dashed'));
+      }else{
+        const tg=values.triangle_geometry;
+        const triStart=Math.min(...anchors.map(a=>a.index));
+        boundaries.push(buildRail(triStart,'三角形上轨',tg.upper_rail||pattern.neckline,'#176b87','solid'));
+        boundaries.push(buildRail(triStart,'三角形下轨',tg.lower_rail,'#5d4eaa','dashed'));
+      }
     }else if(pattern.pattern_type.startsWith('triangle_')||(pattern.pattern_type.endsWith('_flag')&&anchors.length===5)){
       const a=pattern.pattern_type.endsWith('_flag')?anchors[2]:anchors[0],b=anchors.at(-1);
       if(b.index>a.index){const slope=(b.price-a.price)/(b.index-a.index);boundaries.push({name:'另一侧结构边界',points:Array.from({length:end-start+1},(_,i)=>({index:start+i,price:a.price+slope*(start+i-a.index)}))})}

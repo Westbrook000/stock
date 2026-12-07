@@ -3,7 +3,7 @@ import base64
 import math
 
 _TERMINAL = {"invalidated", "expired", "target_reached", "followthrough_confirmed"}
-_PATTERN_FIELDS = ("pattern_type", "timeframe", "state", "formed_at", "confirmation_date")
+_PATTERN_FIELDS = ("pattern_type", "direction", "timeframe", "state", "formed_at", "confirmation_date")
 
 
 def representative_patterns(row):

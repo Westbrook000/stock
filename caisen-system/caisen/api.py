@@ -8,6 +8,7 @@ from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from dataclasses import replace
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
+from typing import Optional
 from zoneinfo import ZoneInfo
 from multiprocessing import get_context
 
@@ -30,7 +31,7 @@ from .fixed_backtest import (STRATEGY_VERSION as FIXED_STRATEGY_VERSION,
                              TARGET_METHOD as FIXED_TARGET_METHOD,
                              _signal_pattern_payloads)
 from .plans import BUY_CANDIDATE_PATTERN_TYPES, build_trade_plan
-from .research_config import production_default_recognition_config, recognition_experiment
+from .research_config import production_default_recognition_config, recognition_experiment, resolve_named_experiment
 from .structure_boundary import JOINT_LIFECYCLE_SCHEMA_VERSION
 from .store import (beijing_now_iso, beijing_now_str, connect, create_scan_run, get_scan_run, interrupt_active_scan_runs,
                     import_legacy_scan_jobs, list_scan_runs, query_scan_results, rank_saved_scan_results,
@@ -46,9 +47,21 @@ LIFECYCLE_SCHEMA_VERSION = JOINT_LIFECYCLE_SCHEMA_VERSION
 DISPLAY_DERIVATION_VERSION = "scan_decision_v4_watch_2atr"
 
 
-def _scan_version_metadata():
+def _resolve_recognition_config(experiment: Optional[str] = None):
+    """Resolve an optional experiment profile name, defaulting strictly to V7 production."""
+    if experiment is None:
+        return production_default_recognition_config()
+    if not isinstance(experiment, str):
+        raise ValueError("experiment must be a string")
+    text = experiment.strip()
+    if not text:
+        return production_default_recognition_config()
+    return resolve_named_experiment(text)
+
+
+def _scan_version_metadata(experiment: Optional[str] = None):
     """Version tags for new scans; RULE_VERSION remains the legacy app label."""
-    cfg = production_default_recognition_config()
+    cfg = _resolve_recognition_config(experiment)
     return {"application_rule_version": RULE_VERSION,
             "engine_version": DAILY_ENGINE_VERSION,
             "source_rule_version": DAILY_SOURCE_RULE_VERSION,
@@ -57,8 +70,8 @@ def _scan_version_metadata():
             "strategy_version": FIXED_STRATEGY_VERSION,
             "target_method": FIXED_TARGET_METHOD,
             "display_derivation_version": DISPLAY_DERIVATION_VERSION,
-            "recognition_experiment": cfg.experiment_id,
-            "recognition_config": list(cfg.cache_key()),
+            "recognition_experiment": cfg.experiment_id if cfg is not None else "baseline",
+            "recognition_config": list(cfg.cache_key()) if cfg is not None else None,
             "scan_storage_version": 1}
 
 
@@ -302,6 +315,7 @@ def _scan_progress(job_id, count, total, persist_history=False):
 def _analyze_scan_instrument(instrument, params, root=None):
     """Analyze one instrument without writing shared scan state or SQLite."""
     root = ROOT if root is None else root
+    recognition_cfg = _resolve_recognition_config(params.get("experiment"))
     kind,code=instrument.kind,instrument.code
     failure_rank = {"action_priority":5,"confirmed_timeframes":0,"reward_risk":0,
                     "risk_pct":1,"confirmation_ordinal":0}
@@ -334,7 +348,7 @@ def _analyze_scan_instrument(instrument, params, root=None):
         main_patterns_by_tf={}
         recognition_by_tf={}
         pattern_bars_by_tf={}
-        with recognition_experiment(production_default_recognition_config()):
+        with recognition_experiment(recognition_cfg):
             for tf in requested:
                 if tf == "1d" and not daily_background.empty:
                     window_bars = _recognition_window(daily_background, "1d")
@@ -392,7 +406,7 @@ def _analyze_scan_instrument(instrument, params, root=None):
                             if item.get("code")=="main_structure" and isinstance(item.get("value"),dict)),None)
             is_main=bool(structure and structure.get("role")=="main")
             summary={"pattern_id":p.pattern_id,"pattern_type":p.pattern_type,
-                     "timeframe":p.timeframe,"state":p.state,
+                     "direction":p.direction,"timeframe":p.timeframe,"state":p.state,
                      "formed_at":p.formed_at,"confirmation_date":p.confirmation_date,
                      "parent_id":p.parent_id,"is_main_structure":is_main,
                      "selected_main":bool(is_main and next((item.get("value",{}).get("selected")
@@ -483,11 +497,16 @@ def health():
 
 
 @app.get("/api/v1/analysis")
-def analysis(code: str, kind: str = "stock", timeframe: str = "1d", request: Request = None):
+def analysis(code: str, kind: str = "stock", timeframe: str = "1d", experiment: Optional[str] = None,
+             request: Request = None):
     if request is not None and any(key in request.query_params for key in ("asof", "as_of")):
         raise HTTPException(422,"历史截止日期分析已移除，请查看当前分析中的历史形态")
     if kind not in ("stock","etf") or timeframe not in ("1d","1w"):
         raise HTTPException(400,"kind must be stock/etf and timeframe must be 1d/1w")
+    try:
+        recognition_cfg = _resolve_recognition_config(experiment)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
     daily_result=_market_data(code,kind)
     daily=daily_result.bars
     weekly_result=aggregate_weekly(daily_result,calendar=default_china_calendar())
@@ -500,7 +519,7 @@ def analysis(code: str, kind: str = "stock", timeframe: str = "1d", request: Req
     price_by_tf={tf:float(frame.close.iloc[-1]) for tf,frame in bars_by_tf.items() if not frame.empty}
     main_patterns_by_tf={}
     recognition_by_tf={}
-    with recognition_experiment(production_default_recognition_config()):
+    with recognition_experiment(recognition_cfg):
         for tf,frame in pattern_bars_by_tf.items():
             if tf == "1d" and not daily.empty:
                 recognition_by_tf[tf]=recognize_daily_history(
@@ -566,6 +585,7 @@ def analysis(code: str, kind: str = "stock", timeframe: str = "1d", request: Req
             "bar_count":len(bars),"data_provenance":daily.attrs.get("provenance",{}),
             "strategy_version":FIXED_STRATEGY_VERSION,"target_method":FIXED_TARGET_METHOD,
             "display_derivation_version":DISPLAY_DERIVATION_VERSION,
+            "recognition_experiment":recognition_cfg.experiment_id if recognition_cfg is not None else "baseline",
             "strategy_events":[_compact_strategy_event(event,"1d")
                                 for event in recognition_by_tf.get("1d",{}).get("signals",[])
                                 if str(event.get("signal_date")) == latest_daily_date],
@@ -730,7 +750,10 @@ def start_scan(params: dict):
             except (TypeError,ValueError): raise HTTPException(400,"date_from/date_to must use YYYY-MM-DD")
     if params.get("date_from") and params.get("date_to") and params["date_from"] > params["date_to"]:
         raise HTTPException(400,"date_from must not be later than date_to")
-    version_metadata = _scan_version_metadata()
+    try:
+        version_metadata = _scan_version_metadata(params.get("experiment"))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
     params["versions"] = version_metadata
     job_id=uuid.uuid4().hex
     _jobs[job_id]={"status":"queued","progress":0,"rule_version":RULE_VERSION,

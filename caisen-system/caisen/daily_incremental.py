@@ -52,8 +52,15 @@ class DailyRecognitionSession:
         self.recognition_config = None
         from .research_config import current_recognition_experiment
         self.recognition_config = current_recognition_experiment()
-        self.pure_neckline_mode = bool(
+        self.only_support_spring = bool(
             self.recognition_config is not None
+            and getattr(self.recognition_config, "admission_types", None) == frozenset({"support_spring"})
+        )
+        if self.only_support_spring:
+            self.include_main_structures = False
+        self.pure_neckline_mode = bool(
+            not self.only_support_spring
+            and self.recognition_config is not None
             and getattr(self.recognition_config, "pure_neckline_mode", False)
         )
         self.recognition_context.setdefault("engine_version", ENGINE_VERSION)
@@ -2286,7 +2293,7 @@ class DailyRecognitionSession:
         support_pivot = self._append_support_pivot(i) if i and self.support_spring_tracker is not None else None
         if support_pivot is not None and self.support_spring_tracker is not None:
             self.support_spring_tracker.refresh_candidates(self, i)
-        local_added = self._append_local_pivot(i) if i else False
+        local_added = self._append_local_pivot(i) if (i and not self.only_support_spring) else False
         if self.include_main_structures and refreshed:
             changed_scales = ({name for name, _ in refreshed}
                               if (self.boundary_first and pressure_pivot is None
@@ -2309,13 +2316,13 @@ class DailyRecognitionSession:
             signals = self._evaluate(pressure_pivot)
         else:
             signals = []
-        if not signals:
+        if not signals and not self.only_support_spring:
             signals = self._check_cached_breakout()
         if self.include_main_structures and self.pure_neckline_tracker is not None:
             pure_patterns = self.pure_neckline_tracker.check_breakout(self, i)
             if pure_patterns:
                 signals = self._merge_pure_neckline_signals(pure_patterns, signals, current_date)
-        if local_added or i >= 1:
+        if not self.only_support_spring and (local_added or i >= 1):
             signals += self._check_bull_flag()
         if self.support_spring_tracker is not None:
             spring_patterns = self.support_spring_tracker.step_bar(self, i)
@@ -2323,7 +2330,8 @@ class DailyRecognitionSession:
                 if sp.pattern_id not in self.emitted_ids:
                     self.emitted_ids.add(sp.pattern_id)
                     signals.append(self._signal(sp, current_date))
-        self._advance_flag_lifecycles(i)
+        if not self.only_support_spring:
+            self._advance_flag_lifecycles(i)
         if len(signals) > 1:
             merged = []
             today_str = self.date_strings[-1]

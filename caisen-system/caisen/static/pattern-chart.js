@@ -180,7 +180,9 @@
     if(to<from)return [];
     if(a.index===b.index)return [a];
     const at=index=>({index,price:a.price+(b.price-a.price)*(index-a.index)/(b.index-a.index)});
-    return from===to?[at(from)]:[at(from),at(to)];
+    const sampled=[];
+    for(let index=from;index<=to;++index)sampled.push(at(index));
+    return sampled;
   }
   return {patternGeometry,visibleBoundaryPoints};
 });

@@ -28,7 +28,7 @@ test('only selected structure contributes levels; clipped boundary survives zoom
   context.renderDetailChart(input, 4);
   assert.deepEqual(Array.from(option.series[0].markLine.data, item => item.yAxis), [15]);
   const boundary = option.series.find(series => series.name === '颈线');
-  assert.equal(JSON.stringify(boundary.data), '[[0,19],[2,18]]');
+  assert.equal(JSON.stringify(boundary.data), '[[0,19],[1,18.5],[2,18]]');
   assert.match(nodes.chartPattern.textContent, /2026-01-02.*2026-01-03.*2026-01-06/);
 });
 

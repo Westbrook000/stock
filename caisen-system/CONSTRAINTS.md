@@ -10,6 +10,7 @@ Last reviewed: 2026-10-27. User decision: additional quality dimensions are reco
 - Preserve causal time boundaries: a pattern detected from an input prefix may use only bars in that prefix; appending future bars must not rewrite already-known pivots or events.
 - Human-label calibration tools and records are retired; do not add blind-review pages, export human labels, or claim accuracy from deleted calibration records.
 - Do not trigger full-universe network refreshes as a build or verification step.
+- When a 1000-symbol full-history backtest is expected or measured to exceed 60 minutes, prioritize diagnosing and optimizing performance bottlenecks before continuing feature work or parameter tuning.
 
 ## Enforced checks
 

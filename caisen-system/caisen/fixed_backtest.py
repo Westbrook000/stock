@@ -69,7 +69,7 @@ def calculate_metrics(trades, starting_cash, ending_equity, daily_equity):
         last = pd.Timestamp(daily_equity[-1]["date"]) if daily_equity else max(pd.Timestamp(trade["exit_date"]) for trade in trades)
         years = max((last - first).days / 365.25, 1 / 365.25)
         annualized = ((float(ending_equity) / float(starting_cash)) ** (1 / years) - 1
-                      if float(starting_cash) > 0 else None)
+                      if float(starting_cash) > 0 and float(ending_equity) > 0 else None)
     else:
         annualized = 0.0
     observed_period_years = (max((pd.Timestamp(daily_equity[-1]["date"]) - pd.Timestamp(daily_equity[0]["date"])).days, 0) / 365.25
@@ -504,8 +504,19 @@ class _FixedRiskRewardStrategy(bt.Strategy):
             self.pending = None
 
 
-def simulate_fixed_trades(bars, signals, cash=STARTING_CASH, lot_size=LOT_SIZE):
-    """Submit actual orders to Backtrader's broker and return its fill ledger."""
+def _is_support_spring_only_signal(signal):
+    pattern_types = list(signal.get("pattern_types") or [])
+    if not pattern_types:
+        patterns = signal.get("patterns") or []
+        if patterns:
+            pattern_types = [p.get("pattern_type") for p in patterns if isinstance(p, dict) and p.get("pattern_type")]
+        elif isinstance(signal.get("pattern"), dict) and signal["pattern"].get("pattern_type"):
+            pattern_types = [signal["pattern"]["pattern_type"]]
+    return len(pattern_types) == 1 and pattern_types[0] == "support_spring"
+
+
+def _simulate_single_sleeve(bars, signals, cash=STARTING_CASH, lot_size=LOT_SIZE, sleeve=None):
+    """Submit actual orders to Backtrader's broker for one independent sleeve."""
     frame = bars.copy().reset_index(drop=True)
     if frame.empty:
         return {"trades": [], "rejections": [], "daily_equity": [], "order_events": [], "ending_equity": float(cash)}
@@ -541,7 +552,10 @@ def simulate_fixed_trades(bars, signals, cash=STARTING_CASH, lot_size=LOT_SIZE):
     curve = strategy.curve[:-1] if strategy.curve and strategy.curve[-1]["shares"] == 0 else strategy.curve
     if curve and not strategy.position.size:
         curve[-1].update({"cash": ending, "invested_value": 0.0, "equity": ending, "shares": 0})
-    return {"trades": strategy.trades, "rejections": strategy.rejections + missing,
+    trades = strategy.trades
+    if sleeve is not None:
+        trades = [{**trade, "sleeve": sleeve} for trade in trades]
+    return {"trades": trades, "rejections": strategy.rejections + missing,
             "order_events": strategy.order_events, "daily_equity": curve,
             "ending_equity": ending, "engine": "backtrader_broker",
             "accounting_checks": {
@@ -549,9 +563,56 @@ def simulate_fixed_trades(bars, signals, cash=STARTING_CASH, lot_size=LOT_SIZE):
                     point["cash"] + point["invested_value"], point["equity"], rel_tol=1e-9, abs_tol=1e-6)
                     for point in curve),
                 "realized_pnl_matches_ending_equity": math.isclose(
-                    float(cash) + sum(trade["pnl"] for trade in strategy.trades), ending,
+                    float(cash) + sum(trade["pnl"] for trade in trades), ending,
                     rel_tol=1e-9, abs_tol=1e-6),
             }}
+
+
+def simulate_fixed_trades(bars, signals, cash=STARTING_CASH, lot_size=LOT_SIZE):
+    """Submit actual orders to Backtrader's broker, isolating support_spring into its own sleeve."""
+    if bars is None or getattr(bars, "empty", True):
+        return {"trades": [], "rejections": [], "daily_equity": [], "order_events": [], "ending_equity": float(cash)}
+    spring_signals = [signal for signal in signals if _is_support_spring_only_signal(signal)]
+    main_signals = [signal for signal in signals if not _is_support_spring_only_signal(signal)]
+    if not spring_signals or not main_signals:
+        return _simulate_single_sleeve(bars, signals, cash=cash, lot_size=lot_size)
+
+    main_sim = _simulate_single_sleeve(bars, main_signals, cash=cash, lot_size=lot_size, sleeve="main")
+    spring_sim = _simulate_single_sleeve(bars, spring_signals, cash=cash, lot_size=lot_size, sleeve="support_spring")
+    base_cash = float(cash)
+    trades = sorted(
+        main_sim["trades"] + spring_sim["trades"],
+        key=lambda t: (t.get("entry_date", ""), t.get("exit_date", ""), tuple(t.get("pattern_ids", []))),
+    )
+    ending = base_cash + (float(main_sim["ending_equity"]) - base_cash) + (float(spring_sim["ending_equity"]) - base_cash)
+    curve = []
+    for m, s in zip(main_sim["daily_equity"], spring_sim["daily_equity"]):
+        equity = base_cash + (float(m["equity"]) - base_cash) + (float(s["equity"]) - base_cash)
+        invested = float(m["invested_value"]) + float(s["invested_value"])
+        curve.append({
+            "date": m["date"],
+            "cash": equity - invested,
+            "invested_value": invested,
+            "equity": equity,
+            "shares": int(m["shares"]) + int(s["shares"]),
+        })
+    return {
+        "trades": trades,
+        "rejections": main_sim["rejections"] + spring_sim["rejections"],
+        "order_events": main_sim["order_events"] + spring_sim["order_events"],
+        "daily_equity": curve,
+        "ending_equity": ending,
+        "engine": "backtrader_broker",
+        "accounting_checks": {
+            "cash_plus_position_equals_equity": all(
+                math.isclose(point["cash"] + point["invested_value"], point["equity"], rel_tol=1e-9, abs_tol=1e-6)
+                for point in curve
+            ),
+            "realized_pnl_matches_ending_equity": math.isclose(
+                base_cash + sum(trade["pnl"] for trade in trades), ending, rel_tol=1e-9, abs_tol=1e-6
+            ),
+        },
+    }
 
 
 def _quality_pass(pattern):

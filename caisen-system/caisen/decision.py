@@ -278,7 +278,12 @@ def synthesize_decision(code, kind, patterns_by_timeframe, prices_by_timeframe,
                               for p in active_patterns):
         action, reasons = "HOLD", ["bullish_structure_exists_without_new_entry"]
     elif watch:
-        action, reasons = "WATCH", ["forming_near_frozen_boundary"]
+        watch_reason = (
+            "forming_support_spring_reclaiming"
+            if watch[0].get("pattern_type") == "support_spring"
+            else "forming_near_frozen_boundary"
+        )
+        action, reasons = "WATCH", [watch_reason]
     elif plans:
         action = "WAIT"
         reasons = sorted({reason for plan in plans for reason in plan.get("reason_codes", [])}) or ["buy_gates_not_met"]
@@ -368,6 +373,8 @@ def _explain(action, reasons):
     if action == "CONSIDER_BUY":
         return "结构已有效突破确认；下一交易日开盘介入，按实际成交价止损8%，止盈参考形态冻结第一等幅目标。"
     if action == "WATCH":
+        if "forming_support_spring_reclaiming" in (reasons or []):
+            return "水平破底翻已站回支撑底，等待收盘达到有效确认门槛。"
         return "形态已成型，收盘在冻结边界下方 2 ATR 内，尚未确认突破。"
     if action == "SELL_IF_HELD":
         return "检测到已确认的空头/顶部结构；若已有持仓，作为退出风险提示，不代表做空或自动卖出。"

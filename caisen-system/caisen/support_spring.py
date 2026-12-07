@@ -11,6 +11,7 @@ import math
 import numpy as np
 
 from .main_bottoms import MAIN_RULES, _subtract_calendar_years_str
+from .patterns import invalidation_atr_buffer
 from .schemas import Pattern, Pivot
 
 SOURCE_RULE_VERSION = str(MAIN_RULES.get("source_rule_version", "unknown"))
@@ -72,6 +73,7 @@ class SupportSpringTracker:
         self.max_history_position = float(config.support_spring_max_history_position)
         self.min_pre_drawdown = float(config.support_spring_min_pre_drawdown)
         self.pre_drawdown_years = int(config.support_spring_pre_drawdown_years)
+        self.reclaim_buffer_atr = float(getattr(config, "support_spring_reclaim_buffer_atr", 0.0))
 
         self.prefix_min_low = np.inf
         self.prefix_max_high = -np.inf
@@ -474,9 +476,10 @@ class SupportSpringTracker:
                 continue
             if int(current_index) + int(session.coordinate_offset) <= int(pattern.confirmed_at):
                 continue
-            floor_val = float(pattern.invalidation)
+            min_low_val = float(pattern.invalidation)
+            buf = invalidation_atr_buffer(atr_arr, current_index)
             pattern.last_observed_date = current_date
-            if close_curr < floor_val:
+            if close_curr < min_low_val - buf:
                 pattern.state = "invalidated"
                 pattern.evidence.append(
                     {
@@ -484,9 +487,11 @@ class SupportSpringTracker:
                         "value": {
                             "date": current_date,
                             "index": int(current_index) + int(session.coordinate_offset),
-                            "level": floor_val,
+                            "level": min_low_val,
+                            "threshold": min_low_val - buf,
+                            "atr_buffer": buf,
                             "close": close_curr,
-                            "reason": "close_below_support_floor",
+                            "reason": "close_below_spring_low",
                         },
                     }
                 )
@@ -543,7 +548,15 @@ class SupportSpringTracker:
                 self._remember_consumed(cand, current_index, "reclaim_window_exceeded")
                 continue
 
-            if close_curr > floor + 2.0 * self.tick_size:
+            prev_atr = (
+                float(atr_arr[current_index - 1])
+                if current_index > 0
+                and (current_index - 1) < len(atr_arr)
+                and math.isfinite(atr_arr[current_index - 1])
+                else 0.0
+            )
+            reclaim_buf = max(2.0 * self.tick_size, self.reclaim_buffer_atr * prev_atr)
+            if close_curr > floor + reclaim_buf:
                 atr_at_low = (
                     float(atr_arr[min_low_idx])
                     if min_low_idx < len(atr_arr) and math.isfinite(atr_arr[min_low_idx])
@@ -585,6 +598,9 @@ class SupportSpringTracker:
                             "depth_ratio": float(depth_ratio),
                             "last_touch_age_days": int(last_touch_age),
                             "low_position": low_pos_info,
+                            "reclaim_buffer_atr": float(self.reclaim_buffer_atr),
+                            "reclaim_atr_previous": float(prev_atr),
+                            "reclaim_required_close": float(floor + reclaim_buf),
                         },
                     )
                 )
@@ -787,7 +803,7 @@ class SupportSpringTracker:
                 confirmed_at=None,
                 key_points=key_points,
                 neckline={"slope": 0.0, "intercept": floor},
-                invalidation=floor,
+                invalidation=float(best_cand["breakdown_min_low"]),
                 targets=[],
                 evidence=evidence,
                 data_version=session.provenance.get("data_version", "unknown"),
@@ -819,6 +835,9 @@ class SupportSpringTracker:
                     "reclaim_date": current_date,
                     "reclaim_close": float(session.close_values[current_index]),
                     "last_touch_age_days": info["last_touch_age_days"],
+                    "reclaim_buffer_atr": float(info.get("reclaim_buffer_atr", 0.0)),
+                    "reclaim_atr_previous": float(info.get("reclaim_atr_previous", 0.0)),
+                    "reclaim_required_close": float(info.get("reclaim_required_close", floor)),
                 },
             },
             {"code": "low_position", "value": info["low_position"]},
@@ -852,7 +871,7 @@ class SupportSpringTracker:
             confirmed_at=current_index + offset,
             key_points=key_points,
             neckline={"slope": 0.0, "intercept": floor},
-            invalidation=floor,
+            invalidation=float(info["min_low"]),
             targets=[],
             evidence=evidence,
             data_version=session.provenance.get("data_version", "unknown"),

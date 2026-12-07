@@ -66,6 +66,7 @@ class RecognitionExperimentConfig:
     support_spring_max_history_position: float = 0.35
     support_spring_min_pre_drawdown: float = 0.40
     support_spring_pre_drawdown_years: int = 2
+    support_spring_reclaim_buffer_atr: float = 0.0
 
     def __post_init__(self):
         if not self.experiment_id:
@@ -165,6 +166,8 @@ class RecognitionExperimentConfig:
             raise ValueError("support_spring_min_pre_drawdown must be in [0, 1]")
         if self.support_spring_pre_drawdown_years < 1:
             raise ValueError("support_spring_pre_drawdown_years must be positive")
+        if float(self.support_spring_reclaim_buffer_atr) < 0.0:
+            raise ValueError("support_spring_reclaim_buffer_atr must be >= 0.0")
 
     def cache_key(self):
         base = (
@@ -269,6 +272,11 @@ class RecognitionExperimentConfig:
                 float(self.support_spring_min_pre_drawdown),
                 int(self.support_spring_pre_drawdown_years),
             )
+            if float(self.support_spring_reclaim_buffer_atr) > 0.0:
+                key = key + (
+                    "support_spring_reclaim_buffer_atr",
+                    float(self.support_spring_reclaim_buffer_atr),
+                )
         return key
 
 
@@ -425,9 +433,36 @@ def pure_neckline_bottom_v6_support_spring_experiment() -> RecognitionExperiment
     )
 
 
+def pure_neckline_bottom_v6_support_spring_reclaim_05atr_experiment() -> RecognitionExperimentConfig:
+    """Support Spring with 0.5x prev_ATR reclaim close buffer."""
+    return replace(
+        pure_neckline_bottom_v6_support_spring_experiment(),
+        experiment_id="pure_neckline_bottom_v6_support_spring_reclaim_05atr",
+        support_spring_reclaim_buffer_atr=0.5,
+    )
+
+
+def pure_neckline_bottom_v6_support_spring_reclaim_075atr_experiment() -> RecognitionExperimentConfig:
+    """Support Spring with 0.75x prev_ATR reclaim close buffer."""
+    return replace(
+        pure_neckline_bottom_v6_support_spring_experiment(),
+        experiment_id="pure_neckline_bottom_v6_support_spring_reclaim_075atr",
+        support_spring_reclaim_buffer_atr=0.75,
+    )
+
+
+def pure_neckline_bottom_v6_support_spring_reclaim_10atr_experiment() -> RecognitionExperimentConfig:
+    """Support Spring with 1.0x prev_ATR reclaim close buffer."""
+    return replace(
+        pure_neckline_bottom_v6_support_spring_experiment(),
+        experiment_id="pure_neckline_bottom_v6_support_spring_reclaim_10atr",
+        support_spring_reclaim_buffer_atr=1.0,
+    )
+
+
 def production_default_recognition_config() -> RecognitionExperimentConfig:
-    """Default recognition configuration (pure_neckline_bottom_v6_support_spring) used by production backtests and market scans."""
-    return pure_neckline_bottom_v6_support_spring_experiment()
+    """Default recognition configuration (pure_neckline_bottom_v6_support_spring_reclaim_075atr) used by production backtests and market scans."""
+    return pure_neckline_bottom_v6_support_spring_reclaim_075atr_experiment()
 
 
 def resolve_named_experiment(name: Optional[str]) -> Optional[RecognitionExperimentConfig]:
@@ -455,6 +490,12 @@ def resolve_named_experiment(name: Optional[str]) -> Optional[RecognitionExperim
         return pure_neckline_bottom_v6_flag_a1_experiment()
     if normalized in {"pure_neckline_bottom_v6_support_spring", "support_spring"}:
         return pure_neckline_bottom_v6_support_spring_experiment()
+    if normalized in {"pure_neckline_bottom_v6_support_spring_reclaim_05atr", "spring_reclaim_05atr"}:
+        return pure_neckline_bottom_v6_support_spring_reclaim_05atr_experiment()
+    if normalized in {"pure_neckline_bottom_v6_support_spring_reclaim_075atr", "spring_reclaim_075atr"}:
+        return pure_neckline_bottom_v6_support_spring_reclaim_075atr_experiment()
+    if normalized in {"pure_neckline_bottom_v6_support_spring_reclaim_10atr", "spring_reclaim_10atr"}:
+        return pure_neckline_bottom_v6_support_spring_reclaim_10atr_experiment()
     raise ValueError(f"unknown recognition experiment: {name}")
 
 
@@ -529,6 +570,10 @@ def recognition_context_snapshot():
             "min_pre_drawdown": float(config.support_spring_min_pre_drawdown),
             "pre_drawdown_years": int(config.support_spring_pre_drawdown_years),
         }
+        if float(config.support_spring_reclaim_buffer_atr) > 0.0:
+            payload["support_spring_params"]["reclaim_buffer_atr"] = float(
+                config.support_spring_reclaim_buffer_atr
+            )
     return {"recognition_experiment": payload}
 
 

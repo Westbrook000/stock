@@ -104,7 +104,7 @@ def _make_spring_bars(
         closes[dip_idx + 2] = floor + 0.15
 
     if post_reclaim_invalidation:
-        closes[reclaim_idx + 3] = floor - 0.20
+        closes[reclaim_idx + 3] = break_low - 0.35
 
     if followthrough_to_20pct:
         for idx in range(reclaim_idx + 1, min(total_bars, reclaim_idx + 8)):
@@ -174,11 +174,12 @@ def test_support_spring_tracer_bullet_recognizes_and_executes_20pct_target():
 def test_support_spring_enabled_in_production_default_and_flag_a1_disabled():
     prod = production_default_recognition_config()
     v6 = pure_neckline_bottom_v6_max_touch_experiment()
-    assert prod == resolve_named_experiment("pure_neckline_bottom_v6_support_spring")
+    assert prod == resolve_named_experiment("pure_neckline_bottom_v6_support_spring_reclaim_075atr")
     assert prod.support_spring_mode is True
+    assert prod.support_spring_reclaim_buffer_atr == 0.75
     assert prod.bull_flag_min_impulse_ratio == 0.0
     assert v6.support_spring_mode is False
-    bars = _make_spring_bars()
+    bars = _make_spring_bars(reclaim_close=10.30)
     assert len(_spring_signals(bars, prod)) == 1
     assert _spring_signals(bars, v6) == []
 
@@ -225,13 +226,24 @@ def test_support_spring_consumed_boundary_phase_and_post_reclaim_invalidation():
     )
     assert len(_spring_signals(bars_pivot_on_reclaim, cfg)) == 1
 
-    # Post-reclaim close below Support Floor transitions pattern to invalidated
+    # Post-reclaim close below floor (9.80) but above break_low - 0.5*ATR stays confirmed
+    bars_floor_dip = _make_spring_bars()
+    bars_floor_dip.loc[bars_floor_dip.index[-2], ["open", "high", "low", "close"]] = [9.85, 9.90, 9.75, 9.80]
+    with recognition_experiment(cfg):
+        hist_dip = recognize_daily_history(bars_floor_dip, "000001", "stock")
+    dip_springs = [p for p in hist_dip["patterns"] if p.pattern_type == "support_spring"]
+    assert len(dip_springs) == 1 and dip_springs[0].state == "confirmed"
+
+    # Post-reclaim close below breakdown_min_low - 0.5*ATR transitions pattern to invalidated
     bars_inv = _make_spring_bars(post_reclaim_invalidation=True)
     with recognition_experiment(cfg):
         history = recognize_daily_history(bars_inv, "000001", "stock")
     springs = [p for p in history["patterns"] if p.pattern_type == "support_spring"]
     assert len(springs) == 1
     assert springs[0].state == "invalidated"
+    inv_ev = [e for e in springs[0].evidence if e.get("code") == "structure_invalidation"]
+    assert len(inv_ev) == 1
+    assert inv_ev[0]["value"]["reason"] == "close_below_spring_low"
 
 
 def test_support_spring_preserves_prefix_causality():
@@ -419,16 +431,16 @@ def test_support_spring_weekly_prefix_causality():
 def test_support_spring_windowed_invalidation_uses_coordinate_offset():
     cfg = _core_spring_config()
     bars = _make_spring_bars()
-    # Add post-reclaim breakdown bar at the end so confirmed support_spring invalidates
+    # Add post-reclaim breakdown bar below breakdown_min_low - 0.5*ATR so confirmed support_spring invalidates
     last_dt = pd.Timestamp(bars["date"].iloc[-1]) + pd.offsets.BDay(1)
     extra = pd.DataFrame(
         [
             {
                 "date": last_dt.strftime("%Y-%m-%d"),
-                "open": 9.8,
-                "high": 9.9,
-                "low": 9.4,
-                "close": 9.5,
+                "open": 9.3,
+                "high": 9.4,
+                "low": 8.9,
+                "close": 9.0,
                 "volume": 100000.0,
             }
         ]
@@ -443,7 +455,62 @@ def test_support_spring_windowed_invalidation_uses_coordinate_offset():
     springs = [p for p in res["patterns"] if p.pattern_type == "support_spring"]
     assert len(springs) == 1
     assert springs[0].state == "invalidated"
+    assert springs[0].invalidation == pytest.approx(9.50)
     inv_ev = [e for e in springs[0].evidence if e.get("code") == "structure_invalidation"]
     assert len(inv_ev) == 1
+    assert inv_ev[0]["value"]["reason"] == "close_below_spring_low"
     assert inv_ev[0]["value"]["date"] == last_dt.strftime("%Y-%m-%d")
     assert inv_ev[0]["value"]["index"] == 100 + len(bars_with_inv) - 1
+
+
+def test_support_spring_reclaim_buffer_atr_blocks_weak_reclaim_and_confirms_strong_reclaim():
+    from dataclasses import replace
+
+    # 1. Named experiments & cache key isolation
+    prod = production_default_recognition_config()
+    assert prod.support_spring_reclaim_buffer_atr == 0.75
+    cfg00 = resolve_named_experiment("pure_neckline_bottom_v6_support_spring")
+    cfg05 = resolve_named_experiment("pure_neckline_bottom_v6_support_spring_reclaim_05atr")
+    cfg075 = resolve_named_experiment("pure_neckline_bottom_v6_support_spring_reclaim_075atr")
+    cfg10 = resolve_named_experiment("pure_neckline_bottom_v6_support_spring_reclaim_10atr")
+    assert cfg05.support_spring_reclaim_buffer_atr == 0.5
+    assert cfg075.support_spring_reclaim_buffer_atr == 0.75
+    assert cfg10.support_spring_reclaim_buffer_atr == 1.0
+    assert len({cfg00.cache_key(), cfg05.cache_key(), cfg075.cache_key(), cfg10.cache_key()}) == 4
+
+    # 2. Construct bars with weak reclaim (floor + 0.05) on bar 48 followed by strong reclaim on bar 49
+    bars = _make_spring_bars(reclaim_close=10.05)
+    bars.loc[49, "close"] = 11.20
+    bars.loc[49, "high"] = 11.30
+
+    cfg_zero = _core_spring_config()
+    cfg_one = replace(
+        _core_spring_config(),
+        experiment_id="support_spring_reclaim_10atr_test",
+        support_spring_reclaim_buffer_atr=1.0,
+    )
+
+    sigs_zero = _spring_signals(bars, cfg_zero)
+    sigs_one = _spring_signals(bars, cfg_one)
+    assert len(sigs_zero) == 1
+    assert len(sigs_one) == 1
+    # Zero buffer confirms on bar 48 (10.05); 1.0x ATR buffer waits until bar 49 (11.20)
+    assert sigs_zero[0]["signal_date"] == bars.loc[48, "date"]
+    assert sigs_one[0]["signal_date"] == bars.loc[49, "date"]
+
+    reclaim_ev = next(
+        e["value"]
+        for e in sigs_one[0]["pattern"]["evidence"]
+        if e.get("code") == "spring_reclaim"
+    )
+    assert reclaim_ev["reclaim_buffer_atr"] == 1.0
+    assert reclaim_ev["reclaim_atr_previous"] > 0.0
+    assert reclaim_ev["reclaim_required_close"] > 10.05
+
+    # 3. Prefix causality with 1.0x ATR buffer
+    with recognition_experiment(cfg_one):
+        prefix = recognize_daily_history(bars.iloc[:50].copy(), "000001", "stock")
+    pref_sigs = [s for s in prefix["signals"] if "support_spring" in s.get("pattern_types", [])]
+    assert len(pref_sigs) == 1
+    assert pref_sigs[0]["signal_date"] == sigs_one[0]["signal_date"]
+    assert pref_sigs[0]["pattern_ids"] == sigs_one[0]["pattern_ids"]

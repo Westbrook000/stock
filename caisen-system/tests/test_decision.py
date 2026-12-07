@@ -422,3 +422,67 @@ def test_main_bottom_keeps_neckline_as_structure_reference_but_stop_uses_actual_
     assert plan["main_bottom_reference"]["support_lower"] == 8.0
     assert plan["planned_risk_pct"] == .08
     assert plan["reward_risk"] == pytest.approx(2.5)
+
+
+def test_watch_candidates_respect_coordinate_offset_only_for_v8_global_scales():
+    # Global line: slope=-0.1, at global_index=110 (local index=10, offset=100) => level=10.2
+    global_line = {"slope": -0.1, "intercept": 21.2}
+    bars = scan_bars(date="2026-10-10", close=10.0)
+    bars.attrs["chart_offset"] = 100
+
+    v8_flag = pattern(
+        "bull_flag",
+        state="forming",
+        confirmation_date=None,
+        key_points={"pivot_scale": "flag_v2"},
+        neckline=global_line,
+        evidence=[{"code": "flag_lifecycle", "value": {"known_at": "2026-10-05"}}],
+    )
+    res_flag = synthesize_decision(
+        "000001", "stock", {"1d": [v8_flag]},
+        {"1d": 10.0}, {"1d": "usable"},
+        bars_by_timeframe={"1d": bars},
+        watch_by_timeframe={"1d": {"date": "2026-10-10", "index": 10, "coordinate_offset": 100, "previous_atr": 0.5}},
+    )
+    assert res_flag["action"] == "WATCH"
+    assert res_flag["watch"][0]["boundary"] == pytest.approx(10.2)
+
+    # Fallback to bars.attrs["chart_offset"] when watch_by_timeframe omits coordinate_offset
+    v8_tri = pattern(
+        "triangle_top",
+        state="forming",
+        confirmation_date=None,
+        key_points={"pivot_scale": "triangle_top_v8"},
+        neckline=global_line,
+        evidence=[{"code": "triangle_geometry", "value": {"known_at": "2026-10-05"}}],
+    )
+    res_tri = synthesize_decision(
+        "000001", "stock", {"1d": [v8_tri]},
+        {"1d": 10.0}, {"1d": "usable"},
+        bars_by_timeframe={"1d": bars},
+        watch_by_timeframe={"1d": {"date": "2026-10-10", "index": 10, "previous_atr": 0.5}},
+    )
+    assert res_tri["action"] == "WATCH"
+    assert res_tri["watch"][0]["boundary"] == pytest.approx(10.2)
+
+    # V7 main_bottoms keep local window coordinates (level evaluated at local index=10, NOT 110)
+    v7_line = {"slope": -0.1, "intercept": 11.2}  # at local index=10 => 10.2; at 110 => 0.2 (< close!)
+    v7_w = pattern(
+        "w_bottom",
+        state="forming",
+        confirmation_date=None,
+        key_points={"pivot_scale": "2ATR"},
+        neckline=v7_line,
+        evidence=[
+            {"code": "main_structure", "value": {"role": "main", "eligibility_reason": "awaiting_fresh_neckline_breakout"}},
+            {"code": "neckline_selection", "value": {"line_frozen_at": "2026-10-05", "structure_known_at": "2026-10-05"}},
+        ],
+    )
+    res_v7 = synthesize_decision(
+        "000001", "stock", {"1d": [v7_w]},
+        {"1d": 10.0}, {"1d": "usable"},
+        bars_by_timeframe={"1d": bars},
+        watch_by_timeframe={"1d": {"date": "2026-10-10", "index": 10, "coordinate_offset": 100, "previous_atr": 0.5}},
+    )
+    assert res_v7["action"] == "WATCH"
+    assert res_v7["watch"][0]["boundary"] == pytest.approx(10.2)

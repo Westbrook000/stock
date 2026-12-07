@@ -177,7 +177,12 @@ def _watch_candidates(patterns_by_timeframe, prices, qualities, bars, contexts):
             line = lifecycle.get("boundary") or _value(pattern, "neckline")
             if not line or line.get("slope") is None or line.get("intercept") is None:
                 continue
-            level = float(line["slope"]) * index + float(line["intercept"])
+            key_points = _value(pattern, "key_points") or {}
+            offset = int(context.get("coordinate_offset")
+                         or (getattr(bars.get(tf), "attrs", {}) or {}).get("chart_offset", 0)
+                         or 0)
+            eval_index = index + offset if key_points.get("pivot_scale") in {"flag_v2", "triangle_top_v8"} else index
+            level = float(line["slope"]) * eval_index + float(line["intercept"])
             if family == "support_spring":
                 if close <= level + 1e-12:
                     continue

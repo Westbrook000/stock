@@ -6,6 +6,7 @@ import asyncio
 from concurrent.futures import Executor, Future
 from datetime import timedelta
 import json
+import math
 from pathlib import Path
 import time
 from urllib.parse import urlencode
@@ -385,3 +386,93 @@ def test_api_triangle_top_1d_and_1w_watch_buy_and_silent_downward_invalidation(s
     ).json()
     assert detail_down["decision"]["action"] != "SELL_IF_HELD"
     assert detail_down["patterns"] == []
+
+
+def _prepend_calm_history(bars: pd.DataFrame, extra_bars: int = 1400, base_price: float = 10.0) -> pd.DataFrame:
+    """Prepend calm trading sessions spanning >5 calendar years so _recognition_window yields chart_offset > 0."""
+    first_date = pd.Timestamp(bars["date"].iloc[0])
+    prior_dates = pd.bdate_range(end=first_date - timedelta(days=1), periods=extra_bars)
+    prior_rows = []
+    for idx, dt in enumerate(prior_dates):
+        c = base_price + (0.04 if idx % 2 == 0 else -0.04)
+        o = c - 0.01
+        prior_rows.append(
+            {
+                "date": dt.strftime("%Y-%m-%d"),
+                "open": o,
+                "high": max(o, c) + 0.03,
+                "low": min(o, c) - 0.03,
+                "close": c,
+                "volume": 1_000_000.0,
+            }
+        )
+    return pd.concat([pd.DataFrame(prior_rows), bars], ignore_index=True)
+
+
+def test_api_v8_watch_with_positive_chart_offset_over_five_years(scan_env):
+    root, client = scan_env
+
+    # 1. Forming Bull Flag V2 over >5y daily history (len > 1300 => chart_offset > 0)
+    flag_tail = _make_bull_flag_v2_bars(breakout_above_hi0=False, clear_hi0_offset=3, total_days=55).iloc[:36].copy()
+    flag_tail.iloc[-1, flag_tail.columns.get_loc("close")] = float(flag_tail.iloc[-1]["high"])
+    long_flag = _prepend_calm_history(flag_tail, extra_bars=1400, base_price=10.0)
+    assert len(long_flag) > 1300
+    _write_csv_instrument(root, "000030", "stock", long_flag)
+
+    # 2. Forming bullish Triangle Top over >5y daily history (len > 1300 => chart_offset > 0)
+    tri_tail = _make_triangle_top_bars(breakout_mode="up", total_days=70).iloc[:47].copy()
+    tri_tail.iloc[-1, tri_tail.columns.get_loc("close")] = float(tri_tail.iloc[-1]["high"])
+    long_tri = _prepend_calm_history(tri_tail, extra_bars=1400, base_price=10.0)
+    assert len(long_tri) > 1300
+    _write_csv_instrument(root, "000031", "stock", long_tri)
+
+    expected = {
+        "000030": ("bull_flag", len(long_flag) - 1),
+        "000031": ("triangle_top", len(long_tri) - 1),
+    }
+
+    expected_boundaries = {}
+    for code, (ptype, global_last_idx) in expected.items():
+        resp = client.get(
+            "/api/v1/analysis",
+            params={"code": code, "kind": "stock", "timeframe": "1d", "experiment": "v8_pole_patterns_only"},
+        )
+        assert resp.status_code == 200
+        payload = resp.json()
+        assert payload["_chart_offset"] > 0
+        assert payload["decision"]["action"] == "WATCH"
+        assert "forming_near_frozen_boundary" in payload["decision"]["reason_codes"]
+        watch_list = payload["decision"]["watch"]
+        assert len(watch_list) >= 1
+        watch_entry = next(item for item in watch_list if item["pattern_type"] == ptype)
+        boundary = watch_entry["boundary"]
+        assert math.isfinite(boundary) and boundary > 0.0
+        assert 0.0 < watch_entry["distance_atr"] <= 2.0 + 1e-12
+
+        pattern = next(p for p in payload["patterns"] if p["pattern_type"] == ptype and p["state"] == "forming")
+        upper_line = pattern["neckline"]
+        expected_upper = float(upper_line["slope"]) * global_last_idx + float(upper_line["intercept"])
+        assert boundary == pytest.approx(expected_upper, rel=1e-9, abs=1e-9)
+        assert 0.0 < expected_upper - watch_entry["close"] <= 2.0 * watch_entry["previous_atr"] + 1e-12
+        expected_boundaries[code] = expected_upper
+
+    scan = client.post(
+        "/api/v1/scans",
+        json={"timeframes": ["1d"], "kinds": ["stock"], "experiment": "v8_pole_patterns_only"},
+    )
+    assert scan.status_code == 202
+    job_id = scan.json()["job_id"]
+    job = _wait_for_job(client, job_id)
+    assert job["status"] == "completed"
+    items = {item["code"]: item for item in client.get(f"/api/v1/scans/{job_id}/results").json()["items"]}
+
+    for code, (ptype, _global_last_idx) in expected.items():
+        row = items[code]
+        assert row["action"] == "WATCH"
+        assert "forming_near_frozen_boundary" in row["reason_codes"]
+        watch_entry = next(item for item in row["watch"] if item["pattern_type"] == ptype)
+        boundary = watch_entry["boundary"]
+        assert math.isfinite(boundary) and boundary > 0.0
+        assert boundary == pytest.approx(expected_boundaries[code], rel=1e-9, abs=1e-9)
+        assert 0.0 < watch_entry["distance_atr"] <= 2.0 + 1e-12
+        assert boundary > row["latest_close"]

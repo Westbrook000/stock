@@ -2594,6 +2594,7 @@ def recognize_daily_history(bars, code, kind, trade_start=None, progress_callbac
     previous_atr = float(session.atr_values[-2]) if len(frame) > 1 else np.nan
     return {"patterns": patterns, "signals": signals, "performance": final_performance,
             "latest_bar": {"date": dates[-1], "index": len(frame) - 1,
+                           "coordinate_offset": int(session.coordinate_offset),
                            "previous_atr": previous_atr if np.isfinite(previous_atr) else None}}
 
 

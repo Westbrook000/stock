@@ -471,6 +471,7 @@ def _recognition_experiment_metadata(recognition_config):
         minimum_anchor_span = recognition_config.get("require_minimum_anchor_span", False)
         pure_neckline_mode = recognition_config.get("pure_neckline_mode", False)
         bull_flag_v2_mode = recognition_config.get("bull_flag_v2_mode", False)
+        triangle_top_mode = recognition_config.get("triangle_top_mode", False)
     else:
         minimum_tests = getattr(recognition_config, "minimum_neckline_tests", None)
         admission_types = getattr(recognition_config, "admission_types", None)
@@ -478,6 +479,7 @@ def _recognition_experiment_metadata(recognition_config):
         minimum_anchor_span = getattr(recognition_config, "require_minimum_anchor_span", False)
         pure_neckline_mode = getattr(recognition_config, "pure_neckline_mode", False)
         bull_flag_v2_mode = getattr(recognition_config, "bull_flag_v2_mode", False)
+        triangle_top_mode = getattr(recognition_config, "triangle_top_mode", False)
     if isinstance(recognition_config, (tuple, list)) and config_value:
         experiment_id = config_value[0]
         if len(config_value) > 1:
@@ -506,6 +508,8 @@ def _recognition_experiment_metadata(recognition_config):
         result["pure_neckline_mode"] = True
     if bull_flag_v2_mode:
         result["bull_flag_v2_mode"] = True
+    if triangle_top_mode:
+        result["triangle_top_mode"] = True
     result["cache_key"] = cache_key
     return result
 

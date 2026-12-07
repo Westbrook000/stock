@@ -24,7 +24,7 @@ STRATEGY_VERSION_V2 = "pattern_fixed_8_20_main_parent_v2"
 STRATEGY_VERSION = "daily_four_patterns_measured_target_v2"
 SUPPORTED_STRATEGY_VERSIONS = frozenset({STRATEGY_VERSION})
 MAIN_BOTTOM_TYPES = {"w_bottom", "inverse_head_shoulders", "triangle_bottom", "pure_neckline_bottom"}
-PATTERN_TYPES = set(MAIN_BOTTOM_TYPES) | {"bull_flag"}
+PATTERN_TYPES = set(MAIN_BOTTOM_TYPES) | {"bull_flag", "triangle_top"}
 LOT_SIZE = 100
 STARTING_CASH = 100000.0
 STOP_FRACTION = 0.08
@@ -166,6 +166,8 @@ def _fixed_20pct_target_payload(pattern, entry_price):
 def _measured_pattern_target(pattern, signal, bars, date_to_index):
     """Return an active frozen target or a bull-flag target that awaits its high break."""
     pattern_type = pattern.get("pattern_type")
+    if pattern_type == "triangle_top" and pattern.get("direction") != "bullish":
+        return None
     if pattern.get("direction") not in (None, "bullish"):
         return None
     signal_date = str(signal.get("signal_date"))[:10]

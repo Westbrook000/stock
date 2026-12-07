@@ -81,8 +81,8 @@ def test_expired_pattern_is_not_kept_as_an_active_decision_pattern():
 
 
 def test_only_three_migrated_bullish_bottom_shapes_can_create_buy_plans():
-    allowed = ("w_bottom", "inverse_head_shoulders", "triangle_bottom", "bull_flag")
-    excluded = ("spring", "bear_flag", "m_top", "false_breakout", "head_shoulders", "triangle_top")
+    allowed = ("w_bottom", "inverse_head_shoulders", "triangle_bottom", "bull_flag", "triangle_top")
+    excluded = ("spring", "bear_flag", "m_top", "false_breakout", "head_shoulders")
 
     for pattern_type in allowed:
         candidate = pattern(pattern_type, volume_verified=True, execution_rules_verified=True)
@@ -103,6 +103,16 @@ def test_only_three_migrated_bullish_bottom_shapes_can_create_buy_plans():
         assert result["action"] == "WAIT", pattern_type
         assert result["candidate_plans"] == [], pattern_type
         assert all(item["pattern_type"] != pattern_type for item in result["patterns"])
+
+    bearish_tri = pattern("triangle_top", direction="bearish", volume_verified=True,
+                          execution_rules_verified=True)
+    bear_res = synthesize_decision(
+        "000001", "stock", {"1d": [bearish_tri], "1w": []},
+        {"1d": 10.0}, {"1d": "usable", "1w": "insufficient"},
+        bars_by_timeframe={"1d": scan_bars()},
+    )
+    assert bear_res["action"] == "SELL_IF_HELD"
+    assert bear_res["candidate_plans"] == []
 
 
 def test_one_qualified_timeframe_is_sufficient_for_buy_recommendation():

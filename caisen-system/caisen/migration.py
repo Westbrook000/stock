@@ -10,6 +10,7 @@ SUPPORTED_NEW_PATH_TYPES = (
     "pure_neckline_bottom",
     "bull_flag",
     "support_spring",
+    "triangle_top",
 )
 UNSUPPORTED_REASON = "not_migrated_to_causal_main_engine"
 

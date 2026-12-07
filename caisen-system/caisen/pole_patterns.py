@@ -12,6 +12,7 @@ import numpy as np
 
 from .main_bottoms import MAIN_RULES
 from .patterns import _at, invalidation_atr_buffer
+from .pure_neckline import _clip_convex_polygon_halfplane, _solve_high_tip_polygon_qp
 from .schemas import Pattern
 
 SOURCE_RULE_VERSION = str(MAIN_RULES.get("source_rule_version", "unknown"))
@@ -55,6 +56,32 @@ class ParallelFlagChannel:
     pullback_low_date: str
     retrace_ratio: float
     max_wick_pierce_atr: float
+
+
+@dataclass(frozen=True)
+class ConvergingTriangleTop:
+    """Dual-QP converging wedge fitted after a Prior Rally."""
+
+    start_idx: int
+    start_date: str
+    frozen_idx: int
+    frozen_date: str
+    wedge_bars: int
+    upper_slope: float
+    upper_intercept: float
+    lower_slope: float
+    lower_intercept: float
+    base_width: float
+    gap_at_frozen: float
+    convergence_at_frozen: float
+    upper_decline_pct: float
+    lower_rise_pct: float
+    lower_rise_share: float
+    second_half_amp_ratio: float
+    max_wick_pierce_atr: float
+    upper_touches: tuple[int, ...]
+    lower_touches: tuple[int, ...]
+    invalidation_low: float
 
 
 def compute_prior_position_ratio(
@@ -366,6 +393,563 @@ def fit_parallel_flag_channel(
     )
 
 
+def _solve_low_tip_polygon_qp(
+    xs,
+    lows,
+    lowers,
+    uppers,
+    tols,
+    alpha_min: float,
+    alpha_max: float,
+    tick_size: float,
+    extra_upper_bounds=(),
+) -> Optional[dict[str, float]]:
+    """Mirrored 2D QP minimizing weighted distance to `lows` over the exact feasible polygon."""
+    n = len(xs)
+    if n < 2:
+        return None
+    x0 = float(xs[0])
+    x1 = float(xs[-1])
+    span = x1 - x0
+    if span <= 0.0:
+        return None
+    l_min = float(lowers[0])
+    l_max = float(uppers[0])
+    r_min = float(lowers[-1])
+    r_max = float(uppers[-1])
+    if not (
+        math.isfinite(l_min) and math.isfinite(l_max)
+        and math.isfinite(r_min) and math.isfinite(r_max)
+        and math.isfinite(alpha_min) and math.isfinite(alpha_max)
+    ):
+        return None
+    if l_min <= 0.0 or r_min <= 0.0 or l_min > l_max + 1e-12 or r_min > r_max + 1e-12:
+        return None
+    if l_max < l_min:
+        l_max = l_min
+    if r_max < r_min:
+        r_max = r_min
+    if alpha_min > alpha_max + 1e-12:
+        return None
+
+    poly: list[tuple[float, float]] = [
+        (l_min, r_min),
+        (l_max, r_min),
+        (l_max, r_max),
+        (l_min, r_max),
+    ]
+    poly = _clip_convex_polygon_halfplane(poly, alpha_min, -1.0, 0.0)
+    poly = _clip_convex_polygon_halfplane(poly, -alpha_max, 1.0, 0.0)
+    if not poly:
+        return None
+
+    for i in range(1, n - 1):
+        t_i = (float(xs[i]) - x0) / span
+        s_i = 1.0 - t_i
+        lo_i = float(lowers[i])
+        hi_i = float(uppers[i])
+        if not (math.isfinite(lo_i) and math.isfinite(hi_i)) or lo_i > hi_i + 1e-12:
+            return None
+        poly = _clip_convex_polygon_halfplane(poly, -s_i, -t_i, -lo_i)
+        if not poly:
+            return None
+        poly = _clip_convex_polygon_halfplane(poly, s_i, t_i, hi_i)
+        if not poly:
+            return None
+
+    # Extra non-touch cutting-plane upper bounds: s_c * yL + t_c * yR <= ceil_c
+    for xc, ceil_c in extra_upper_bounds:
+        t_c = (float(xc) - x0) / span
+        s_c = 1.0 - t_c
+        poly = _clip_convex_polygon_halfplane(poly, s_c, t_c, float(ceil_c))
+        if not poly:
+            return None
+
+    a_coef = 0.0
+    b_coef = 0.0
+    c_coef = 0.0
+    d_l = 0.0
+    d_r = 0.0
+    for i in range(n):
+        t_i = (float(xs[i]) - x0) / span
+        s_i = 1.0 - t_i
+        tol = max(float(tols[i]), tick_size, 1e-9)
+        w = 1.0 / (tol * tol)
+        lo_val = float(lows[i])
+        if not (math.isfinite(w) and math.isfinite(lo_val)):
+            return None
+        a_coef += w * s_i * s_i
+        b_coef += w * s_i * t_i
+        c_coef += w * t_i * t_i
+        d_l += w * s_i * lo_val
+        d_r += w * t_i * lo_val
+
+    def _obj(yl: float, yr: float) -> float:
+        return (
+            a_coef * yl * yl
+            + 2.0 * b_coef * yl * yr
+            + c_coef * yr * yr
+            - 2.0 * d_l * yl
+            - 2.0 * d_r * yr
+        )
+
+    def _is_feasible(yl: float, yr: float) -> bool:
+        eps = 1e-11
+        if not (l_min - eps <= yl <= l_max + eps and r_min - eps <= yr <= r_max + eps):
+            return False
+        if not (alpha_min * yl - eps <= yr <= alpha_max * yl + eps):
+            return False
+        for i in range(1, n - 1):
+            t_i = (float(xs[i]) - x0) / span
+            val = (1.0 - t_i) * yl + t_i * yr
+            if val < float(lowers[i]) - eps or val > float(uppers[i]) + eps:
+                return False
+        for xc, ceil_c in extra_upper_bounds:
+            t_c = (float(xc) - x0) / span
+            val = (1.0 - t_c) * yl + t_c * yr
+            if val > float(ceil_c) + eps:
+                return False
+        return True
+
+    det = a_coef * c_coef - b_coef * b_coef
+    best_yl = None
+    best_yr = None
+    if det > 1e-18:
+        yl_u = (c_coef * d_l - b_coef * d_r) / det
+        yr_u = (a_coef * d_r - b_coef * d_l) / det
+        if _is_feasible(yl_u, yr_u):
+            best_yl, best_yr = yl_u, yr_u
+
+    if best_yl is None:
+        best_val = math.inf
+        m = len(poly)
+        for idx in range(m):
+            x_a, y_a = poly[idx]
+            val_a = _obj(x_a, y_a)
+            if val_a < best_val:
+                best_val = val_a
+                best_yl, best_yr = x_a, y_a
+            if m >= 2:
+                x_b, y_b = poly[(idx + 1) % m]
+                dx = x_b - x_a
+                dy = y_b - y_a
+                quad_a = a_coef * dx * dx + 2.0 * b_coef * dx * dy + c_coef * dy * dy
+                if quad_a > 1e-18:
+                    grad_0 = (a_coef * x_a + b_coef * y_a - d_l) * dx + (b_coef * x_a + c_coef * y_a - d_r) * dy
+                    u = -grad_0 / quad_a
+                    if 0.0 < u < 1.0:
+                        xu = x_a + u * dx
+                        yu = y_a + u * dy
+                        val_u = _obj(xu, yu)
+                        if val_u < best_val:
+                            best_val = val_u
+                            best_yl, best_yr = xu, yu
+
+    if best_yl is None or best_yr is None:
+        return None
+    if abs(best_yr - best_yl) <= 1e-12:
+        return {"slope": 0.0, "intercept": float(best_yl)}
+    slope = (best_yr - best_yl) / span
+    intercept = best_yl - slope * x0
+    return {"slope": float(slope), "intercept": float(intercept)}
+
+
+def _solve_rail_with_cutting_planes(
+    xs: list[int],
+    targets: list[float],
+    lowers: list[float],
+    uppers: list[float],
+    tols: list[float],
+    *,
+    is_upper: bool,
+    alpha_min: float,
+    alpha_max: float,
+    tick_size: float,
+    cov_start: int,
+    cov_end: int,
+    bar_bounds: np.ndarray,
+) -> Optional[dict[str, float]]:
+    """Run up to 6 cutting-plane rounds around the 2D polygon QP to enforce window-wide coverage."""
+    cuts: list[tuple[int, float]] = []
+    idx_arr = np.arange(cov_start, cov_end + 1, dtype=float)
+    bound_slice = bar_bounds[cov_start : cov_end + 1]
+    finite_bounds = np.isfinite(bound_slice)
+    for _ in range(6):
+        if is_upper:
+            cand = _solve_high_tip_polygon_qp(
+                xs, targets, lowers, uppers, tols, alpha_min, alpha_max, tick_size, extra_lower_bounds=cuts
+            )
+        else:
+            cand = _solve_low_tip_polygon_qp(
+                xs, targets, lowers, uppers, tols, alpha_min, alpha_max, tick_size, extra_upper_bounds=cuts
+            )
+        if cand is None:
+            return None
+        line_vals = cand["slope"] * idx_arr + cand["intercept"]
+        if not np.any(finite_bounds):
+            return cand
+        viol = (bound_slice - line_vals) if is_upper else (line_vals - bound_slice)
+        worst_rel = int(np.argmax(np.where(finite_bounds, viol, -np.inf)))
+        if float(viol[worst_rel]) <= 1e-9:
+            return cand
+        xc = cov_start + worst_rel
+        fc = float(bound_slice[worst_rel])
+        if (xc, fc) in cuts:
+            return None
+        cuts.append((xc, fc))
+    return None
+
+
+def _enumerate_rail_touch_candidates(
+    pivot_indices: list[int],
+    extremes: np.ndarray,
+    bodies: np.ndarray,
+    corridor_lo: np.ndarray,
+    corridor_hi: np.ndarray,
+    tols: np.ndarray,
+    *,
+    is_upper: bool,
+    min_touches: int,
+    touch_gap_bars: int,
+    alpha_min: float,
+    alpha_max: float,
+    tick_size: float,
+    cov_start: int,
+    cov_end: int,
+    bar_bounds: np.ndarray,
+    max_results: int = 4,
+) -> list[tuple[dict[str, float], tuple[int, ...]]]:
+    """Find top-ranked Max-Touch feasible rails over candidate local extreme indices."""
+    m = len(pivot_indices)
+    if m < min_touches:
+        return []
+    p_arr = np.asarray(pivot_indices, dtype=float)
+    p_ext = extremes[pivot_indices]
+    p_bod = bodies[pivot_indices]
+    p_lo = corridor_lo[pivot_indices]
+    p_hi = corridor_hi[pivot_indices]
+
+    discovered: dict[tuple[int, ...], tuple[int, int]] = {}
+    for l_pos in range(m - 1):
+        lx = pivot_indices[l_pos]
+        for r_pos in range(l_pos + 1, m):
+            rx = pivot_indices[r_pos]
+            span = rx - lx
+            if span < touch_gap_bars:
+                continue
+            sub_x = p_arr[l_pos : r_pos + 1]
+            sub_lo = p_lo[l_pos : r_pos + 1]
+            sub_hi = p_hi[l_pos : r_pos + 1]
+            probe_pairs = [
+                (float(p_ext[l_pos]), float(p_ext[r_pos])),
+                (float(p_bod[l_pos]), float(p_bod[r_pos])),
+                (float(p_ext[l_pos]), float(p_bod[r_pos])),
+                (float(p_bod[l_pos]), float(p_ext[r_pos])),
+            ]
+            for lv, rv in probe_pairs:
+                if lv <= 0.0 or rv <= 0.0:
+                    continue
+                ratio = rv / lv
+                if ratio < alpha_min - 1e-9 or ratio > alpha_max + 1e-9:
+                    continue
+                slope = (rv - lv) / float(span)
+                intercept = lv - slope * float(lx)
+                line_vals = slope * sub_x + intercept
+                hits = np.flatnonzero((line_vals >= sub_lo - 1e-9) & (line_vals <= sub_hi + 1e-9))
+                if len(hits) < min_touches:
+                    continue
+                kept: list[int] = []
+                for h_off in hits:
+                    px = pivot_indices[l_pos + int(h_off)]
+                    if not kept or px - kept[-1] >= touch_gap_bars:
+                        kept.append(px)
+                if len(kept) >= min_touches:
+                    sig = tuple(kept)
+                    if sig not in discovered:
+                        discovered[sig] = (-len(sig), -(sig[-1] - sig[0]))
+
+    ordered_sigs = sorted(
+        discovered.keys(),
+        key=lambda s: (-len(s), -(s[-1] - s[0]), -s[-1], s[0]),
+    )
+    feasible_supersets: list[frozenset[int]] = []
+    results: list[tuple[dict[str, float], tuple[int, ...]]] = []
+    for sig in ordered_sigs:
+        sig_set = frozenset(sig)
+        if any(sig_set < sup for sup in feasible_supersets):
+            continue
+        xs = list(sig)
+        targets = [float(extremes[x]) for x in xs]
+        lowers = [float(corridor_lo[x]) for x in xs]
+        uppers = [float(corridor_hi[x]) for x in xs]
+        tol_list = [float(tols[x]) for x in xs]
+        line = _solve_rail_with_cutting_planes(
+            xs,
+            targets,
+            lowers,
+            uppers,
+            tol_list,
+            is_upper=is_upper,
+            alpha_min=alpha_min,
+            alpha_max=alpha_max,
+            tick_size=tick_size,
+            cov_start=cov_start,
+            cov_end=cov_end,
+            bar_bounds=bar_bounds,
+        )
+        if line is None:
+            continue
+        feasible_supersets.append(sig_set)
+        results.append((line, sig))
+        if len(results) >= max_results:
+            break
+    return results
+
+
+def fit_converging_triangle(
+    rally: PriorThrust,
+    frozen_idx: int,
+    body_top_arr: np.ndarray,
+    body_bot_arr: np.ndarray,
+    high_arr: np.ndarray,
+    low_arr: np.ndarray,
+    atr_arr: np.ndarray,
+    date_strings: list[str],
+    *,
+    tick_size: float,
+    min_bars: int = 10,
+    max_bars: int = 60,
+    min_touches: int = 2,
+    touch_gap_bars: int = 4,
+    min_departure_ratio: float = 0.35,
+    max_upper_decline: float = 0.20,
+    min_convergence: float = 0.50,
+    max_convergence: float = 0.75,
+    max_second_half_amp_ratio: float = 0.65,
+    max_wick_pierce_atr: float = 0.50,
+) -> Optional[ConvergingTriangleTop]:
+    """Fit dual-QP converging upper/lower rails over `[hi0_idx, frozen_idx]` after a Prior Rally."""
+    hi0_idx = rally.hi0_idx
+    wedge_bars = frozen_idx - hi0_idx
+    if wedge_bars < int(min_bars) or wedge_bars > int(max_bars) or frozen_idx >= len(low_arr):
+        return None
+
+    win_highs = high_arr[hi0_idx : frozen_idx + 1]
+    win_lows = low_arr[hi0_idx : frozen_idx + 1]
+    win_bt = body_top_arr[hi0_idx : frozen_idx + 1]
+    win_bb = body_bot_arr[hi0_idx : frozen_idx + 1]
+    if not (
+        np.all(np.isfinite(win_highs))
+        and np.all(np.isfinite(win_lows))
+        and np.all(np.isfinite(win_bt))
+        and np.all(np.isfinite(win_bb))
+    ):
+        return None
+
+    # Second-half amplitude decay check over consolidation bars [hi0_idx + 1, frozen_idx].
+    consol_ranges = win_highs[1:] - win_lows[1:]
+    half_n = len(consol_ranges) // 2
+    if half_n < 2:
+        return None
+    mean_amp_1 = float(np.mean(consol_ranges[:half_n]))
+    mean_amp_2 = float(np.mean(consol_ranges[half_n:]))
+    if not (math.isfinite(mean_amp_1) and mean_amp_1 > 0.0 and math.isfinite(mean_amp_2)):
+        return None
+    second_half_amp_ratio = mean_amp_2 / mean_amp_1
+    if second_half_amp_ratio > float(max_second_half_amp_ratio) + 1e-12:
+        return None
+
+    # Per-bar tolerances & wick-capped bounds up to frozen_idx.
+    n_len = frozen_idx + 1
+    min_buf = 2.0 * max(float(tick_size), 1e-6)
+    atr_slice = atr_arr[:n_len]
+    safe_atr = np.where(np.isfinite(atr_slice) & (atr_slice > 0.0), atr_slice, 0.0)
+    tols = np.maximum(min_buf, 0.5 * safe_atr)
+    wick_caps = np.maximum(min_buf, float(max_wick_pierce_atr) * safe_atr)
+    bar_floor = np.maximum(body_top_arr[:n_len], high_arr[:n_len] - wick_caps)
+    bar_ceil = np.minimum(body_bot_arr[:n_len], low_arr[:n_len] + wick_caps)
+    upper_corridor_hi = high_arr[:n_len] + tols
+    lower_corridor_lo = np.maximum(1e-6, low_arr[:n_len] - tols)
+
+    # Candidate confirmed 3-bar local high pivots in [hi0_idx, frozen_idx - 1]
+    # and confirmed 3-bar local low pivots in [hi0_idx + 1, frozen_idx - 1] (100% causal at frozen_idx).
+    upper_pivots: list[int] = [hi0_idx]
+    for j in range(hi0_idx + 1, frozen_idx):
+        if (
+            float(high_arr[j]) >= float(high_arr[j - 1]) - 1e-12
+            and float(high_arr[j]) >= float(high_arr[j + 1]) - 1e-12
+        ):
+            upper_pivots.append(j)
+    lower_pivots: list[int] = []
+    for j in range(hi0_idx + 1, frozen_idx):
+        if (
+            float(low_arr[j]) <= float(low_arr[j - 1]) + 1e-12
+            and float(low_arr[j]) <= float(low_arr[j + 1]) + 1e-12
+        ):
+            lower_pivots.append(j)
+
+    upper_cands = _enumerate_rail_touch_candidates(
+        upper_pivots,
+        high_arr,
+        body_top_arr,
+        bar_floor,
+        upper_corridor_hi,
+        tols,
+        is_upper=True,
+        min_touches=int(min_touches),
+        touch_gap_bars=int(touch_gap_bars),
+        alpha_min=max(1e-6, 1.0 - float(max_upper_decline)),
+        alpha_max=1.0,
+        tick_size=tick_size,
+        cov_start=hi0_idx,
+        cov_end=frozen_idx,
+        bar_bounds=bar_floor,
+    )
+    if not upper_cands:
+        return None
+
+    lower_cands = _enumerate_rail_touch_candidates(
+        lower_pivots,
+        low_arr,
+        body_bot_arr,
+        lower_corridor_lo,
+        bar_ceil,
+        tols,
+        is_upper=False,
+        min_touches=int(min_touches),
+        touch_gap_bars=int(touch_gap_bars),
+        alpha_min=1.0 + 1e-5,
+        alpha_max=1.80,
+        tick_size=tick_size,
+        cov_start=hi0_idx + 1,
+        cov_end=frozen_idx,
+        bar_bounds=bar_ceil,
+    )
+    if not lower_cands:
+        return None
+
+    def _touches_have_departure(
+        touches: tuple[int, ...],
+        upper_line: dict[str, float],
+        lower_line: dict[str, float],
+        *,
+        is_upper: bool,
+    ) -> bool:
+        for k in range(len(touches) - 1):
+            a, b = touches[k], touches[k + 1]
+            if b - a < int(touch_gap_bars):
+                return False
+            h_a = float(_at(upper_line, a)) - float(_at(lower_line, a))
+            h_b = float(_at(upper_line, b)) - float(_at(lower_line, b))
+            local_height = 0.5 * (h_a + h_b)
+            if local_height <= 0.0:
+                return False
+            if is_upper:
+                between_low = float(np.min(low_arr[a + 1 : b]))
+                departure = min(float(_at(upper_line, a)), float(_at(upper_line, b))) - between_low
+            else:
+                between_high = float(np.max(high_arr[a + 1 : b]))
+                departure = between_high - max(float(_at(lower_line, a)), float(_at(lower_line, b)))
+            if departure < float(min_departure_ratio) * local_height - 1e-12:
+                return False
+        return True
+
+    for upper_line, u_touches in upper_cands:
+        k_u = float(upper_line["slope"])
+        if k_u > 1e-12:
+            continue
+        k_u = min(k_u, 0.0)
+        u_start = float(_at(upper_line, hi0_idx))
+        u_end = float(_at(upper_line, frozen_idx))
+        if u_start <= 0.0:
+            continue
+        upper_decline_pct = (u_start - u_end) / u_start
+        if upper_decline_pct < -1e-12 or upper_decline_pct > float(max_upper_decline) + 1e-12:
+            continue
+
+        upper_ok, upper_pierce = check_dual_track_rail_coverage(
+            body_top_arr,
+            high_arr,
+            atr_arr,
+            float(upper_line["slope"]),
+            float(upper_line["intercept"]),
+            hi0_idx,
+            frozen_idx,
+            is_upper=True,
+            tick_size=tick_size,
+            max_wick_pierce_atr=max_wick_pierce_atr,
+            wick_start_idx=hi0_idx,
+        )
+        if not upper_ok:
+            continue
+
+        for lower_line, l_touches in lower_cands:
+            k_l = float(lower_line["slope"])
+            if k_l <= 0.0 or k_u >= k_l:
+                continue
+            l_start = float(_at(lower_line, hi0_idx))
+            l_end = float(_at(lower_line, frozen_idx))
+            if l_start <= 0.0 or l_end <= l_start:
+                continue
+            gap_start = u_start - l_start
+            gap_end = u_end - l_end
+            if gap_start <= 0.0 or gap_end <= 0.0:
+                continue
+            delta_gap = gap_start - gap_end
+            lower_rise = l_end - l_start
+            # Exclude flat-bottom / pseudo-flat-bottom descending traps by requiring nontrivial rising contribution.
+            if lower_rise < max(min_buf, 0.20 * delta_gap):
+                continue
+            convergence_at_frozen = 1.0 - (gap_end / gap_start)
+            if convergence_at_frozen > float(max_convergence) + 1e-12:
+                continue
+
+            lower_ok, lower_pierce = check_dual_track_rail_coverage(
+                body_bot_arr,
+                low_arr,
+                atr_arr,
+                float(lower_line["slope"]),
+                float(lower_line["intercept"]),
+                hi0_idx + 1,
+                frozen_idx,
+                is_upper=False,
+                tick_size=tick_size,
+                max_wick_pierce_atr=max_wick_pierce_atr,
+                wick_start_idx=hi0_idx + 1,
+            )
+            if not lower_ok:
+                continue
+
+            if not _touches_have_departure(u_touches, upper_line, lower_line, is_upper=True):
+                continue
+            if not _touches_have_departure(l_touches, upper_line, lower_line, is_upper=False):
+                continue
+
+            return ConvergingTriangleTop(
+                start_idx=int(hi0_idx),
+                start_date=date_strings[hi0_idx],
+                frozen_idx=int(frozen_idx),
+                frozen_date=date_strings[frozen_idx],
+                wedge_bars=int(wedge_bars),
+                upper_slope=float(upper_line["slope"]),
+                upper_intercept=float(upper_line["intercept"]),
+                lower_slope=float(lower_line["slope"]),
+                lower_intercept=float(lower_line["intercept"]),
+                base_width=float(gap_start),
+                gap_at_frozen=float(gap_end),
+                convergence_at_frozen=float(convergence_at_frozen),
+                upper_decline_pct=float(upper_decline_pct),
+                lower_rise_pct=float((l_end - l_start) / l_start),
+                lower_rise_share=float(lower_rise / delta_gap) if delta_gap > 0 else 0.0,
+                second_half_amp_ratio=float(second_half_amp_ratio),
+                max_wick_pierce_atr=float(max(upper_pierce, lower_pierce)),
+                upper_touches=tuple(int(x) for x in u_touches),
+                lower_touches=tuple(int(x) for x in l_touches),
+                invalidation_low=float(np.min(win_lows[1:])),
+            )
+    return None
+
+
 class PolePatternTracker:
     """Causal tracker for Bull Flag V2 (and future Prior-Rally Pole patterns)."""
 
@@ -400,6 +984,23 @@ class PolePatternTracker:
         self.max_channel_width_ratio = float(getattr(config, "bull_flag_v2_max_channel_width_ratio", 0.35))
         self.max_wick_pierce_atr = float(getattr(config, "bull_flag_v2_max_wick_pierce_atr", 0.50))
 
+        self.triangle_top_mode = bool(getattr(config, "triangle_top_mode", False))
+        self.tri_rally_min_bars = int(getattr(config, "triangle_top_rally_min_bars", 10))
+        self.tri_rally_max_bars = int(getattr(config, "triangle_top_rally_max_bars", 60))
+        self.tri_rally_min_er = float(getattr(config, "triangle_top_rally_min_er", 0.35))
+        self.tri_rally_min_gain_pct = float(getattr(config, "triangle_top_rally_min_gain_pct", 0.12))
+        self.tri_rally_min_gain_atr = float(getattr(config, "triangle_top_rally_min_gain_atr", 4.5))
+        self.tri_min_bars = int(getattr(config, "triangle_top_min_bars", 10))
+        self.tri_max_bars = int(getattr(config, "triangle_top_max_bars", 60))
+        self.tri_min_touches = int(getattr(config, "triangle_top_min_touches", 2))
+        self.tri_touch_gap_bars = int(getattr(config, "triangle_top_touch_gap_bars", 4))
+        self.tri_min_departure_ratio = float(getattr(config, "triangle_top_min_departure_ratio", 0.35))
+        self.tri_max_upper_decline = float(getattr(config, "triangle_top_max_upper_decline", 0.20))
+        self.tri_min_convergence = float(getattr(config, "triangle_top_min_convergence", 0.50))
+        self.tri_max_convergence = float(getattr(config, "triangle_top_max_convergence", 0.75))
+        self.tri_max_second_half_amp_ratio = float(getattr(config, "triangle_top_max_second_half_amp_ratio", 0.65))
+        self.tri_max_wick_pierce_atr = float(getattr(config, "triangle_top_max_wick_pierce_atr", 0.50))
+
         self.close_abs_diff_prefix: list[float] = []
         self.body_top_values: list[float] = []
         self.body_bot_values: list[float] = []
@@ -416,7 +1017,13 @@ class PolePatternTracker:
         self.consumed_flag_phases: list[dict] = []
         self._consumed_by_bin: dict[int, list[dict]] = defaultdict(list)
 
+        self.active_triangle_peaks: dict[int, dict] = {}
+        self.consumed_triangle_peaks: set[int] = set()
+        self.consumed_triangle_phases: list[dict] = []
+        self._consumed_triangle_by_bin: dict[int, list[dict]] = defaultdict(list)
+
         self.confirmed_patterns: list[Pattern] = []
+        self.confirmed_triangle_patterns: list[Pattern] = []
         self.invalidated_patterns: list[Pattern] = []
 
     def on_bar(self, index: int, open_p: float, high_p: float, low_p: float, close_p: float):
@@ -499,6 +1106,196 @@ class PolePatternTracker:
         }
         self.consumed_flag_phases.append(phase)
         self._consumed_by_bin[self._boundary_bin(mid_val)].append(phase)
+
+    def _is_triangle_phase_consumed(self, upper_line: dict, hi0_idx: int, frozen_idx: int) -> bool:
+        mid_idx = 0.5 * (hi0_idx + frozen_idx)
+        mid_val = _at(upper_line, mid_idx)
+        b = self._boundary_bin(mid_val)
+        for db in (-2, -1, 0, 1, 2):
+            for phase in self._consumed_triangle_by_bin.get(b + db, ()):
+                tol = float(phase["tolerance"])
+                p_line = phase["line"]
+                p_hi0 = int(phase["hi0_idx"])
+                p_end = int(phase["frozen_idx"])
+                cmp_left = max(hi0_idx, p_hi0)
+                cmp_right = min(frozen_idx, p_end)
+                if cmp_right < cmp_left:
+                    continue
+                if (
+                    abs(_at(upper_line, cmp_left) - _at(p_line, cmp_left)) <= tol
+                    and abs(_at(upper_line, cmp_right) - _at(p_line, cmp_right)) <= tol
+                ):
+                    return True
+        return False
+
+    def _remember_consumed_triangle_phase(
+        self, upper_line: dict, hi0_idx: int, frozen_idx: int, atr_val: float, reason: str
+    ):
+        tol = max(2.0 * self.tick_size, 0.5 * max(float(atr_val), 0.0))
+        mid_val = _at(upper_line, 0.5 * (hi0_idx + frozen_idx))
+        phase = {
+            "line": dict(upper_line),
+            "hi0_idx": int(hi0_idx),
+            "frozen_idx": int(frozen_idx),
+            "tolerance": float(tol),
+            "reason": str(reason),
+        }
+        self.consumed_triangle_phases.append(phase)
+        self._consumed_triangle_by_bin[self._boundary_bin(mid_val)].append(phase)
+
+    def _build_triangle_pattern(
+        self,
+        session,
+        rally: PriorThrust,
+        tri: ConvergingTriangleTop,
+        *,
+        state: str,
+        confirmed_idx: Optional[int] = None,
+        breakout_close: Optional[float] = None,
+        required_close: Optional[float] = None,
+        prior_atr: Optional[float] = None,
+        upper_at_confirm: Optional[float] = None,
+        convergence_at_confirm: Optional[float] = None,
+    ) -> Pattern:
+        offset = int(session.coordinate_offset)
+        u_slope = float(tri.upper_slope)
+        u_intercept_global = float(tri.upper_intercept - u_slope * offset)
+        l_slope = float(tri.lower_slope)
+        l_intercept_global = float(tri.lower_intercept - l_slope * offset)
+        upper_line = {"slope": u_slope, "intercept": u_intercept_global}
+        lower_line = {"slope": l_slope, "intercept": l_intercept_global}
+
+        pivot_entries: list[tuple[int, str, float, str]] = []
+        for idx in tri.upper_touches:
+            pivot_entries.append((int(idx), session.date_strings[idx], float(session.high_values[idx]), "high"))
+        for idx in tri.lower_touches:
+            pivot_entries.append((int(idx), session.date_strings[idx], float(session.low_values[idx]), "low"))
+        pivot_entries.sort(key=lambda item: (item[0], 0 if item[3] == "high" else 1))
+
+        key_points = {}
+        for n, (p_idx, p_date, p_price, p_kind) in enumerate(pivot_entries, 1):
+            key_points[f"pivot_{n}_index"] = int(p_idx + offset)
+            key_points[f"pivot_{n}_date"] = str(p_date)
+            key_points[f"pivot_{n}"] = float(p_price)
+            key_points[f"pivot_{n}_kind"] = str(p_kind)
+        key_points["first_trough_index"] = int(rally.lo0_idx + offset)
+        key_points["latest_anchor_index"] = int(tri.frozen_idx + offset)
+        key_points["pivot_scale"] = "triangle_top_v8"
+
+        anchors = [
+            {"date": p_date, "price": float(p_price), "kind": p_kind}
+            for _, p_date, p_price, p_kind in pivot_entries
+        ]
+        geometry = {
+            "version": "v8",
+            "known_at": tri.frozen_date,
+            "rally_lo0_index": int(rally.lo0_idx + offset),
+            "rally_lo0_date": rally.lo0_date,
+            "rally_hi0_index": int(rally.hi0_idx + offset),
+            "rally_hi0_date": rally.hi0_date,
+            "rally_bars": int(rally.pole_bars),
+            "rally_gain_pct": float(rally.gain_pct),
+            "rally_er": float(rally.er),
+            "prior_position_ratio": rally.prior_position_ratio,
+            "wedge_bars": int(tri.wedge_bars),
+            "base_width": float(tri.base_width),
+            "gap_at_frozen": float(tri.gap_at_frozen),
+            "convergence_at_frozen": float(tri.convergence_at_frozen),
+            "upper_rail": upper_line,
+            "lower_rail": lower_line,
+            "upper_touches": [int(x + offset) for x in tri.upper_touches],
+            "lower_touches": [int(x + offset) for x in tri.lower_touches],
+            "upper_decline_pct": float(tri.upper_decline_pct),
+            "lower_rise_pct": float(tri.lower_rise_pct),
+            "lower_rise_share": float(tri.lower_rise_share),
+            "second_half_amp_ratio": float(tri.second_half_amp_ratio),
+            "max_wick_pierce_atr": float(tri.max_wick_pierce_atr),
+            "anchors": anchors,
+        }
+
+        pattern_id = f"{self.code}-{self.timeframe}-triangle_top-{rally.lo0_date}-{rally.hi0_date}-{tri.frozen_date}"
+        data_version = session.provenance.get("data_version", "unknown")
+        engine_version = self.recognition_context.get("engine_version", "caisen-pole-patterns-v2")
+
+        if state == "forming":
+            evidence = [
+                {"code": "triangle_geometry", "value": geometry},
+                {"code": "recognition_context", "value": deepcopy(self.recognition_context)},
+            ]
+            return Pattern(
+                pattern_id=pattern_id,
+                code=self.code,
+                kind=self.kind,
+                timeframe=self.timeframe,
+                pattern_type="triangle_top",
+                direction="bullish",
+                state="forming",
+                formed_at=tri.start_date,
+                confirmed_at=None,
+                key_points=key_points,
+                neckline=upper_line,
+                invalidation=float(tri.invalidation_low),
+                targets=[],
+                evidence=evidence,
+                data_version=data_version,
+                last_observed_date=tri.frozen_date,
+                rule_version=engine_version,
+                source_rule_version=SOURCE_RULE_VERSION,
+            )
+
+        confirm_idx = int(confirmed_idx)
+        confirm_date = session.date_strings[confirm_idx]
+        close_val = float(breakout_close)
+        measured_target = float(close_val + tri.base_width)
+        targets = [measured_target]
+        evidence = [
+            {"code": "triangle_geometry", "value": geometry},
+            {
+                "code": "neckline_breakout",
+                "value": {
+                    "date": confirm_date,
+                    "close": close_val,
+                    "frozen_neckline": float(upper_at_confirm),
+                    "frozen_boundary": float(upper_at_confirm),
+                    "required_close": float(required_close),
+                    "atr14_previous": float(prior_atr),
+                    "convergence_ratio": float(convergence_at_confirm),
+                    "base_width": float(tri.base_width),
+                    "prior_position_ratio": rally.prior_position_ratio,
+                },
+            },
+            {
+                "code": "targets",
+                "value": {
+                    "prices": targets,
+                    "available": True,
+                    "formula": "breakout_close_plus_base_width",
+                    "base_width": float(tri.base_width),
+                },
+            },
+            {"code": "recognition_context", "value": deepcopy(self.recognition_context)},
+        ]
+        return Pattern(
+            pattern_id=pattern_id,
+            code=self.code,
+            kind=self.kind,
+            timeframe=self.timeframe,
+            pattern_type="triangle_top",
+            direction="bullish",
+            state="confirmed",
+            formed_at=tri.start_date,
+            confirmed_at=confirm_idx + offset,
+            key_points=key_points,
+            neckline=upper_line,
+            invalidation=float(tri.invalidation_low),
+            targets=targets,
+            evidence=evidence,
+            data_version=data_version,
+            confirmation_date=confirm_date,
+            last_observed_date=confirm_date,
+            rule_version=engine_version,
+            source_rule_version=SOURCE_RULE_VERSION,
+        )
 
     def _build_flag_pattern(
         self,
@@ -902,13 +1699,267 @@ class PolePatternTracker:
 
         return emitted
 
+    def _advance_confirmed_triangles(self, session, current_index: int, close_curr: float, high_curr: float):
+        date_str = session.date_strings[current_index]
+        inv_buf = invalidation_atr_buffer(session.atr_values, current_index)
+        offset = int(session.coordinate_offset)
+        global_idx = current_index + offset
+        for pat in self.confirmed_triangle_patterns:
+            if pat.state != "confirmed":
+                continue
+            if pat.confirmed_at is not None and global_idx <= int(pat.confirmed_at):
+                continue
+            if pat.neckline and math.isfinite(close_curr):
+                level = float(_at(pat.neckline, global_idx))
+                if close_curr < level - inv_buf:
+                    pat.state = "invalidated"
+                    pat.last_observed_date = date_str
+                    continue
+            if pat.targets and math.isfinite(high_curr) and high_curr >= float(pat.targets[0]):
+                pat.state = "target_reached"
+                pat.last_observed_date = date_str
+
+    def _step_triangle_top(
+        self,
+        session,
+        current_index: int,
+        body_top_arr: np.ndarray,
+        body_bot_arr: np.ndarray,
+        high_arr: np.ndarray,
+        low_arr: np.ndarray,
+        close_arr: np.ndarray,
+        atr_arr: np.ndarray,
+    ) -> list[Pattern]:
+        close_curr = float(close_arr[current_index])
+        high_curr = float(high_arr[current_index])
+        low_curr = float(low_arr[current_index])
+        self._advance_confirmed_triangles(session, current_index, close_curr, high_curr)
+
+        date_strings = session.date_strings
+        usable_atr = (
+            current_index >= 1
+            and (current_index - 1) < len(atr_arr)
+            and math.isfinite(atr_arr[current_index - 1])
+            and float(atr_arr[current_index - 1]) > 0.0
+        )
+        prior_atr = float(atr_arr[current_index - 1]) if usable_atr else 0.0
+        min_buf = 2.0 * self.tick_size
+        curr_buf = max(min_buf, prior_atr)
+
+        # 1. Check bi-directional resolution on frozen wedges from t - 1:
+        #    downward close < lower - buf -> silent invalidation + Consumed Boundary Phase
+        #    upward close > upper + buf -> bullish Buffered Breakout if convergence in [0.50, 0.75]
+        confirmed_candidates: list[tuple[tuple[float, int, int], int, dict]] = []
+        if usable_atr and math.isfinite(close_curr):
+            for hi0_idx, entry in list(self.active_triangle_peaks.items()):
+                tri: Optional[ConvergingTriangleTop] = entry.get("triangle")
+                rally: Optional[PriorThrust] = entry.get("rally")
+                if tri is None or rally is None or hi0_idx in self.consumed_triangle_peaks:
+                    continue
+                if current_index <= tri.frozen_idx:
+                    continue
+                upper_local = {"slope": tri.upper_slope, "intercept": tri.upper_intercept}
+                lower_local = {"slope": tri.lower_slope, "intercept": tri.lower_intercept}
+                if self._is_triangle_phase_consumed(upper_local, hi0_idx, tri.frozen_idx):
+                    self.consumed_triangle_peaks.add(hi0_idx)
+                    self.active_triangle_peaks.pop(hi0_idx, None)
+                    continue
+
+                lower_at_curr = float(_at(lower_local, current_index))
+                upper_at_curr = float(_at(upper_local, current_index))
+                if close_curr < lower_at_curr - curr_buf:
+                    self._remember_consumed_triangle_phase(
+                        upper_local, hi0_idx, tri.frozen_idx, prior_atr, "downward_breakdown_silent_invalidation"
+                    )
+                    self.consumed_triangle_peaks.add(hi0_idx)
+                    self.active_triangle_peaks.pop(hi0_idx, None)
+                    continue
+
+                gap_curr = upper_at_curr - lower_at_curr
+                convergence_curr = 1.0 - (gap_curr / tri.base_width) if tri.base_width > 0.0 else 1.0
+                if gap_curr <= 0.0 or convergence_curr > self.tri_max_convergence + 1e-12:
+                    # This frozen wedge narrowed past the 3/4 apex window; clear it so Step 2 can re-fit if valid.
+                    entry["triangle"] = None
+                    continue
+
+                required_curr = upper_at_curr + curr_buf
+                if close_curr > required_curr:
+                    if convergence_curr < self.tri_min_convergence - 1e-12:
+                        self._remember_consumed_triangle_phase(
+                            upper_local, hi0_idx, tri.frozen_idx, prior_atr, "early_breakout_before_convergence_window"
+                        )
+                        self.consumed_triangle_peaks.add(hi0_idx)
+                        self.active_triangle_peaks.pop(hi0_idx, None)
+                        continue
+                    score = (
+                        rally.er,
+                        len(tri.upper_touches) + len(tri.lower_touches),
+                        hi0_idx,
+                    )
+                    confirmed_candidates.append(
+                        (
+                            score,
+                            hi0_idx,
+                            {
+                                "rally": rally,
+                                "tri": tri,
+                                "upper_local": upper_local,
+                                "upper_at_curr": upper_at_curr,
+                                "required_curr": required_curr,
+                                "convergence_curr": convergence_curr,
+                            },
+                        )
+                    )
+
+        emitted: list[Pattern] = []
+        if confirmed_candidates:
+            confirmed_candidates.sort(key=lambda item: item[0], reverse=True)
+            _, best_hi0, info = confirmed_candidates[0]
+            tri = info["tri"]
+            pattern = self._build_triangle_pattern(
+                session,
+                info["rally"],
+                tri,
+                state="confirmed",
+                confirmed_idx=current_index,
+                breakout_close=close_curr,
+                required_close=info["required_curr"],
+                prior_atr=prior_atr,
+                upper_at_confirm=info["upper_at_curr"],
+                convergence_at_confirm=info["convergence_curr"],
+            )
+            self._remember_consumed_triangle_phase(
+                info["upper_local"], best_hi0, tri.frozen_idx, prior_atr, "confirmed_upward_breakout"
+            )
+            for _, hi0_idx, _ in confirmed_candidates:
+                self.consumed_triangle_peaks.add(hi0_idx)
+                self.active_triangle_peaks.pop(hi0_idx, None)
+            self.confirmed_triangle_patterns.append(pattern)
+            emitted.append(pattern)
+
+        # 2. Update surviving active triangle peaks and retire invalid peaks.
+        inv_buf = invalidation_atr_buffer(session.atr_values, current_index)
+        curr_atr = (
+            float(atr_arr[current_index])
+            if current_index < len(atr_arr) and math.isfinite(atr_arr[current_index])
+            else 0.0
+        )
+        curr_wick_cap = max(min_buf, self.tri_max_wick_pierce_atr * max(curr_atr, 0.0))
+        body_top_curr = float(body_top_arr[current_index])
+        body_bot_curr = float(body_bot_arr[current_index])
+
+        for hi0_idx, entry in list(self.active_triangle_peaks.items()):
+            if hi0_idx in self.consumed_triangle_peaks:
+                self.active_triangle_peaks.pop(hi0_idx, None)
+                continue
+            hi0_price = float(entry["hi0_price"])
+            elapsed = current_index - hi0_idx
+            if (
+                not math.isfinite(high_curr)
+                or not math.isfinite(low_curr)
+                or not math.isfinite(close_curr)
+                or high_curr > hi0_price + curr_wick_cap + 1e-12
+                or body_top_curr > hi0_price + 1e-12
+                or elapsed > self.tri_max_bars
+            ):
+                self.active_triangle_peaks.pop(hi0_idx, None)
+                continue
+
+            if elapsed >= self.tri_min_bars and not entry["rally_checked"]:
+                entry["rally_checked"] = True
+                rally = find_best_prior_thrust(
+                    hi0_idx,
+                    close_arr,
+                    high_arr,
+                    low_arr,
+                    atr_arr,
+                    date_strings,
+                    self.close_abs_diff_prefix,
+                    self.prefix_min_low,
+                    self.prefix_max_high,
+                    prior_price_context=self.prior_price_context,
+                    min_bars=self.tri_rally_min_bars,
+                    max_bars=self.tri_rally_max_bars,
+                    min_er=self.tri_rally_min_er,
+                    min_gain_pct=self.tri_rally_min_gain_pct,
+                    min_gain_atr=self.tri_rally_min_gain_atr,
+                )
+                entry["rally"] = rally
+                if rally is None:
+                    self.active_triangle_peaks.pop(hi0_idx, None)
+                    continue
+                for j in range(hi0_idx + 1, current_index):
+                    if float(close_arr[j]) < rally.lo0_price - invalidation_atr_buffer(session.atr_values, j):
+                        entry["rally"] = None
+                        break
+                if entry["rally"] is None:
+                    self.active_triangle_peaks.pop(hi0_idx, None)
+                    continue
+
+            rally = entry.get("rally")
+            if rally is None:
+                continue
+            if close_curr < rally.lo0_price - inv_buf:
+                self.active_triangle_peaks.pop(hi0_idx, None)
+                continue
+
+            if elapsed >= self.tri_min_bars:
+                prev_tri: Optional[ConvergingTriangleTop] = entry.get("triangle")
+                fitted = fit_converging_triangle(
+                    rally,
+                    current_index,
+                    body_top_arr,
+                    body_bot_arr,
+                    high_arr,
+                    low_arr,
+                    atr_arr,
+                    date_strings,
+                    tick_size=self.tick_size,
+                    min_bars=self.tri_min_bars,
+                    max_bars=self.tri_max_bars,
+                    min_touches=self.tri_min_touches,
+                    touch_gap_bars=self.tri_touch_gap_bars,
+                    min_departure_ratio=self.tri_min_departure_ratio,
+                    max_upper_decline=self.tri_max_upper_decline,
+                    min_convergence=self.tri_min_convergence,
+                    max_convergence=self.tri_max_convergence,
+                    max_second_half_amp_ratio=self.tri_max_second_half_amp_ratio,
+                    max_wick_pierce_atr=self.tri_max_wick_pierce_atr,
+                )
+                if fitted is not None:
+                    entry["triangle"] = fitted
+                elif prev_tri is not None:
+                    upper_prev = prev_tri.upper_slope * current_index + prev_tri.upper_intercept
+                    lower_prev = prev_tri.lower_slope * current_index + prev_tri.lower_intercept
+                    # Keep the frozen wedge only when close_curr is inside the weak-crossing breakout buffer zone.
+                    if not (
+                        close_curr > upper_prev + 1e-12
+                        and close_curr <= upper_prev + curr_buf + 1e-12
+                        and body_bot_curr >= lower_prev - 1e-12
+                    ):
+                        entry["triangle"] = None
+
+        # 3. Register current bar as a new candidate peak if it is >= previous bar's high.
+        if current_index >= self.tri_rally_min_bars and math.isfinite(high_curr) and high_curr > 0.0:
+            prev_high = float(high_arr[current_index - 1])
+            if not math.isfinite(prev_high) or high_curr >= prev_high - 1e-12:
+                self.active_triangle_peaks[current_index] = {
+                    "hi0_idx": int(current_index),
+                    "hi0_price": float(high_curr),
+                    "rally": None,
+                    "rally_checked": False,
+                    "triangle": None,
+                }
+
+        return emitted
+
     def step_bar(self, session, current_index: int) -> list[Pattern]:
         """Advance causal pole-pattern tracking through `current_index` and return newly confirmed patterns."""
         if current_index < 0 or current_index >= len(session.bars):
             return []
         session._ensure_bar_views()
         self._ensure_synced(session, current_index)
-        if not self.bull_flag_v2_mode:
+        if not self.bull_flag_v2_mode and not self.triangle_top_mode:
             return []
 
         body_top_arr = session._cached_float_array("_pole_body_top_arr", self.body_top_values)
@@ -918,28 +1969,65 @@ class PolePatternTracker:
         close_arr = session._cached_float_array("_pole_close_arr", session.close_values)
         atr_arr = session._cached_float_array("_pole_atr_arr", session.atr_values)
 
-        return self._step_bull_flag_v2(
-            session, current_index, body_top_arr, body_bot_arr, high_arr, low_arr, close_arr, atr_arr
-        )
+        emitted: list[Pattern] = []
+        if self.bull_flag_v2_mode:
+            emitted.extend(
+                self._step_bull_flag_v2(
+                    session, current_index, body_top_arr, body_bot_arr, high_arr, low_arr, close_arr, atr_arr
+                )
+            )
+        if self.triangle_top_mode:
+            emitted.extend(
+                self._step_triangle_top(
+                    session, current_index, body_top_arr, body_bot_arr, high_arr, low_arr, close_arr, atr_arr
+                )
+            )
+        return emitted
 
     def export_forming_patterns(self, session) -> list[Pattern]:
-        """Export active forming Bull Flag V2 candidates at the current scan bar for WATCH synthesis."""
-        if not self.bull_flag_v2_mode or not session.date_strings or not self.active_peaks:
+        """Export active forming Bull Flag V2 and Converging Triangle Top candidates for WATCH synthesis."""
+        if not session.date_strings:
             return []
         last_idx = len(session.date_strings) - 1
-        candidates: list[tuple[tuple[float, float, int], Pattern]] = []
-        for hi0_idx, entry in self.active_peaks.items():
-            pole: Optional[PriorThrust] = entry.get("pole")
-            channel: Optional[ParallelFlagChannel] = entry.get("channel")
-            if pole is None or channel is None or hi0_idx in self.consumed_peak_indices:
-                continue
-            upper_local = {"slope": channel.slope, "intercept": channel.upper_intercept}
-            if self._is_flag_phase_consumed(upper_local, hi0_idx, channel.frozen_idx):
-                continue
-            pattern = self._build_flag_pattern(session, pole, channel, state="forming")
-            pattern.last_observed_date = session.date_strings[last_idx]
-            candidates.append(((pole.er, -channel.width_ratio, hi0_idx), pattern))
-        if not candidates:
-            return []
-        candidates.sort(key=lambda item: item[0], reverse=True)
-        return [candidates[0][1]]
+        out: list[Pattern] = []
+        if self.bull_flag_v2_mode and self.active_peaks:
+            flag_candidates: list[tuple[tuple[float, float, int], Pattern]] = []
+            for hi0_idx, entry in self.active_peaks.items():
+                pole: Optional[PriorThrust] = entry.get("pole")
+                channel: Optional[ParallelFlagChannel] = entry.get("channel")
+                if pole is None or channel is None or hi0_idx in self.consumed_peak_indices:
+                    continue
+                upper_local = {"slope": channel.slope, "intercept": channel.upper_intercept}
+                if self._is_flag_phase_consumed(upper_local, hi0_idx, channel.frozen_idx):
+                    continue
+                pattern = self._build_flag_pattern(session, pole, channel, state="forming")
+                pattern.last_observed_date = session.date_strings[last_idx]
+                flag_candidates.append(((pole.er, -channel.width_ratio, hi0_idx), pattern))
+            if flag_candidates:
+                flag_candidates.sort(key=lambda item: item[0], reverse=True)
+                out.append(flag_candidates[0][1])
+
+        if self.triangle_top_mode and self.active_triangle_peaks:
+            tri_candidates: list[tuple[tuple[float, int, int], Pattern]] = []
+            for hi0_idx, entry in self.active_triangle_peaks.items():
+                rally: Optional[PriorThrust] = entry.get("rally")
+                tri: Optional[ConvergingTriangleTop] = entry.get("triangle")
+                if rally is None or tri is None or hi0_idx in self.consumed_triangle_peaks:
+                    continue
+                upper_local = {"slope": tri.upper_slope, "intercept": tri.upper_intercept}
+                if self._is_triangle_phase_consumed(upper_local, hi0_idx, tri.frozen_idx):
+                    continue
+                lower_local = {"slope": tri.lower_slope, "intercept": tri.lower_intercept}
+                gap_now = float(_at(upper_local, last_idx)) - float(_at(lower_local, last_idx))
+                if gap_now <= 0.0 or tri.base_width <= 0.0:
+                    continue
+                conv_now = 1.0 - (gap_now / tri.base_width)
+                if conv_now < 0.35 or conv_now > self.tri_max_convergence + 1e-12:
+                    continue
+                pattern = self._build_triangle_pattern(session, rally, tri, state="forming")
+                pattern.last_observed_date = session.date_strings[last_idx]
+                tri_candidates.append(((rally.er, len(tri.upper_touches) + len(tri.lower_touches), hi0_idx), pattern))
+            if tri_candidates:
+                tri_candidates.sort(key=lambda item: item[0], reverse=True)
+                out.append(tri_candidates[0][1])
+        return out

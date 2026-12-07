@@ -93,6 +93,22 @@ class RecognitionExperimentConfig:
     bull_flag_v2_max_retrace: float = 0.50
     bull_flag_v2_max_channel_width_ratio: float = 0.35
     bull_flag_v2_max_wick_pierce_atr: float = 0.50
+    triangle_top_mode: bool = False
+    triangle_top_rally_min_bars: int = 10
+    triangle_top_rally_max_bars: int = 60
+    triangle_top_rally_min_er: float = 0.35
+    triangle_top_rally_min_gain_pct: float = 0.12
+    triangle_top_rally_min_gain_atr: float = 4.5
+    triangle_top_min_bars: int = 10
+    triangle_top_max_bars: int = 60
+    triangle_top_min_touches: int = 2
+    triangle_top_touch_gap_bars: int = 4
+    triangle_top_min_departure_ratio: float = 0.35
+    triangle_top_max_upper_decline: float = 0.20
+    triangle_top_min_convergence: float = 0.50
+    triangle_top_max_convergence: float = 0.75
+    triangle_top_max_second_half_amp_ratio: float = 0.65
+    triangle_top_max_wick_pierce_atr: float = 0.50
 
     def __post_init__(self):
         if not self.experiment_id:
@@ -229,6 +245,52 @@ class RecognitionExperimentConfig:
             raise ValueError("bull_flag_v2_max_channel_width_ratio must be in (0, 1]")
         if float(self.bull_flag_v2_max_wick_pierce_atr) < 0.0:
             raise ValueError("bull_flag_v2_max_wick_pierce_atr must be >= 0.0")
+        if not isinstance(self.triangle_top_mode, bool):
+            raise TypeError("triangle_top_mode must be bool")
+        if self.triangle_top_rally_min_bars < 1 or self.triangle_top_rally_max_bars < self.triangle_top_rally_min_bars:
+            raise ValueError("triangle_top rally bar bounds are invalid")
+        if not 0.0 <= float(self.triangle_top_rally_min_er) <= 1.0:
+            raise ValueError("triangle_top_rally_min_er must be in [0, 1]")
+        if float(self.triangle_top_rally_min_gain_pct) < 0.0:
+            raise ValueError("triangle_top_rally_min_gain_pct must be >= 0.0")
+        if float(self.triangle_top_rally_min_gain_atr) < 0.0:
+            raise ValueError("triangle_top_rally_min_gain_atr must be >= 0.0")
+        if self.triangle_top_min_bars < 4 or self.triangle_top_max_bars < self.triangle_top_min_bars:
+            raise ValueError("triangle_top wedge bar bounds are invalid")
+        if self.triangle_top_min_touches < 2:
+            raise ValueError("triangle_top_min_touches must be >= 2")
+        if self.triangle_top_touch_gap_bars < 1:
+            raise ValueError("triangle_top_touch_gap_bars must be >= 1")
+        if not 0.0 <= float(self.triangle_top_min_departure_ratio) <= 1.0:
+            raise ValueError("triangle_top_min_departure_ratio must be in [0, 1]")
+        if not 0.0 <= float(self.triangle_top_max_upper_decline) < 1.0:
+            raise ValueError("triangle_top_max_upper_decline must be in [0, 1)")
+        if not 0.0 <= float(self.triangle_top_min_convergence) <= float(self.triangle_top_max_convergence) < 1.0:
+            raise ValueError("triangle_top convergence bounds are invalid")
+        if not 0.0 < float(self.triangle_top_max_second_half_amp_ratio) <= 1.5:
+            raise ValueError("triangle_top_max_second_half_amp_ratio must be in (0, 1.5]")
+        if float(self.triangle_top_max_wick_pierce_atr) < 0.0:
+            raise ValueError("triangle_top_max_wick_pierce_atr must be >= 0.0")
+
+    def _triangle_top_cache_tuple(self):
+        return (
+            "triangle_top_mode",
+            int(self.triangle_top_rally_min_bars),
+            int(self.triangle_top_rally_max_bars),
+            float(self.triangle_top_rally_min_er),
+            float(self.triangle_top_rally_min_gain_pct),
+            float(self.triangle_top_rally_min_gain_atr),
+            int(self.triangle_top_min_bars),
+            int(self.triangle_top_max_bars),
+            int(self.triangle_top_min_touches),
+            int(self.triangle_top_touch_gap_bars),
+            float(self.triangle_top_min_departure_ratio),
+            float(self.triangle_top_max_upper_decline),
+            float(self.triangle_top_min_convergence),
+            float(self.triangle_top_max_convergence),
+            float(self.triangle_top_max_second_half_amp_ratio),
+            float(self.triangle_top_max_wick_pierce_atr),
+        )
 
     def _bull_flag_v2_cache_tuple(self):
         return (
@@ -256,6 +318,8 @@ class RecognitionExperimentConfig:
             key = base
             if self.bull_flag_v2_mode:
                 key = key + self._bull_flag_v2_cache_tuple()
+            if self.triangle_top_mode:
+                key = key + self._triangle_top_cache_tuple()
             return key
         key = base + (
             "pure_neckline_mode",
@@ -384,6 +448,8 @@ class RecognitionExperimentConfig:
                         key = key + (dur_name, dur_val)
         if self.bull_flag_v2_mode:
             key = key + self._bull_flag_v2_cache_tuple()
+        if self.triangle_top_mode:
+            key = key + self._triangle_top_cache_tuple()
         return key
 
 
@@ -668,6 +734,35 @@ def v8_bull_flag_v2_only_experiment() -> RecognitionExperimentConfig:
     )
 
 
+def v8_triangle_top_only_experiment() -> RecognitionExperimentConfig:
+    """Standalone V8 Converging Triangle Top (Prior Rally + Dual QP) ablation profile."""
+    return RecognitionExperimentConfig(
+        experiment_id="v8_triangle_top_only",
+        admission_types=frozenset({"triangle_top"}),
+        triangle_top_mode=True,
+    )
+
+
+def v8_pole_patterns_only_experiment() -> RecognitionExperimentConfig:
+    """Standalone V8 Bull Flag V2 + Converging Triangle Top fast-path ablation profile."""
+    return RecognitionExperimentConfig(
+        experiment_id="v8_pole_patterns_only",
+        admission_types=frozenset({"bull_flag", "triangle_top"}),
+        bull_flag_v2_mode=True,
+        triangle_top_mode=True,
+    )
+
+
+def pure_neckline_bottom_v8_pole_patterns_experiment() -> RecognitionExperimentConfig:
+    """Full V8 candidate: V7 pure-neckline bottom + Support Spring + Bull Flag V2 + Converging Triangle Top."""
+    return replace(
+        pure_neckline_bottom_v7_support_spring_experiment(),
+        experiment_id="pure_neckline_bottom_v8_pole_patterns",
+        bull_flag_v2_mode=True,
+        triangle_top_mode=True,
+    )
+
+
 def production_default_recognition_config() -> RecognitionExperimentConfig:
     """Default recognition configuration V7 (pure_neckline_bottom_v7_support_spring) used by production backtests and market scans."""
     return pure_neckline_bottom_v7_support_spring_experiment()
@@ -720,6 +815,12 @@ def resolve_named_experiment(name: Optional[str]) -> Optional[RecognitionExperim
         return v7_spring_only_p0_depth3_experiment()
     if normalized in {"v8_bull_flag_v2_only", "bull_flag_v2_only", "bull_flag_v2"}:
         return v8_bull_flag_v2_only_experiment()
+    if normalized in {"v8_triangle_top_only", "triangle_top_only"}:
+        return v8_triangle_top_only_experiment()
+    if normalized in {"v8_pole_patterns_only", "pole_patterns_only"}:
+        return v8_pole_patterns_only_experiment()
+    if normalized in {"pure_neckline_bottom_v8_pole_patterns", "v8"}:
+        return pure_neckline_bottom_v8_pole_patterns_experiment()
     raise ValueError(f"unknown recognition experiment: {name}")
 
 
@@ -825,6 +926,25 @@ def recognition_context_snapshot():
             "max_retrace": float(config.bull_flag_v2_max_retrace),
             "max_channel_width_ratio": float(config.bull_flag_v2_max_channel_width_ratio),
             "max_wick_pierce_atr": float(config.bull_flag_v2_max_wick_pierce_atr),
+        }
+    if config.triangle_top_mode:
+        payload["triangle_top_mode"] = True
+        payload["triangle_top_params"] = {
+            "rally_min_bars": int(config.triangle_top_rally_min_bars),
+            "rally_max_bars": int(config.triangle_top_rally_max_bars),
+            "rally_min_er": float(config.triangle_top_rally_min_er),
+            "rally_min_gain_pct": float(config.triangle_top_rally_min_gain_pct),
+            "rally_min_gain_atr": float(config.triangle_top_rally_min_gain_atr),
+            "min_bars": int(config.triangle_top_min_bars),
+            "max_bars": int(config.triangle_top_max_bars),
+            "min_touches": int(config.triangle_top_min_touches),
+            "touch_gap_bars": int(config.triangle_top_touch_gap_bars),
+            "min_departure_ratio": float(config.triangle_top_min_departure_ratio),
+            "max_upper_decline": float(config.triangle_top_max_upper_decline),
+            "min_convergence": float(config.triangle_top_min_convergence),
+            "max_convergence": float(config.triangle_top_max_convergence),
+            "max_second_half_amp_ratio": float(config.triangle_top_max_second_half_amp_ratio),
+            "max_wick_pierce_atr": float(config.triangle_top_max_wick_pierce_atr),
         }
     return {"recognition_experiment": payload}
 

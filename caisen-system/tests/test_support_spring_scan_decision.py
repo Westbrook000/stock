@@ -33,9 +33,11 @@ def _spring_watch_bars(
     return sub
 
 
-def test_support_spring_watch_requires_valid_breakdown_within_2atr():
-    cfg = _core_spring_config()
-    bars_full = _make_spring_bars()
+def test_support_spring_watch_requires_close_above_floor_after_breakdown():
+    from dataclasses import replace
+
+    cfg = replace(_core_spring_config(), support_spring_reclaim_buffer_atr=0.75)
+    bars_full = _make_spring_bars(reclaim_close=10.30)
 
     # 1. Un-broken floor (right after touch_2 confirmed, before break_bar) must NOT trigger WATCH
     unbroken = bars_full.iloc[:36].copy().reset_index(drop=True)
@@ -44,44 +46,47 @@ def test_support_spring_watch_requires_valid_breakdown_within_2atr():
         rec_unbroken = recognize_daily_history(unbroken, "000001", "stock")
     assert [p for p in rec_unbroken["patterns"] if p.pattern_type == "support_spring"] == []
 
-    # 2. Active valid breakdown within <= 2.0 ATR below floor triggers WATCH
-    watch_bars = _spring_watch_bars(break_close=9.75, break_low=9.5, latest_close=9.85)
+    # 2. Breakdown with close STILL below floor (9.85 < 10.0) must NOT trigger WATCH -> WAIT
+    below_bars = _spring_watch_bars(break_close=9.75, break_low=9.5, latest_close=9.85)
     with recognition_experiment(cfg):
-        rec_watch = recognize_daily_history(watch_bars, "000001", "stock")
-    forming_springs = [
-        p for p in rec_watch["patterns"] if p.pattern_type == "support_spring" and p.state == "forming"
+        rec_below = recognize_daily_history(below_bars, "000001", "stock")
+    forming_below = [
+        p for p in rec_below["patterns"] if p.pattern_type == "support_spring" and p.state == "forming"
     ]
-    assert len(forming_springs) == 1
+    assert forming_below == []
+    dec_below = synthesize_decision(
+        "000001",
+        "stock",
+        {"1d": forming_below, "1w": []},
+        {"1d": float(below_bars["close"].iloc[-1])},
+        {"1d": "usable", "1w": "unavailable"},
+        bars_by_timeframe={"1d": _dt_bars(below_bars)},
+        watch_by_timeframe={"1d": rec_below["latest_bar"]},
+        watch_patterns_by_timeframe={"1d": forming_below, "1w": []},
+    )
+    assert dec_below["action"] == "WAIT"
+
+    # 3. Breakdown with floor < close <= floor + 0.75 * prev_ATR (10.05) triggers WATCH
+    above_bars = _spring_watch_bars(break_close=9.75, break_low=9.5, latest_close=10.05)
+    with recognition_experiment(cfg):
+        rec_above = recognize_daily_history(above_bars, "000001", "stock")
+    forming_above = [
+        p for p in rec_above["patterns"] if p.pattern_type == "support_spring" and p.state == "forming"
+    ]
+    assert len(forming_above) == 1
     dec_watch = synthesize_decision(
         "000001",
         "stock",
-        {"1d": forming_springs, "1w": []},
-        {"1d": float(watch_bars["close"].iloc[-1])},
+        {"1d": forming_above, "1w": []},
+        {"1d": float(above_bars["close"].iloc[-1])},
         {"1d": "usable", "1w": "unavailable"},
-        bars_by_timeframe={"1d": _dt_bars(watch_bars)},
-        watch_by_timeframe={"1d": rec_watch["latest_bar"]},
-        watch_patterns_by_timeframe={"1d": forming_springs, "1w": []},
+        bars_by_timeframe={"1d": _dt_bars(above_bars)},
+        watch_by_timeframe={"1d": rec_above["latest_bar"]},
+        watch_patterns_by_timeframe={"1d": forming_above, "1w": []},
     )
     assert dec_watch["action"] == "WATCH"
     assert dec_watch["watch"][0]["pattern_type"] == "support_spring"
-    assert 0.0 < dec_watch["watch"][0]["distance_atr"] <= 2.0
-
-    # 3. Close > 2.0 ATR below floor must NOT trigger WATCH (and > 12% depth is consumed)
-    far_bars = _spring_watch_bars(break_close=9.15, break_low=9.05, latest_close=9.15)
-    with recognition_experiment(cfg):
-        rec_far = recognize_daily_history(far_bars, "000001", "stock")
-    forming_far = [p for p in rec_far["patterns"] if p.pattern_type == "support_spring" and p.state == "forming"]
-    dec_far = synthesize_decision(
-        "000001",
-        "stock",
-        {"1d": forming_far, "1w": []},
-        {"1d": float(far_bars["close"].iloc[-1])},
-        {"1d": "usable", "1w": "unavailable"},
-        bars_by_timeframe={"1d": _dt_bars(far_bars)},
-        watch_by_timeframe={"1d": rec_far["latest_bar"]},
-        watch_patterns_by_timeframe={"1d": forming_far, "1w": []},
-    )
-    assert dec_far["action"] == "WAIT"
+    assert dec_watch["watch"][0]["close"] > 10.0
 
 
 def test_support_spring_consider_buy_fixed_20pct_plan_and_invalidation_exclusion():

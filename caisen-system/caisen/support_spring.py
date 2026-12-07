@@ -701,7 +701,7 @@ class SupportSpringTracker:
             if current_index <= int(cand["frozen_index"]):
                 continue
             floor = float(cand["floor"])
-            if close_curr >= floor:
+            if close_curr <= floor + 1e-12:
                 continue
             min_low = float(cand["breakdown_min_low"])
             min_low_idx = int(cand["breakdown_min_low_index"])
@@ -758,6 +758,14 @@ class SupportSpringTracker:
             ),
         )
         floor = float(info["floor"])
+        prev_atr = (
+            float(atr_arr[current_index - 1])
+            if current_index > 0
+            and (current_index - 1) < len(atr_arr)
+            and math.isfinite(atr_arr[current_index - 1])
+            else 0.0
+        )
+        reclaim_buf = max(2.0 * self.tick_size, self.reclaim_buffer_atr * prev_atr)
         base_id, key_points, support_floor_ev = self._build_key_points_and_floor(
             best_cand, floor, offset
         )
@@ -776,6 +784,8 @@ class SupportSpringTracker:
                     "bars_since_breakdown": info["bars_since_breakdown"],
                     "reclaim_window_bars": int(self.reclaim_window_bars),
                     "last_touch_age_days": info["last_touch_age_days"],
+                    "reclaim_buffer_atr": float(self.reclaim_buffer_atr),
+                    "reclaim_required_close": float(floor + reclaim_buf),
                 },
             },
             {"code": "low_position", "value": info["low_position"]},

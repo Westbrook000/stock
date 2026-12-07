@@ -65,7 +65,7 @@ def _label(pattern):
     if state == "forming":
         if (_value(pattern, "pattern_type") == "support_spring"
                 and isinstance(_evidence_value(pattern, "spring_breakdown"), dict)):
-            label = name + "，已跌破支撑底，等待收盘收回"
+            label = name + "，已站回支撑底，等待有效确认"
         else:
             label = name + ("，已成型，等待颈线有效突破" if main_bottom else "，未确认")
     elif state == "confirmed":
@@ -139,6 +139,21 @@ def _watch_candidates(patterns_by_timeframe, prices, qualities, bars, contexts):
             if not line or line.get("slope") is None or line.get("intercept") is None:
                 continue
             level = float(line["slope"]) * index + float(line["intercept"])
+            if family == "support_spring":
+                if close <= level + 1e-12:
+                    continue
+                breakdown = _evidence_value(pattern, "spring_breakdown") or {}
+                reclaim_req = breakdown.get("reclaim_required_close")
+                if reclaim_req is not None and isfinite(float(reclaim_req)):
+                    boundary = float(reclaim_req)
+                    distance_atr = max(0.0, (boundary - close) / atr)
+                else:
+                    boundary = level
+                    distance_atr = (close - level) / atr
+                matches.append({"pattern_id": _value(pattern, "pattern_id"), "pattern_type": family,
+                                "timeframe": tf, "observed_date": observed, "boundary": boundary,
+                                "close": close, "previous_atr": atr, "distance_atr": distance_atr})
+                continue
             distance = level - close
             if 1e-12 < distance <= WATCH_MAX_DISTANCE_ATR * atr + 1e-12:
                 matches.append({"pattern_id": _value(pattern, "pattern_id"), "pattern_type": family,

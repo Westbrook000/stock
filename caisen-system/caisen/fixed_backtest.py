@@ -184,7 +184,11 @@ def _measured_pattern_target(pattern, signal, bars, date_to_index):
         try:
             wave_low = float(points["pivot_1"])
             first_wave_high = float(flag.get("prior_high", points.get("pivot_2")))
-            pullback_value = points.get("pivot_5")
+            pullback_value = flag.get("pullback_low")
+            if pullback_value is None:
+                pullback_value = geometry.get("pullback_low")
+            if pullback_value is None:
+                pullback_value = points.get("pullback_low", points.get("pivot_5"))
             if pullback_value is None:
                 pullback_value = anchors[4]["price"]
             pullback_low = float(pullback_value)

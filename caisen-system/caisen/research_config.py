@@ -81,6 +81,18 @@ class RecognitionExperimentConfig:
     support_spring_max_base_duration_days: int = 0
     support_spring_min_base_duration_weekly_days: int = 0
     support_spring_max_base_duration_weekly_days: int = 0
+    bull_flag_v2_mode: bool = False
+    bull_flag_v2_pole_min_bars: int = 4
+    bull_flag_v2_pole_max_bars: int = 25
+    bull_flag_v2_pole_min_er: float = 0.45
+    bull_flag_v2_pole_min_gain_pct: float = 0.08
+    bull_flag_v2_pole_min_gain_atr: float = 4.0
+    bull_flag_v2_flag_min_bars: int = 5
+    bull_flag_v2_flag_max_bars: int = 20
+    bull_flag_v2_min_retrace: float = 0.12
+    bull_flag_v2_max_retrace: float = 0.50
+    bull_flag_v2_max_channel_width_ratio: float = 0.35
+    bull_flag_v2_max_wick_pierce_atr: float = 0.50
 
     def __post_init__(self):
         if not self.experiment_id:
@@ -199,6 +211,40 @@ class RecognitionExperimentConfig:
                 raise ValueError(f"{max_field} must be >= 0")
             if min_val > 0 and max_val > 0 and min_val > max_val:
                 raise ValueError(f"{min_field} must be <= {max_field}")
+        if not isinstance(self.bull_flag_v2_mode, bool):
+            raise TypeError("bull_flag_v2_mode must be bool")
+        if self.bull_flag_v2_pole_min_bars < 1 or self.bull_flag_v2_pole_max_bars < self.bull_flag_v2_pole_min_bars:
+            raise ValueError("bull_flag_v2 pole bar bounds are invalid")
+        if not 0.0 <= float(self.bull_flag_v2_pole_min_er) <= 1.0:
+            raise ValueError("bull_flag_v2_pole_min_er must be in [0, 1]")
+        if float(self.bull_flag_v2_pole_min_gain_pct) < 0.0:
+            raise ValueError("bull_flag_v2_pole_min_gain_pct must be >= 0.0")
+        if float(self.bull_flag_v2_pole_min_gain_atr) < 0.0:
+            raise ValueError("bull_flag_v2_pole_min_gain_atr must be >= 0.0")
+        if self.bull_flag_v2_flag_min_bars < 2 or self.bull_flag_v2_flag_max_bars < self.bull_flag_v2_flag_min_bars:
+            raise ValueError("bull_flag_v2 flag bar bounds are invalid")
+        if not 0.0 <= float(self.bull_flag_v2_min_retrace) <= float(self.bull_flag_v2_max_retrace) <= 1.0:
+            raise ValueError("bull_flag_v2 retrace bounds are invalid")
+        if not 0.0 < float(self.bull_flag_v2_max_channel_width_ratio) <= 1.0:
+            raise ValueError("bull_flag_v2_max_channel_width_ratio must be in (0, 1]")
+        if float(self.bull_flag_v2_max_wick_pierce_atr) < 0.0:
+            raise ValueError("bull_flag_v2_max_wick_pierce_atr must be >= 0.0")
+
+    def _bull_flag_v2_cache_tuple(self):
+        return (
+            "bull_flag_v2_mode",
+            int(self.bull_flag_v2_pole_min_bars),
+            int(self.bull_flag_v2_pole_max_bars),
+            float(self.bull_flag_v2_pole_min_er),
+            float(self.bull_flag_v2_pole_min_gain_pct),
+            float(self.bull_flag_v2_pole_min_gain_atr),
+            int(self.bull_flag_v2_flag_min_bars),
+            int(self.bull_flag_v2_flag_max_bars),
+            float(self.bull_flag_v2_min_retrace),
+            float(self.bull_flag_v2_max_retrace),
+            float(self.bull_flag_v2_max_channel_width_ratio),
+            float(self.bull_flag_v2_max_wick_pierce_atr),
+        )
 
     def cache_key(self):
         base = (
@@ -207,7 +253,10 @@ class RecognitionExperimentConfig:
             self.require_internal_rebound_coverage, self.require_minimum_anchor_span,
         )
         if not self.pure_neckline_mode:
-            return base
+            key = base
+            if self.bull_flag_v2_mode:
+                key = key + self._bull_flag_v2_cache_tuple()
+            return key
         key = base + (
             "pure_neckline_mode",
             int(self.pure_neckline_min_tests),
@@ -333,6 +382,8 @@ class RecognitionExperimentConfig:
                     dur_val = int(getattr(self, dur_name))
                     if dur_val > 0:
                         key = key + (dur_name, dur_val)
+        if self.bull_flag_v2_mode:
+            key = key + self._bull_flag_v2_cache_tuple()
         return key
 
 
@@ -608,6 +659,15 @@ def v7_spring_only_p0_depth3_experiment() -> RecognitionExperimentConfig:
     )
 
 
+def v8_bull_flag_v2_only_experiment() -> RecognitionExperimentConfig:
+    """Standalone V8 Bull Flag V2 (Flagpole + Parallel Flag Channel) ablation profile."""
+    return RecognitionExperimentConfig(
+        experiment_id="v8_bull_flag_v2_only",
+        admission_types=frozenset({"bull_flag"}),
+        bull_flag_v2_mode=True,
+    )
+
+
 def production_default_recognition_config() -> RecognitionExperimentConfig:
     """Default recognition configuration V7 (pure_neckline_bottom_v7_support_spring) used by production backtests and market scans."""
     return pure_neckline_bottom_v7_support_spring_experiment()
@@ -658,6 +718,8 @@ def resolve_named_experiment(name: Optional[str]) -> Optional[RecognitionExperim
         return v7_spring_only_p0_depth2_experiment()
     if normalized in {"v7_spring_only_p0_depth3", "spring_p0_depth3"}:
         return v7_spring_only_p0_depth3_experiment()
+    if normalized in {"v8_bull_flag_v2_only", "bull_flag_v2_only", "bull_flag_v2"}:
+        return v8_bull_flag_v2_only_experiment()
     raise ValueError(f"unknown recognition experiment: {name}")
 
 
@@ -749,6 +811,21 @@ def recognition_context_snapshot():
                 dur_val = int(getattr(config, field_name))
                 if dur_val > 0:
                     payload["support_spring_params"][payload_key] = dur_val
+    if config.bull_flag_v2_mode:
+        payload["bull_flag_v2_mode"] = True
+        payload["bull_flag_v2_params"] = {
+            "pole_min_bars": int(config.bull_flag_v2_pole_min_bars),
+            "pole_max_bars": int(config.bull_flag_v2_pole_max_bars),
+            "pole_min_er": float(config.bull_flag_v2_pole_min_er),
+            "pole_min_gain_pct": float(config.bull_flag_v2_pole_min_gain_pct),
+            "pole_min_gain_atr": float(config.bull_flag_v2_pole_min_gain_atr),
+            "flag_min_bars": int(config.bull_flag_v2_flag_min_bars),
+            "flag_max_bars": int(config.bull_flag_v2_flag_max_bars),
+            "min_retrace": float(config.bull_flag_v2_min_retrace),
+            "max_retrace": float(config.bull_flag_v2_max_retrace),
+            "max_channel_width_ratio": float(config.bull_flag_v2_max_channel_width_ratio),
+            "max_wick_pierce_atr": float(config.bull_flag_v2_max_wick_pierce_atr),
+        }
     return {"recognition_experiment": payload}
 
 

@@ -52,14 +52,22 @@ class DailyRecognitionSession:
         self.recognition_config = None
         from .research_config import current_recognition_experiment
         self.recognition_config = current_recognition_experiment()
+        admission = getattr(self.recognition_config, "admission_types", None)
         self.only_support_spring = bool(
             self.recognition_config is not None
-            and getattr(self.recognition_config, "admission_types", None) == frozenset({"support_spring"})
+            and admission == frozenset({"support_spring"})
         )
-        if self.only_support_spring:
+        self.only_pole_patterns = bool(
+            self.recognition_config is not None
+            and admission is not None
+            and len(admission) > 0
+            and admission <= frozenset({"bull_flag", "triangle_top"})
+        )
+        if self.only_support_spring or self.only_pole_patterns:
             self.include_main_structures = False
         self.pure_neckline_mode = bool(
             not self.only_support_spring
+            and not self.only_pole_patterns
             and self.recognition_config is not None
             and getattr(self.recognition_config, "pure_neckline_mode", False)
         )
@@ -79,7 +87,8 @@ class DailyRecognitionSession:
         else:
             self.pure_neckline_tracker = None
         self.support_spring_mode = bool(
-            self.recognition_config is not None
+            not self.only_pole_patterns
+            and self.recognition_config is not None
             and getattr(self.recognition_config, "support_spring_mode", False)
         )
         if self.support_spring_mode:
@@ -90,6 +99,19 @@ class DailyRecognitionSession:
             )
         else:
             self.support_spring_tracker = None
+        self.bull_flag_v2_mode = bool(
+            not self.only_support_spring
+            and self.recognition_config is not None
+            and getattr(self.recognition_config, "bull_flag_v2_mode", False)
+        )
+        if self.bull_flag_v2_mode:
+            from .pole_patterns import PolePatternTracker
+            self.pole_pattern_tracker = PolePatternTracker(
+                self.code, self.kind, self.timeframe, self.tick_size,
+                self.recognition_config, self.recognition_context, self.prior_price_context,
+            )
+        else:
+            self.pole_pattern_tracker = None
         self.progress_callback = progress_callback
         self.total_bars = int(total_bars) if total_bars is not None else None
         self.progress_started_at = time.perf_counter()
@@ -1047,28 +1069,32 @@ class DailyRecognitionSession:
                               data_version=formation.data_version,
                               confirmation_date=date, last_observed_date=date,
                               rule_version=ENGINE_VERSION, source_rule_version=SOURCE_RULE_VERSION)
-            parent = self._main_parent_for_flag(pattern, date)
-            flag_lifecycle = next(item["value"] for item in pattern.evidence
-                                  if item.get("code") == "flag_lifecycle")
-            if parent is not None:
-                pattern.parent_id = parent.pattern_id
-                flag_lifecycle["entry_eligible_at_confirmation"] = False
-                flag_lifecycle["selection_at_confirmation"] = {
-                    "date": date, "selected": False, "parent_pattern_id": parent.pattern_id,
-                    "rule": "active_main_structure_nested_suppression_v1"}
-                pattern.evidence.append({"code": "execution_suppression", "value": {
-                    "suppressed": True, "reason": "nested_in_main_bottom",
-                    "parent_id": parent.pattern_id, "suppressed_at": date}})
-            else:
-                flag_lifecycle["selection_at_confirmation"] = {
-                    "date": date, "selected": True, "parent_pattern_id": None,
-                    "rule": "active_main_structure_nested_suppression_v1"}
-            lifecycle = self._attach_session_lifecycle(
-                pattern, discovered_at=formation.last_observed_date or date)
-            self.flag_instances[pattern_id] = deepcopy(pattern)
-            if parent is None and lifecycle.get("entry_eligible"):
-                out.append(self._signal(pattern, date))
+            self._finalize_confirmed_bull_flag(pattern, date, formation.last_observed_date or date, out)
         return out
+
+    def _finalize_confirmed_bull_flag(self, pattern, date, known_date, out):
+        """Apply nested main-bottom suppression and register a confirmed bull_flag instance."""
+        parent = self._main_parent_for_flag(pattern, date)
+        flag_lifecycle = next(item["value"] for item in pattern.evidence
+                              if item.get("code") == "flag_lifecycle")
+        if parent is not None:
+            pattern.parent_id = parent.pattern_id
+            flag_lifecycle["entry_eligible_at_confirmation"] = False
+            flag_lifecycle["selection_at_confirmation"] = {
+                "date": date, "selected": False, "parent_pattern_id": parent.pattern_id,
+                "rule": "active_main_structure_nested_suppression_v1"}
+            pattern.evidence.append({"code": "execution_suppression", "value": {
+                "suppressed": True, "reason": "nested_in_main_bottom",
+                "parent_id": parent.pattern_id, "suppressed_at": date}})
+        else:
+            flag_lifecycle["selection_at_confirmation"] = {
+                "date": date, "selected": True, "parent_pattern_id": None,
+                "rule": "active_main_structure_nested_suppression_v1"}
+        lifecycle = self._attach_session_lifecycle(
+            pattern, discovered_at=known_date or date)
+        self.flag_instances[pattern.pattern_id] = deepcopy(pattern)
+        if parent is None and lifecycle.get("entry_eligible"):
+            out.append(self._signal(pattern, date))
 
     def _main_parent_for_flag(self, flag, action_date):
         """Find an active main structure that suppresses this flag as of its confirmation."""
@@ -1271,14 +1297,20 @@ class DailyRecognitionSession:
         row = self.bars[index]
         from .structure_boundary import attach_joint_lifecycle
         for pattern in self.flag_instances.values():
-            if pattern.state != "confirmed" or index <= int(pattern.confirmed_at):
+            coord_index = (
+                index + self.coordinate_offset
+                if (pattern.key_points or {}).get("pivot_scale") == "flag_v2"
+                else index
+            )
+            if pattern.state != "confirmed" or coord_index <= int(pattern.confirmed_at):
                 continue
-            boundary = float(_at(pattern.neckline, index))
+            boundary = float(_at(pattern.neckline, coord_index))
             detail = {item.get("code"): item.get("value") for item in pattern.evidence}
             breakout = detail.get("flag_breakout", {}) or {}
             lifecycle = detail.get("flag_lifecycle", {}) or {}
             target = lifecycle.get("target")
             event = None
+            unlocked_now = False
             buf = invalidation_atr_buffer(self.atr_values, index)
             if float(row["close"]) < boundary - buf:
                 pattern.state = "invalidated"
@@ -1293,19 +1325,31 @@ class DailyRecognitionSession:
                 elif target is None and float(row["close"]) > float(
                         breakout.get("prior_high", float("inf"))):
                     impulse = float(breakout.get("impulse_size", 0.0))
-                    target = boundary + impulse
+                    pullback_low = breakout.get("pullback_low")
+                    if pullback_low is None:
+                        geom = detail.get("flag_geometry", {}) or {}
+                        pullback_low = geom.get("pullback_low")
+                    if pullback_low is None:
+                        pts = pattern.key_points or {}
+                        pullback_low = pts.get("pullback_low", pts.get("pivot_5"))
+                    base_price = float(pullback_low) if pullback_low is not None else boundary
+                    target = base_price + impulse
                     lifecycle["target"] = target
-                    breakout.update({"measured_target_locked": False, "target": target,
+                    breakout.update({"measured_target_locked": False,
+                                     "flag_breakout_stage": "prior_high_cleared",
+                                     "target": target,
                                      "target_unlocked_date": date})
                     pattern.targets = [float(target)]
+                    unlocked_now = True
                 if target is not None and float(row["high"]) >= float(target):
                     pattern.state = "target_reached"
                     event = {"date": date, "kind": "target_reached", "price": float(target),
                              "high": float(row["high"])}
-            if event is None:
+            if event is None and not unlocked_now:
                 continue
-            lifecycle.setdefault("events", []).append(event)
-            lifecycle["state"] = pattern.state
+            if event is not None:
+                lifecycle.setdefault("events", []).append(event)
+                lifecycle["state"] = pattern.state
             pattern.last_observed_date = date
             for item in pattern.evidence:
                 if item.get("code") == "flag_lifecycle":
@@ -2271,6 +2315,8 @@ class DailyRecognitionSession:
             self.pure_neckline_tracker.on_bar(i, row["high"], row["low"])
         if self.support_spring_tracker is not None:
             self.support_spring_tracker.on_bar(i, row["high"], row["low"])
+        if self.pole_pattern_tracker is not None:
+            self.pole_pattern_tracker.on_bar(i, row["open"], row["high"], row["low"], row["close"])
         previous_close = float(self.bars[i - 1]["close"]) if i else row["close"]
         true_range = max(row["high"] - row["low"], abs(row["high"] - previous_close),
                          abs(row["low"] - previous_close))
@@ -2293,7 +2339,11 @@ class DailyRecognitionSession:
         support_pivot = self._append_support_pivot(i) if i and self.support_spring_tracker is not None else None
         if support_pivot is not None and self.support_spring_tracker is not None:
             self.support_spring_tracker.refresh_candidates(self, i)
-        local_added = self._append_local_pivot(i) if (i and not self.only_support_spring) else False
+        local_added = (
+            self._append_local_pivot(i)
+            if (i and not self.only_support_spring and not self.only_pole_patterns and not self.bull_flag_v2_mode)
+            else False
+        )
         if self.include_main_structures and refreshed:
             changed_scales = ({name for name, _ in refreshed}
                               if (self.boundary_first and pressure_pivot is None
@@ -2316,14 +2366,25 @@ class DailyRecognitionSession:
             signals = self._evaluate(pressure_pivot)
         else:
             signals = []
-        if not signals and not self.only_support_spring:
+        if not signals and not self.only_support_spring and not self.only_pole_patterns:
             signals = self._check_cached_breakout()
         if self.include_main_structures and self.pure_neckline_tracker is not None:
             pure_patterns = self.pure_neckline_tracker.check_breakout(self, i)
             if pure_patterns:
                 signals = self._merge_pure_neckline_signals(pure_patterns, signals, current_date)
-        if not self.only_support_spring and (local_added or i >= 1):
+        if not self.only_support_spring and not self.only_pole_patterns and not self.bull_flag_v2_mode and (local_added or i >= 1):
             signals += self._check_bull_flag()
+        if self.pole_pattern_tracker is not None:
+            pole_patterns = self.pole_pattern_tracker.step_bar(self, i)
+            for pp in pole_patterns:
+                if pp.pattern_id in self.emitted_ids:
+                    continue
+                self.emitted_ids.add(pp.pattern_id)
+                if pp.pattern_type == "bull_flag":
+                    geom = next((item["value"] for item in pp.evidence if item.get("code") == "flag_geometry"), {})
+                    self._finalize_confirmed_bull_flag(pp, current_date, geom.get("known_at") or current_date, signals)
+                else:
+                    signals.append(self._signal(pp, current_date))
         if self.support_spring_tracker is not None:
             spring_patterns = self.support_spring_tracker.step_bar(self, i)
             for sp in spring_patterns:
@@ -2480,6 +2541,13 @@ def recognize_daily_history(bars, code, kind, trade_start=None, progress_callbac
         for pattern in session.support_spring_tracker.invalidated_patterns:
             remember_pattern(deepcopy(pattern))
         for pattern in session.support_spring_tracker.export_forming_patterns(session):
+            remember_pattern(deepcopy(pattern))
+    if session.pole_pattern_tracker is not None:
+        for pattern in session.pole_pattern_tracker.confirmed_patterns:
+            remember_pattern(deepcopy(pattern))
+        for pattern in session.pole_pattern_tracker.invalidated_patterns:
+            remember_pattern(deepcopy(pattern))
+        for pattern in session.pole_pattern_tracker.export_forming_patterns(session):
             remember_pattern(deepcopy(pattern))
     for event in session.emitted_events:
         for payload in event.get("patterns", [event.get("pattern")]):

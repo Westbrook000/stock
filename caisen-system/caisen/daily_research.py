@@ -470,12 +470,14 @@ def _recognition_experiment_metadata(recognition_config):
         internal_rebound_coverage = recognition_config.get("require_internal_rebound_coverage", False)
         minimum_anchor_span = recognition_config.get("require_minimum_anchor_span", False)
         pure_neckline_mode = recognition_config.get("pure_neckline_mode", False)
+        bull_flag_v2_mode = recognition_config.get("bull_flag_v2_mode", False)
     else:
         minimum_tests = getattr(recognition_config, "minimum_neckline_tests", None)
         admission_types = getattr(recognition_config, "admission_types", None)
         internal_rebound_coverage = getattr(recognition_config, "require_internal_rebound_coverage", False)
         minimum_anchor_span = getattr(recognition_config, "require_minimum_anchor_span", False)
         pure_neckline_mode = getattr(recognition_config, "pure_neckline_mode", False)
+        bull_flag_v2_mode = getattr(recognition_config, "bull_flag_v2_mode", False)
     if isinstance(recognition_config, (tuple, list)) and config_value:
         experiment_id = config_value[0]
         if len(config_value) > 1:
@@ -502,6 +504,8 @@ def _recognition_experiment_metadata(recognition_config):
     result["require_minimum_anchor_span"] = bool(minimum_anchor_span)
     if pure_neckline_mode:
         result["pure_neckline_mode"] = True
+    if bull_flag_v2_mode:
+        result["bull_flag_v2_mode"] = True
     result["cache_key"] = cache_key
     return result
 

@@ -4,3 +4,4 @@ __pycache__/
 *.pdf
 reports/*.pptx
 caisen/_accel_native.so
+.worktrees/

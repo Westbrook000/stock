@@ -71,3 +71,23 @@ _Avoid_: touch span, platform age, formation length
 **Support Spring**:
 An independent low-position bullish reversal structure in which price closes below an established **Support Floor** within a bounded **Base Duration** (`30–365` calendar days daily, `60–730` calendar days weekly) and bounded breakdown depth (`max(min_breakdown_depth * floor, 0.5 ATR14, 2 ticks)` to `12%`), then closes back above the **Support Floor** by `max(2 ticks, 0.75 * previous ATR14)` within the reclaim window (25 daily sessions or 5 weekly bars).
 _Avoid_: w_bottom_spring, box spring, false breakdown buy
+
+**Flagpole**:
+A short, sharp upward thrust (`4–25` daily sessions) preceding a **Parallel Flag Channel**, quantified by close-based Kaufman Efficiency Ratio and ATR-adaptive gain.
+_Avoid_: prior trend, generic rally, zig-zag pole
+
+**Parallel Flag Channel**:
+A tight downward-sloping parallel envelope (`5–20` daily sessions) following a **Flagpole** under **Body-Strict Coverage** and a `0.5 ATR` **Wick Piercing Cap**, bounded to `12%–50%` retracement and at most `35%` vertical channel width relative to the **Flagpole**.
+_Avoid_: flag box, 5-pivot flag
+
+**Prior Rally**:
+A medium-short (`10–60` daily sessions) upward thrust preceding a **Converging Triangle Top**, quantified by close-based Kaufman Efficiency Ratio and ATR-adaptive gain without an absolute high-zone position gate.
+_Avoid_: flagpole, bottom bounce
+
+**Converging Triangle Top**:
+A bi-directional converging wedge (`triangle_top`) formed after a **Prior Rally** over `10–60` sessions; an upward **Buffered Breakout** confirms a bullish continuation buy signal, whereas a downward breakdown invalidates the candidate without issuing buy or risk alerts.
+_Avoid_: bull_pennant, bearish-only triangle top
+
+**Prior-High Confirmation**:
+An informational market-scan progress state indicating that a confirmed `bull_flag` has closed above its **Flagpole** peak (`hi0`), unlocking its measured target; it does not alter full-history backtest entry.
+_Avoid_: two-stage buy gate, delayed entry

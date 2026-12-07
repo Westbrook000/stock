@@ -67,6 +67,7 @@ class RecognitionExperimentConfig:
     support_spring_min_pre_drawdown: float = 0.40
     support_spring_pre_drawdown_years: int = 2
     support_spring_reclaim_buffer_atr: float = 0.0
+    support_spring_allow_drawdown_only: bool = True
 
     def __post_init__(self):
         if not self.experiment_id:
@@ -168,6 +169,8 @@ class RecognitionExperimentConfig:
             raise ValueError("support_spring_pre_drawdown_years must be positive")
         if float(self.support_spring_reclaim_buffer_atr) < 0.0:
             raise ValueError("support_spring_reclaim_buffer_atr must be >= 0.0")
+        if not isinstance(self.support_spring_allow_drawdown_only, bool):
+            raise TypeError("support_spring_allow_drawdown_only must be bool")
 
     def cache_key(self):
         base = (
@@ -276,6 +279,11 @@ class RecognitionExperimentConfig:
                 key = key + (
                     "support_spring_reclaim_buffer_atr",
                     float(self.support_spring_reclaim_buffer_atr),
+                )
+            if not self.support_spring_allow_drawdown_only:
+                key = key + (
+                    "support_spring_allow_drawdown_only",
+                    False,
                 )
         return key
 
@@ -460,9 +468,31 @@ def pure_neckline_bottom_v6_support_spring_reclaim_10atr_experiment() -> Recogni
     )
 
 
+def pure_neckline_bottom_v6_support_spring_reclaim_075atr_pos_only_experiment() -> RecognitionExperimentConfig:
+    """Support Spring with 0.75x prev_ATR reclaim buffer and strict pos_ratio <= 35% (no dd_only)."""
+    return replace(
+        pure_neckline_bottom_v6_support_spring_reclaim_075atr_experiment(),
+        experiment_id="pure_neckline_bottom_v6_support_spring_reclaim_075atr_pos_only",
+        support_spring_allow_drawdown_only=False,
+    )
+
+
+def pure_neckline_bottom_v7_support_spring_experiment() -> RecognitionExperimentConfig:
+    """V7 production strategy: V6 pure-neckline bottom + horizontal Support Spring (0.75x prev_ATR reclaim, strict pos_ratio <= 35%, no dd_only)."""
+    return replace(
+        pure_neckline_bottom_v6_max_touch_experiment(),
+        experiment_id="pure_neckline_bottom_v7_support_spring",
+        support_spring_mode=True,
+        support_spring_enforce_low_position=True,
+        support_spring_max_last_touch_age_days=180,
+        support_spring_reclaim_buffer_atr=0.75,
+        support_spring_allow_drawdown_only=False,
+    )
+
+
 def production_default_recognition_config() -> RecognitionExperimentConfig:
-    """Default recognition configuration (pure_neckline_bottom_v6_support_spring_reclaim_075atr) used by production backtests and market scans."""
-    return pure_neckline_bottom_v6_support_spring_reclaim_075atr_experiment()
+    """Default recognition configuration V7 (pure_neckline_bottom_v7_support_spring) used by production backtests and market scans."""
+    return pure_neckline_bottom_v7_support_spring_experiment()
 
 
 def resolve_named_experiment(name: Optional[str]) -> Optional[RecognitionExperimentConfig]:
@@ -496,6 +526,10 @@ def resolve_named_experiment(name: Optional[str]) -> Optional[RecognitionExperim
         return pure_neckline_bottom_v6_support_spring_reclaim_075atr_experiment()
     if normalized in {"pure_neckline_bottom_v6_support_spring_reclaim_10atr", "spring_reclaim_10atr"}:
         return pure_neckline_bottom_v6_support_spring_reclaim_10atr_experiment()
+    if normalized in {"pure_neckline_bottom_v6_support_spring_reclaim_075atr_pos_only", "spring_reclaim_075atr_pos_only"}:
+        return pure_neckline_bottom_v6_support_spring_reclaim_075atr_pos_only_experiment()
+    if normalized in {"pure_neckline_bottom_v7_support_spring", "pure_neckline_bottom_v7", "v7"}:
+        return pure_neckline_bottom_v7_support_spring_experiment()
     raise ValueError(f"unknown recognition experiment: {name}")
 
 
@@ -574,6 +608,8 @@ def recognition_context_snapshot():
             payload["support_spring_params"]["reclaim_buffer_atr"] = float(
                 config.support_spring_reclaim_buffer_atr
             )
+        if not config.support_spring_allow_drawdown_only:
+            payload["support_spring_params"]["allow_drawdown_only"] = False
     return {"recognition_experiment": payload}
 
 

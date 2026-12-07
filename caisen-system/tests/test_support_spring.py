@@ -174,9 +174,11 @@ def test_support_spring_tracer_bullet_recognizes_and_executes_20pct_target():
 def test_support_spring_enabled_in_production_default_and_flag_a1_disabled():
     prod = production_default_recognition_config()
     v6 = pure_neckline_bottom_v6_max_touch_experiment()
-    assert prod == resolve_named_experiment("pure_neckline_bottom_v6_support_spring_reclaim_075atr")
+    assert prod == resolve_named_experiment("pure_neckline_bottom_v7_support_spring")
+    assert prod.experiment_id == "pure_neckline_bottom_v7_support_spring"
     assert prod.support_spring_mode is True
     assert prod.support_spring_reclaim_buffer_atr == 0.75
+    assert prod.support_spring_allow_drawdown_only is False
     assert prod.bull_flag_min_impulse_ratio == 0.0
     assert v6.support_spring_mode is False
     bars = _make_spring_bars(reclaim_close=10.30)
@@ -514,3 +516,37 @@ def test_support_spring_reclaim_buffer_atr_blocks_weak_reclaim_and_confirms_stro
     assert len(pref_sigs) == 1
     assert pref_sigs[0]["signal_date"] == sigs_one[0]["signal_date"]
     assert pref_sigs[0]["pattern_ids"] == sigs_one[0]["pattern_ids"]
+
+
+def test_support_spring_pos_only_rejects_dd_only_and_keeps_low_position():
+    prod = production_default_recognition_config()
+    assert prod.experiment_id == "pure_neckline_bottom_v7_support_spring"
+    assert prod.support_spring_allow_drawdown_only is False
+
+    cfg_075 = resolve_named_experiment("pure_neckline_bottom_v6_support_spring_reclaim_075atr")
+    cfg_pos_only = resolve_named_experiment("pure_neckline_bottom_v6_support_spring_reclaim_075atr_pos_only")
+    assert cfg_pos_only.support_spring_reclaim_buffer_atr == 0.75
+    assert cfg_pos_only.support_spring_allow_drawdown_only is False
+    assert cfg_pos_only.cache_key() != cfg_075.cache_key()
+
+    # Construct dd_only scenario: range_low=2.0, pre_high=20.0, floor=10.0
+    # -> pos_ratio = (10-2)/(20-2) = 44.4% (> 35%, position_pass=False)
+    # -> pre_drawdown = (20-10)/20 = 50.0% (>= 40%, drawdown_pass=True)
+    bars = _make_spring_bars(reclaim_close=10.30)
+    bars.attrs["prior_price_context"] = {
+        "low": 2.0,
+        "high": 20.0,
+        "two_year_high": {bars.iloc[18]["date"]: 20.0},
+    }
+
+    sigs_with_dd = _spring_signals(bars, cfg_075)
+    sigs_v7 = _spring_signals(bars, prod)
+    sigs_pos_only = _spring_signals(bars, cfg_pos_only)
+    assert len(sigs_with_dd) == 1
+    low_pos_ev = next(
+        e["value"] for e in sigs_with_dd[0]["pattern"]["evidence"] if e.get("code") == "low_position"
+    )
+    assert low_pos_ev["position_pass"] is False
+    assert low_pos_ev["drawdown_pass"] is True
+    assert sigs_v7 == []
+    assert sigs_pos_only == []

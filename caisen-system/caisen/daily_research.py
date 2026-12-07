@@ -937,7 +937,7 @@ def run_daily_research(universe_path, output_dir, date_to=DEFAULT_DATE_TO, trade
         metadata["recognition_experiment"] = recognition_experiment
     if require_signal_cache:
         metadata["parameters"]["require_signal_cache"] = True
-    manifest = {**metadata, "status": "running", "created_at": datetime.now(timezone.utc).isoformat(),
+    manifest = {**metadata, "status": "running", "created_at": datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(),
                 "output_dir": str(output_dir.resolve()), "account_directory": str(account_dir.resolve())}
     _atomic_write(manifest_path, json.dumps(manifest, ensure_ascii=False, indent=2))
 
@@ -1166,7 +1166,7 @@ def run_daily_research(universe_path, output_dir, date_to=DEFAULT_DATE_TO, trade
     report["timings"]["write_seconds"] = time.perf_counter() - write_started
     _atomic_write(json_path, json.dumps(report, ensure_ascii=False, indent=2, default=_json_default))
     manifest.update(status=report["status"], completed=completed, total=total,
-                    finished_at=datetime.now(timezone.utc).isoformat(), artifacts=report["artifacts"],
+                    finished_at=datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(), artifacts=report["artifacts"],
                     summary=report["summary"])
     _atomic_write(manifest_path, json.dumps(manifest, ensure_ascii=False, indent=2, default=_json_default))
     progress_state.update(status=report["status"], stage="report_written", completed=completed,

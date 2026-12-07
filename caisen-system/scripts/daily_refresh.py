@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import signal
 import sys
 import time
 from pathlib import Path
@@ -13,6 +14,24 @@ sys.path.insert(0, str(SYSTEM_ROOT))
 from caisen.data_refresh import refresh_one  # noqa: E402
 from caisen.market import discover_instruments  # noqa: E402
 
+INSTRUMENT_TIMEOUT_SECONDS = 10
+
+
+def refresh_with_timeout(code: str, kind: str) -> dict:
+    """Prevent a stalled upstream request from blocking the full batch forever."""
+    previous_handler = signal.getsignal(signal.SIGALRM)
+
+    def timeout_handler(_signum, _frame):
+        raise TimeoutError(f"单标刷新超过 {INSTRUMENT_TIMEOUT_SECONDS} 秒")
+
+    signal.signal(signal.SIGALRM, timeout_handler)
+    signal.alarm(INSTRUMENT_TIMEOUT_SECONDS)
+    try:
+        return refresh_one(REPO_ROOT, code, kind)
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous_handler)
+
 
 def main() -> int:
     instruments = discover_instruments(REPO_ROOT)
@@ -22,7 +41,7 @@ def main() -> int:
     print(f"开始更新本地全部行情：{total} 个标的", flush=True)
     for index, instrument in enumerate(instruments, start=1):
         try:
-            result = refresh_one(REPO_ROOT, instrument.code, instrument.kind)
+            result = refresh_with_timeout(instrument.code, instrument.kind)
             successes += 1
             print(
                 f"[{index}/{total}] 成功 {instrument.kind} {instrument.code} "

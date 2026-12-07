@@ -70,8 +70,8 @@ const lifecycleEndReasons={structure_window_ended:'超出结构识别窗口',
   flag_search_window_exceeded:'超过旗形有效窗口',
   triangle_first_breakout_outside_window:'首次突破位置不合格',
   triangle_breakout_window_ended:'突破窗口结束',
-  close_below_instance_structural_support:'价格跌破结构支撑',
-  close_below_instance_frozen_boundary:'收盘跌回冻结颈线下方'};
+  close_below_instance_structural_support:'收盘跌破结构支撑（−0.5 ATR）',
+  close_below_instance_frozen_boundary:'收盘跌回冻结颈线下方（−0.5 ATR）'};
 function patternEndMarkup(pattern){
   if(pattern.state!=='invalidated')return '';
   const events=pattern.evidence?.find(item=>item.code==='joint_lifecycle')?.value?.events||[];
@@ -79,7 +79,7 @@ function patternEndMarkup(pattern){
   const label=lifecycleEndReasons[event?.reason];
   if(label)return `<div class="muted">失效 ${escapeHtml(event.occurred_at||event.date)} · ${label}</div>`;
   const structInv=pattern.evidence?.find(item=>item.code==='structure_invalidation')?.value;
-  if(structInv?.date)return `<div class="muted">失效 ${escapeHtml(structInv.date)} · ${structInv.reason==='close_below_support_floor'?'收盘跌破支撑底':'结构失效'}</div>`;
+  if(structInv?.date){const r=structInv.reason==='close_below_spring_low'?'收盘跌破破底最低（−0.5 ATR）':structInv.reason==='close_below_support_floor'?'收盘跌破支撑底':'结构失效';return `<div class="muted">失效 ${escapeHtml(structInv.date)} · ${r}</div>`}
   return '';
 }
 function watchMarkup(watch){
@@ -272,6 +272,7 @@ document.querySelectorAll('[data-signal]').forEach(card => card.onclick = () => 
   $('historyAction').value = card.dataset.signal;
   // The existing reset handler queries after native reset and uses the selected action.
 });
+function fmtTimestamp(raw){if(!raw)return '';const s=String(raw).trim();const m=s.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})/);return m?`${m[1]} ${m[2]}`:s}
 async function loadHistoryRuns(){
   try{
     const data=await fetchJson('/api/v1/scans?page=1'),select=$('historyRun'),previous=select.value;
@@ -282,7 +283,7 @@ async function loadHistoryRuns(){
       const option=document.createElement('option'),params=run.params||{};
       option.value=run.run_id;
       const range=params._legacy_import?'旧任务参数未记录':`${params.date_from||'最早'} 至 ${params.date_to||'最新'}`;
-      option.textContent=`${run.created_at} · ${historyStatuses[run.status]||run.status} · ${range} · ${run.scanned}/${run.total}`;
+      option.textContent=`${fmtTimestamp(run.created_at)} · ${historyStatuses[run.status]||run.status} · ${range} · ${run.scanned}/${run.total}`;
       select.append(option);
     });
     select.value=data.items.some(run=>run.run_id===previous)?previous:data.items[0].run_id;
@@ -379,7 +380,7 @@ async function loadDailyBacktestHistory(){
     const data=await fetchJson('/api/v1/backtests?page=1'),items=data.items||[];
     $('dailyBacktestHistory').innerHTML=items.length?items.map(job=>{
       const status={queued:'排队中',running:'运行中',completed:'完成',partial_failed:'部分失败',failed:'失败',interrupted:'已中断'}[job.status]||job.status;
-      return `<article class="backtest-history-row"><b>${escapeHtml(job.created_at||job.job_id)}</b><span>${escapeHtml(status)} · ${Math.round((job.progress||0)*100)}% · ${job.completed??0}/${job.total??0}</span><span class="muted">${escapeHtml(job.universe?.id||job.params?.universe_id||'daily_800_stock_200_etf_v1')} · ${job.params?.workers??'—'} worker · ${escapeHtml(job.params?.recognizer||'识别器待记录')} · 交易 ${job.summary?.trade_count??'—'} · ${escapeHtml(job.strategy_version||job.params?.strategy||'策略版本待记录')} · ${escapeHtml(job.engine_version||'引擎版本待记录')}</span>${job.report_url?`<a href="${escapeHtml(job.report_url)}" target="_blank" rel="noopener">打开已保存报告</a>`:''}${job.error?`<div class="error-box">${escapeHtml(job.error)}</div>`:''}</article>`
+      return `<article class="backtest-history-row"><b>${escapeHtml(fmtTimestamp(job.created_at)||job.job_id)}</b><span>${escapeHtml(status)} · ${Math.round((job.progress||0)*100)}% · ${job.completed??0}/${job.total??0}</span><span class="muted">${escapeHtml(job.universe?.id||job.params?.universe_id||'daily_800_stock_200_etf_v1')} · ${job.params?.workers??'—'} worker · ${escapeHtml(job.params?.recognizer||'识别器待记录')} · 交易 ${job.summary?.trade_count??'—'} · ${escapeHtml(job.strategy_version||job.params?.strategy||'策略版本待记录')} · ${escapeHtml(job.engine_version||'引擎版本待记录')}</span>${job.report_url?`<a href="${escapeHtml(job.report_url)}" target="_blank" rel="noopener">打开已保存报告</a>`:''}${job.error?`<div class="error-box">${escapeHtml(job.error)}</div>`:''}</article>`
     }).join(''):'<p class="muted">尚无日线回测任务。</p>';
   }catch(error){$('dailyBacktestHistory').innerHTML=`<div class="error-box">无法读取历史回测：${escapeHtml(error.message)}</div>`}
 }

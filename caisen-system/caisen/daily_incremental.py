@@ -20,7 +20,7 @@ from .main_bottoms import (
     _minimum_neckline_test_count, _same_neckline_boundary_phase,
     _neckline_test_tolerance_at,
 )
-from .patterns import PATTERN_LABELS, _line, _at
+from .patterns import PATTERN_LABELS, _line, _at, invalidation_atr_buffer
 from .schemas import Pattern, Pivot
 
 ENGINE_VERSION = "caisen-joint-pattern-session-v10-premature-boundary-retirement"
@@ -798,14 +798,16 @@ class DailyRecognitionSession:
                 details = {item.get("code"): item.get("value") for item in pattern.evidence}
                 structure = details.get("main_structure") or {}
                 close = float(self.bars[i]["close"])
+                buf = invalidation_atr_buffer(self.atr_values, i)
                 terminal_code = None
                 terminal_value = None
                 if pattern.state == "confirmed" and pattern.neckline:
                     line_value = float(_at(pattern.neckline, i))
-                    if close < line_value:
+                    if close < line_value - buf:
                         terminal_code = "neckline_invalidation"
                         terminal_value = {"date": self.date_strings[i], "index": i,
-                                          "level": line_value, "close": close,
+                                          "level": line_value, "threshold": line_value - buf,
+                                          "atr_buffer": buf, "close": close,
                                           "reason": "close_below_instance_frozen_boundary"}
                     else:
                         targets = details.get("targets") or {}
@@ -818,10 +820,11 @@ class DailyRecognitionSession:
                                               "price": first_target}
                 elif pattern.state == "forming":
                     support = structure.get("support_lower", pattern.invalidation)
-                    if support is not None and close < float(support):
+                    if support is not None and close < float(support) - buf:
                         terminal_code = "structure_invalidation"
                         terminal_value = {"date": self.date_strings[i], "index": i,
-                                          "level": float(support), "close": close,
+                                          "level": float(support), "threshold": float(support) - buf,
+                                          "atr_buffer": buf, "close": close,
                                           "reason": "close_below_instance_structural_support"}
                     elif reason := self._triangle_window_reason(pattern, details, i, close):
                         self._remember_consumed_boundary(candidate, self._pattern_boundary_phase(pattern, i, reason))
@@ -887,7 +890,10 @@ class DailyRecognitionSession:
             cache_seq_key = (key, tuple((p.index, float(p.price), p.confirmed_at) for p in seq))
             checked_through = self._flag_floor_checked.get(cache_seq_key)
             scan_start = seq[-1].confirmed_at if checked_through is None else checked_through + 1
-            if scan_start <= i and any(self.close_values[j] < lo0 for j in range(scan_start, i + 1)):
+            if scan_start <= i and any(
+                self.close_values[j] < lo0 - invalidation_atr_buffer(self.atr_values, j)
+                for j in range(scan_start, i + 1)
+            ):
                 self.flag_candidates.pop(key, None)
                 self._flag_floor_checked.pop(cache_seq_key, None)
                 self._flag_geometry_cache.pop(cache_seq_key, None)
@@ -1266,9 +1272,11 @@ class DailyRecognitionSession:
             lifecycle = detail.get("flag_lifecycle", {}) or {}
             target = lifecycle.get("target")
             event = None
-            if float(row["close"]) < boundary:
+            buf = invalidation_atr_buffer(self.atr_values, index)
+            if float(row["close"]) < boundary - buf:
                 pattern.state = "invalidated"
                 event = {"date": date, "kind": "invalidated", "boundary": boundary,
+                         "threshold": boundary - buf, "atr_buffer": buf,
                          "close": float(row["close"])}
                 pattern.invalidation = boundary
             else:

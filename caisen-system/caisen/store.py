@@ -3,8 +3,51 @@ import hashlib
 import os
 import sqlite3
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 
 from .scan_summary import scan_summary
+
+BEIJING_TZ = timezone(timedelta(hours=8))
+
+
+def beijing_now_str() -> str:
+    return datetime.now(BEIJING_TZ).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def beijing_now_iso() -> str:
+    return datetime.now(BEIJING_TZ).isoformat()
+
+
+def _utc_iso_to_beijing(value):
+    if not isinstance(value, str):
+        return value
+    raw = value.strip()
+    if not (raw.endswith("Z") or raw.endswith("+00:00")):
+        return value
+    try:
+        dt = datetime.fromisoformat(raw[:-1] + "+00:00" if raw.endswith("Z") else raw)
+    except ValueError:
+        return value
+    return dt.astimezone(BEIJING_TZ).isoformat()
+
+
+def _utc_str_to_beijing(value):
+    if not isinstance(value, str):
+        return value
+    raw = value.strip()
+    if raw.endswith("Z") or raw.endswith("+00:00"):
+        try:
+            dt = datetime.fromisoformat(raw[:-1] + "+00:00" if raw.endswith("Z") else raw)
+            return dt.astimezone(BEIJING_TZ).strftime("%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            return value
+    if len(raw) == 19 and raw[10] == " ":
+        try:
+            dt = datetime.strptime(raw, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+            return dt.astimezone(BEIJING_TZ).strftime("%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            return value
+    return value
 
 
 class LifecycleEventConflict(ValueError):
@@ -26,8 +69,8 @@ def connect(path=None):
     db.row_factory = sqlite3.Row
     try:
         db.executescript("""
-        CREATE TABLE IF NOT EXISTS patterns(pattern_id TEXT PRIMARY KEY, payload TEXT NOT NULL, updated_at TEXT DEFAULT CURRENT_TIMESTAMP);
-        CREATE TABLE IF NOT EXISTS pattern_snapshots(pattern_id TEXT NOT NULL, data_version TEXT NOT NULL, payload TEXT NOT NULL, observed_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(pattern_id,data_version));
+        CREATE TABLE IF NOT EXISTS patterns(pattern_id TEXT PRIMARY KEY, payload TEXT NOT NULL, updated_at TEXT DEFAULT (datetime('now', '+8 hours')));
+        CREATE TABLE IF NOT EXISTS pattern_snapshots(pattern_id TEXT NOT NULL, data_version TEXT NOT NULL, payload TEXT NOT NULL, observed_at TEXT DEFAULT (datetime('now', '+8 hours')), PRIMARY KEY(pattern_id,data_version));
         CREATE TABLE IF NOT EXISTS pattern_lifecycle_events(
             analysis_batch_id TEXT NOT NULL,
             instance_id TEXT NOT NULL,
@@ -40,7 +83,7 @@ def connect(path=None):
             lifecycle_schema_version TEXT NOT NULL,
             recognition_context_json TEXT NOT NULL,
             payload_json TEXT NOT NULL,
-            recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            recorded_at TEXT NOT NULL DEFAULT (datetime('now', '+8 hours')),
             PRIMARY KEY(analysis_batch_id,instance_id,event_sequence)
         );
         CREATE INDEX IF NOT EXISTS lifecycle_events_instance_version
@@ -50,18 +93,18 @@ def connect(path=None):
             instance_id TEXT NOT NULL,
             event_sequence INTEGER NOT NULL CHECK(event_sequence > 0),
             pattern_id TEXT NOT NULL,
-            recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            recorded_at TEXT NOT NULL DEFAULT (datetime('now', '+8 hours')),
             PRIMARY KEY(analysis_batch_id,instance_id,event_sequence,pattern_id)
         );
-        CREATE TABLE IF NOT EXISTS jobs(job_id TEXT PRIMARY KEY, status TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
-        CREATE TABLE IF NOT EXISTS backtests(backtest_id TEXT PRIMARY KEY, payload TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+        CREATE TABLE IF NOT EXISTS jobs(job_id TEXT PRIMARY KEY, status TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT DEFAULT (datetime('now', '+8 hours')));
+        CREATE TABLE IF NOT EXISTS backtests(backtest_id TEXT PRIMARY KEY, payload TEXT NOT NULL, created_at TEXT DEFAULT (datetime('now', '+8 hours')));
         CREATE TABLE IF NOT EXISTS scan_runs(
             run_id TEXT PRIMARY KEY, status TEXT NOT NULL, params_json TEXT NOT NULL,
             progress REAL NOT NULL DEFAULT 0, scanned INTEGER NOT NULL DEFAULT 0,
             total INTEGER NOT NULL DEFAULT 0, inventory_json TEXT NOT NULL DEFAULT '{}',
             rule_version TEXT, app_version TEXT, error TEXT,
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            created_at TEXT NOT NULL DEFAULT (datetime('now', '+8 hours')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now', '+8 hours'))
         );
         CREATE TABLE IF NOT EXISTS scan_results(
             run_id TEXT NOT NULL REFERENCES scan_runs(run_id) ON DELETE CASCADE,
@@ -73,7 +116,7 @@ def connect(path=None):
         CREATE INDEX IF NOT EXISTS scan_results_run_code ON scan_results(run_id, code);
         CREATE INDEX IF NOT EXISTS scan_results_run_action ON scan_results(run_id, action);
         CREATE TABLE IF NOT EXISTS migration_runs(
-            migration_id TEXT PRIMARY KEY, completed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            migration_id TEXT PRIMARY KEY, completed_at TEXT NOT NULL DEFAULT (datetime('now', '+8 hours'))
         );
         """)
         legacy=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name IN ('reviews','refresh_job_items')").fetchone()
@@ -83,6 +126,60 @@ def connect(path=None):
             db.execute("DROP TABLE IF EXISTS refresh_job_items")
             db.execute("DELETE FROM jobs WHERE json_valid(payload) AND json_extract(payload,'$.job_type')='data_refresh'")
             db.execute("PRAGMA user_version=1")
+        if db.execute("PRAGMA user_version").fetchone()[0] < 2:
+            for tbl, cols in (
+                ("scan_runs", ("created_at", "updated_at")),
+                ("jobs", ("created_at",)),
+                ("backtests", ("created_at",)),
+                ("patterns", ("updated_at",)),
+                ("pattern_snapshots", ("observed_at",)),
+                ("pattern_lifecycle_events", ("recorded_at",)),
+                ("pattern_lifecycle_event_aliases", ("recorded_at",)),
+                ("migration_runs", ("completed_at",)),
+            ):
+                for col in cols:
+                    db.execute(
+                        f"UPDATE {tbl} SET {col}=datetime({col}, '+8 hours') "
+                        f"WHERE {col} IS NOT NULL AND length({col})=19"
+                    )
+            for row in db.execute("SELECT run_id, inventory_json FROM scan_runs").fetchall():
+                try:
+                    inv = json.loads(row["inventory_json"])
+                except Exception:
+                    continue
+                if isinstance(inv, dict) and inv.get("inventory_at"):
+                    shifted = _utc_iso_to_beijing(inv["inventory_at"])
+                    if shifted != inv["inventory_at"]:
+                        inv["inventory_at"] = shifted
+                        db.execute(
+                            "UPDATE scan_runs SET inventory_json=? WHERE run_id=?",
+                            (json.dumps(inv, ensure_ascii=False, allow_nan=False), row["run_id"]),
+                        )
+            for row in db.execute("SELECT job_id, payload FROM jobs").fetchall():
+                try:
+                    payload = json.loads(row["payload"])
+                except Exception:
+                    continue
+                if not isinstance(payload, dict):
+                    continue
+                changed = False
+                if payload.get("created_at"):
+                    shifted = _utc_str_to_beijing(payload["created_at"])
+                    if shifted != payload["created_at"]:
+                        payload["created_at"] = shifted
+                        changed = True
+                inv = payload.get("inventory")
+                if isinstance(inv, dict) and inv.get("inventory_at"):
+                    shifted = _utc_iso_to_beijing(inv["inventory_at"])
+                    if shifted != inv["inventory_at"]:
+                        inv["inventory_at"] = shifted
+                        changed = True
+                if changed:
+                    db.execute(
+                        "UPDATE jobs SET payload=? WHERE job_id=?",
+                        (json.dumps(payload, ensure_ascii=False, allow_nan=False), row["job_id"]),
+                    )
+            db.execute("PRAGMA user_version=2")
         yield db
         db.commit()
     finally:
@@ -109,11 +206,12 @@ def save_patterns(patterns, db=None, analysis_batch_id=None, recognition_context
         conn.execute("SAVEPOINT " + savepoint)
         try:
             _assert_existing_events_compatible(conn, lifecycle_rows)
+            now_bj = beijing_now_str()
             snapshots = [(payload["pattern_id"], payload.get("data_version", "unknown"),
-                          json.dumps(payload, ensure_ascii=False)) for payload in payloads]
-            current = [(payload["pattern_id"], json.dumps(payload, ensure_ascii=False)) for payload in payloads]
-            conn.executemany("INSERT OR IGNORE INTO pattern_snapshots(pattern_id,data_version,payload) VALUES(?,?,?)", snapshots)
-            conn.executemany("INSERT OR REPLACE INTO patterns(pattern_id,payload,updated_at) VALUES(?,?,CURRENT_TIMESTAMP)", current)
+                          json.dumps(payload, ensure_ascii=False), now_bj) for payload in payloads]
+            current = [(payload["pattern_id"], json.dumps(payload, ensure_ascii=False), now_bj) for payload in payloads]
+            conn.executemany("INSERT OR IGNORE INTO pattern_snapshots(pattern_id,data_version,payload,observed_at) VALUES(?,?,?,?)", snapshots)
+            conn.executemany("INSERT OR REPLACE INTO patterns(pattern_id,payload,updated_at) VALUES(?,?,?)", current)
             _append_lifecycle_events(conn, lifecycle_rows)
         except Exception:
             conn.execute("ROLLBACK TO SAVEPOINT " + savepoint)
@@ -274,11 +372,12 @@ def _append_lifecycle_events(conn, rows):
               "lifecycle_schema_version", "recognition_context_json", "payload_json")
     if not rows:
         return
-    placeholders = ",".join("?" for _ in fields)
-    columns = ",".join(fields)
+    now_bj = beijing_now_str()
+    placeholders = ",".join("?" for _ in fields) + ",?"
+    columns = ",".join(fields) + ",recorded_at"
     statement = "INSERT OR IGNORE INTO pattern_lifecycle_events (%s) VALUES (%s)" % (columns, placeholders)
     for row in rows:
-        conn.execute(statement, tuple(row[field] for field in fields))
+        conn.execute(statement, tuple(row[field] for field in fields) + (now_bj,))
         existing = _fetchone_dict(conn,
             "SELECT data_version,boundary_version_id,event_date,event_kind,"
             "lifecycle_schema_version,recognition_context_json,payload_json "
@@ -292,9 +391,9 @@ def _append_lifecycle_events(conn, rows):
             raise LifecycleEventConflict("lifecycle event changed while being appended")
         conn.execute(
             "INSERT OR IGNORE INTO pattern_lifecycle_event_aliases "
-            "(analysis_batch_id,instance_id,event_sequence,pattern_id) VALUES(?,?,?,?)",
+            "(analysis_batch_id,instance_id,event_sequence,pattern_id,recorded_at) VALUES(?,?,?,?,?)",
             (row["analysis_batch_id"], row["instance_id"], row["event_sequence"],
-             row["pattern_id"]))
+             row["pattern_id"], now_bj))
 
 
 def get_lifecycle_events(analysis_batch_id=None, instance_id=None, data_version=None, db=None):
@@ -374,11 +473,12 @@ class _yield:
 
 
 def create_scan_run(run_id, params, total=0, rule_version=None, app_version=None):
+    now_bj = beijing_now_str()
     with connect() as db:
         db.execute(
-            "INSERT INTO scan_runs(run_id,status,params_json,total,rule_version,app_version) VALUES(?,?,?,?,?,?)",
+            "INSERT INTO scan_runs(run_id,status,params_json,total,rule_version,app_version,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",
             (run_id, "queued", json.dumps(params, ensure_ascii=False, allow_nan=False),
-             int(total), rule_version, app_version),
+             int(total), rule_version, app_version, now_bj, now_bj),
         )
 
 
@@ -398,8 +498,8 @@ def update_scan_run(run_id, **fields):
     assignments = ",".join(f"{key}=?" for key in values)
     with connect() as db:
         db.execute(
-            f"UPDATE scan_runs SET {assignments},updated_at=CURRENT_TIMESTAMP WHERE run_id=?",
-            (*values.values(), run_id),
+            f"UPDATE scan_runs SET {assignments},updated_at=? WHERE run_id=?",
+            (*values.values(), beijing_now_str(), run_id),
         )
 
 
@@ -528,7 +628,7 @@ def import_legacy_scan_jobs():
             for ordinal, result in results:
                 _save_scan_result(db, row["job_id"], ordinal, result)
             imported += 1
-        db.execute("INSERT INTO migration_runs(migration_id) VALUES(?)", (migration_id,))
+        db.execute("INSERT INTO migration_runs(migration_id,completed_at) VALUES(?,?)", (migration_id, beijing_now_str()))
     return imported
 
 
@@ -538,8 +638,9 @@ def interrupt_active_scan_runs():
             "SELECT run_id FROM scan_runs WHERE status IN ('queued','running')"
         ).fetchall()]
         cursor = db.execute(
-            "UPDATE scan_runs SET status='interrupted',error='服务重启时任务仍在运行，未自动续跑',updated_at=CURRENT_TIMESTAMP "
-            "WHERE status IN ('queued','running')"
+            "UPDATE scan_runs SET status='interrupted',error='服务重启时任务仍在运行，未自动续跑',updated_at=? "
+            "WHERE status IN ('queued','running')",
+            (beijing_now_str(),),
         )
         for run_id in run_ids:
             legacy = db.execute("SELECT payload FROM jobs WHERE job_id=?", (run_id,)).fetchone()

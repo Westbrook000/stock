@@ -216,4 +216,23 @@ for(const first of [0,3500]){
  const floorW=geomW.boundaries.find(b=>b.name==='水平支撑底');
  assert.equal(floorW.points.at(-1).index,springBars.length-1);
  assert.deepEqual(geomW.markers.map(m=>m.name),['跌破起始','破底最低']);
+
+ const springConfirmedLifecycle={
+  ...springConfirmed,
+  evidence:[
+   ...springConfirmed.evidence,
+   {code:'joint_lifecycle',value:{
+    state_at:'confirmed',
+    canonical_confirmation_date:springBars[42].date,
+    boundary:{slope:0,intercept:10.01},
+    events:[]
+   }}
+  ]
+ };
+ const geomLc=patternGeometry({_bars:springBars},springConfirmedLifecycle);
+ assert.deepEqual(geomLc.anchors.map(a=>a.name),['支撑触点1','支撑触点2']);
+ assert(geomLc.boundaries.some(b=>b.name==='水平支撑底'),'Support Spring with joint_lifecycle must keep 水平支撑底');
+ assert(!geomLc.boundaries.some(b=>b.name==='已验证压力区间'||b.name==='冻结颈线延伸'),'Support Spring must not render neckline resistance');
+ assert.deepEqual(geomLc.markers.map(m=>m.name),['跌破起始','破底最低','收盘收回']);
+ assert(geomLc.last>=42,'Support Spring chart window must include reclaim bar');
 }

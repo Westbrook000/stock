@@ -5,9 +5,8 @@ import json
 import math
 import os
 import re
-from datetime import date, timedelta
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -626,7 +625,7 @@ def audit_market_inventory(root: str | Path = ".") -> dict:
             "warnings": list(result.warnings),
         })
     return {
-        "inventory_at": datetime.now(timezone.utc).isoformat(),
+        "inventory_at": datetime.now(timezone(timedelta(hours=8))).isoformat(),
         "discovered": len(instruments),
         "stock_count": sum(item.kind == "stock" for item in instruments),
         "etf_count": sum(item.kind == "etf" for item in instruments),

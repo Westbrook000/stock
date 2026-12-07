@@ -1,4 +1,5 @@
 import hashlib
+import math
 from functools import lru_cache
 from typing import List, Optional
 
@@ -10,6 +11,19 @@ from .indicators import atr, volume_ratio
 from .pivots import detect_pivots
 from .schemas import Pattern
 from .rules.catalog import load_rule_catalog
+
+INVALIDATION_ATR_MULTIPLE = 0.5
+
+
+def invalidation_atr_buffer(atr_values, index: int) -> float:
+    """Return causal 0.5 * ATR14 buffer using previous completed bar's ATR when available."""
+    n = len(atr_values)
+    val = None
+    if index > 0 and index - 1 < n and math.isfinite(atr_values[index - 1]):
+        val = float(atr_values[index - 1])
+    elif 0 <= index < n and math.isfinite(atr_values[index]):
+        val = float(atr_values[index])
+    return INVALIDATION_ATR_MULTIPLE * val if val is not None and val > 0.0 else 0.0
 
 
 BOOK_PATTERNS = {

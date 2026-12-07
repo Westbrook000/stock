@@ -74,3 +74,62 @@ def test_offline_migration_refuses_active_source_and_existing_target(tmp_path, m
     assert source.read_bytes() == before
     with pytest.raises(FileExistsError):
         migrate(source, target)
+
+
+def test_store_uses_beijing_time_and_migrates_legacy_utc_once(tmp_path, monkeypatch):
+    import json
+    import sqlite3
+    from datetime import datetime
+    from caisen.store import BEIJING_TZ, get_scan_run, update_scan_run
+
+    db_file = tmp_path / "tz.sqlite3"
+    monkeypatch.setenv("CAISEN_DB", str(db_file))
+
+    # 1) New scan_runs store Beijing Time (not UTC)
+    create_scan_run("bj_run", {}, total=1)
+    update_scan_run("bj_run", status="completed", scanned=1)
+    run = get_scan_run("bj_run")
+    bj_now = datetime.now(BEIJING_TZ).replace(tzinfo=None)
+    created_dt = datetime.strptime(run["created_at"], "%Y-%m-%d %H:%M:%S")
+    assert abs((bj_now - created_dt).total_seconds()) < 10
+
+    # 2) Legacy user_version=1 DB with UTC timestamps migrates +8h exactly once
+    legacy_db = tmp_path / "legacy_utc.sqlite3"
+    with sqlite3.connect(legacy_db) as raw:
+        raw.executescript("""
+            CREATE TABLE scan_runs(
+                run_id TEXT PRIMARY KEY, status TEXT NOT NULL, params_json TEXT NOT NULL,
+                progress REAL NOT NULL DEFAULT 0, scanned INTEGER NOT NULL DEFAULT 0,
+                total INTEGER NOT NULL DEFAULT 0, inventory_json TEXT NOT NULL DEFAULT '{}',
+                rule_version TEXT, app_version TEXT, error TEXT,
+                created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+            );
+            CREATE TABLE jobs(job_id TEXT PRIMARY KEY, status TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT);
+            PRAGMA user_version=1;
+        """)
+        raw.execute(
+            "INSERT INTO scan_runs(run_id,status,params_json,progress,scanned,total,inventory_json,created_at,updated_at) "
+            "VALUES('r1','completed','{}',1.0,1,1,?,'2026-12-06 15:07:36','2026-12-06 15:15:00')",
+            (json.dumps({"inventory_at": "2026-12-06T15:15:00+00:00"}),),
+        )
+        raw.execute(
+            "INSERT INTO jobs(job_id,status,payload,created_at) VALUES('j1','completed',?,'2026-12-06 15:07:36')",
+            (json.dumps({"created_at": "2026-12-06T15:07:36+00:00", "inventory": {"inventory_at": "2026-12-06T15:15:00+00:00"}}),),
+        )
+
+    monkeypatch.setenv("CAISEN_DB", str(legacy_db))
+    migrated = get_scan_run("r1")
+    assert migrated["created_at"] == "2026-12-06 23:07:36"
+    assert migrated["updated_at"] == "2026-12-06 23:15:00"
+    assert migrated["inventory"]["inventory_at"] == "2026-12-06T23:15:00+08:00"
+
+    # Reconnecting must NOT shift a second time
+    again = get_scan_run("r1")
+    assert again["created_at"] == "2026-12-06 23:07:36"
+    with connect() as db:
+        j_row = db.execute("SELECT created_at, payload FROM jobs WHERE job_id='j1'").fetchone()
+        assert j_row["created_at"] == "2026-12-06 23:07:36"
+        j_payload = json.loads(j_row["payload"])
+        assert j_payload["created_at"] == "2026-12-06 23:07:36"
+        assert j_payload["inventory"]["inventory_at"] == "2026-12-06T23:15:00+08:00"
+

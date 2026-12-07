@@ -32,7 +32,7 @@ from .fixed_backtest import (STRATEGY_VERSION as FIXED_STRATEGY_VERSION,
 from .plans import BUY_CANDIDATE_PATTERN_TYPES, build_trade_plan
 from .research_config import production_default_recognition_config, recognition_experiment
 from .structure_boundary import JOINT_LIFECYCLE_SCHEMA_VERSION
-from .store import (connect, create_scan_run, get_scan_run, interrupt_active_scan_runs,
+from .store import (beijing_now_iso, beijing_now_str, connect, create_scan_run, get_scan_run, interrupt_active_scan_runs,
                     import_legacy_scan_jobs, list_scan_runs, query_scan_results, rank_saved_scan_results,
                     save_scan_result, scan_result_count, update_scan_run)
 from .scan_summary import scan_summary
@@ -121,9 +121,9 @@ def _stop_scan_executors():
 
 def _persist_job(job_id,payload):
     with connect() as db:
-        db.execute("INSERT INTO jobs(job_id,status,payload) VALUES(?,?,?) "
+        db.execute("INSERT INTO jobs(job_id,status,payload,created_at) VALUES(?,?,?,?) "
                    "ON CONFLICT(job_id) DO UPDATE SET status=excluded.status,payload=excluded.payload",
-                   (job_id,payload.get("status","unknown"),json.dumps(payload,ensure_ascii=False,allow_nan=False)))
+                   (job_id,payload.get("status","unknown"),json.dumps(payload,ensure_ascii=False,allow_nan=False),beijing_now_str()))
 
 
 def _load_job_payload(job_id):
@@ -688,7 +688,7 @@ def _scan_worker(job_id, params, root=None, executor_factory=None, analysis_fn=N
                        "result_count":len(records),
                        "rule_version":RULE_VERSION,
                        "versions":params.get("versions", _scan_version_metadata()),
-                       "inventory":{"inventory_at":datetime.now(timezone.utc).isoformat(),
+                       "inventory":{"inventory_at":beijing_now_iso(),
                                     "stock_count":sum(item.kind=="stock" for item in instruments),
                                     "etf_count":sum(item.kind=="etf" for item in instruments),"source":"local_csv",
                                     "requested_window":{"from":params.get("date_from"),"to":params.get("date_to")},
@@ -959,7 +959,7 @@ def start_daily_backtest(params: dict):
          "versions":effective["versions"],
          "recognition_rules":effective["recognition_rules"],
          "trading_rules":effective["trading_rules"],
-         "created_at":datetime.now(timezone.utc).isoformat()}
+         "created_at":beijing_now_str()}
     _daily_backtest_jobs[job_id]=job
     _persist_job(job_id,job)
     threading.Thread(target=_daily_backtest_worker,args=(job_id,normalized),daemon=True).start()

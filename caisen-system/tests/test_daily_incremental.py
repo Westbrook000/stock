@@ -813,12 +813,12 @@ def test_confirmed_instance_invalidates_on_its_own_frozen_neckline_and_stays_ter
         {"date": pd.Timestamp("2025-01-01"), "open": 10.6, "high": 10.8,
          "low": 10.4, "close": 10.6, "volume": 100},
         {"date": pd.Timestamp("2025-01-02"), "open": 10.5, "high": 10.6,
-         "low": 10.2, "close": 10.4, "volume": 100},
+         "low": 10.3, "close": 10.45, "volume": 100},
     ]
     session.date_strings = ["2025-01-01", "2025-01-02"]
-    session.low_values = [10.4, 10.2]
+    session.low_values = [10.4, 10.3]
     session.high_values = [10.8, 10.6]
-    session.close_values = [10.6, 10.4]
+    session.close_values = [10.6, 10.45]
     session.atr_values = [0.2, 0.2]
     points = (Pivot(0, "2025-01-01", 10.0, "low", 0, "2025-01-01", "2ATR|5%"),
               Pivot(1, "2025-01-02", 10.1, "low", 1, "2025-01-02", "2ATR|5%"))
@@ -833,6 +833,19 @@ def test_confirmed_instance_invalidates_on_its_own_frozen_neckline_and_stays_ter
     session.active[key] = {"family": "w_bottom", "scale": "2atr_5pct",
                            "sequence": points, "pattern": pattern, "structure_known_at": 0}
 
+    # 10.45 is within 0.5 * 0.2 = 0.10 below 10.5 -> stays confirmed
+    session._maintain_candidates()
+    assert key in session.active
+    assert pattern.state == "confirmed"
+
+    # Bar 2 closes at 10.35 < 10.5 - 0.10 -> invalidates
+    session.bars.append({"date": pd.Timestamp("2025-01-03"), "open": 10.4, "high": 10.5,
+                         "low": 10.2, "close": 10.35, "volume": 100})
+    session.date_strings.append("2025-01-03")
+    session.low_values.append(10.2)
+    session.high_values.append(10.5)
+    session.close_values.append(10.35)
+    session.atr_values.append(0.2)
     session._maintain_candidates()
 
     assert key not in session.active
@@ -840,7 +853,7 @@ def test_confirmed_instance_invalidates_on_its_own_frozen_neckline_and_stays_ter
                    if pattern.pattern_id == "instance")
     assert current.state == "invalidated"
     detail = {item["code"]: item["value"] for item in current.evidence}
-    assert detail["neckline_invalidation"]["date"] == "2025-01-02"
+    assert detail["neckline_invalidation"]["date"] == "2025-01-03"
     assert detail["neckline_invalidation"]["level"] == 10.5
     assert detail["joint_lifecycle"]["events"][-1]["kind"] == "invalidated"
 

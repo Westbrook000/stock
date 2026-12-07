@@ -28,21 +28,27 @@
     const values=Object.fromEntries(evidence.map(e=>[e.code,e.value]));
     const lifecycle=values.joint_lifecycle||null;
     const markers=[];
-    if(!lifecycle){
-      const confirmation=evidence.find(e=>e.code==='close_confirmation')?.value;
-      const ci=pattern.confirmation_date?byDate.get(pattern.confirmation_date):undefined;
-      if(isSupportSpring&&values.spring_reclaim){
+    if(isSupportSpring){
+      if(values.spring_reclaim){
         const sr=values.spring_reclaim;
         const startIdx=byDate.get(sr.breakdown_start_date),lowIdx=byDate.get(sr.breakdown_min_low_date),recIdx=byDate.get(sr.reclaim_date);
         if(startIdx!==undefined&&bars[startIdx])markers.push({index:startIdx,price:bars[startIdx].close,name:'跌破起始'});
         if(lowIdx!==undefined&&bars[lowIdx])markers.push({index:lowIdx,price:Number(sr.breakdown_min_low??bars[lowIdx].low),name:'破底最低'});
         if(recIdx!==undefined&&bars[recIdx])markers.push({index:recIdx,price:Number(sr.reclaim_close??bars[recIdx].close),name:'收盘收回'});
-      }else if(isSupportSpring&&values.spring_breakdown){
+      }else if(values.spring_breakdown){
         const sb=values.spring_breakdown;
         const startIdx=byDate.get(sb.breakdown_start_date),lowIdx=byDate.get(sb.breakdown_min_low_date);
         if(startIdx!==undefined&&bars[startIdx])markers.push({index:startIdx,price:bars[startIdx].close,name:'跌破起始'});
         if(lowIdx!==undefined&&bars[lowIdx])markers.push({index:lowIdx,price:Number(sb.breakdown_min_low??bars[lowIdx].low),name:'破底最低'});
-      }else if(ci!==undefined&&confirmation!==false){
+      }
+      if(pattern.state==='invalidated'&&values.structure_invalidation){
+        const invIdx=indexOf(values.structure_invalidation);
+        if(invIdx!==undefined&&bars[invIdx])markers.push({index:invIdx,price:Number(values.structure_invalidation.price??values.structure_invalidation.level??bars[invIdx].close),name:'结构失效'});
+      }
+    }else if(!lifecycle){
+      const confirmation=evidence.find(e=>e.code==='close_confirmation')?.value;
+      const ci=pattern.confirmation_date?byDate.get(pattern.confirmation_date):undefined;
+      if(ci!==undefined&&confirmation!==false){
         markers.push({index:ci,price:bars[ci].close,name:'价格确认'});
       }
       const terminalNames={target_reached:'目标已达',structure_invalidation:'结构失效',neckline_invalidation:'颈线失效',neckline_projection_invalidation:'颈线失效',followthrough_confirmed:'后续边界确认'};
@@ -60,7 +66,7 @@
       const value=evidence.find(e=>e.code==='data_discontinuity')?.value,index=indexOf(value);
       if(index!==undefined&&bars[index])markers.push({index,price:Number(value.level??bars[index].close),name:'行情分段结束'});
     }
-    if(lifecycle){
+    if(lifecycle&&!isSupportSpring){
       const lifecycleDates=[
         [lifecycle.line_known_at,'边界已知'],
         [lifecycle.instance_discovered_at||lifecycle.paired_at,
@@ -108,7 +114,7 @@
     const selection=values.neckline_selection,mainStructure=values.main_structure||{};
     const instanceBoundary=lifecycle?.boundary;
     const selectedLine=lifecycle?instanceBoundary:selection?.selected_line;
-    if(selectedLine){
+    if(selectedLine&&!isSupportSpring){
       const line=selectedLine;
       const startIndex=byDate.get(selection?.effective_start_date)??(Number.isInteger(selection?.coverage?.start_index)?selection.coverage.start_index+offset:start);
       const coverageEndDate=selection?.coverage?.end_date||selection?.independent_tests?.[0]?.coverage_end_date;

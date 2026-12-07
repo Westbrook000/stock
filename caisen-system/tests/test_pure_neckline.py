@@ -658,7 +658,8 @@ def test_pure_neckline_v6_max_touch_config_and_distinct_cache_keys():
     assert resolve_named_experiment("pure_neckline_bottom_v6_max_touch") == v6
     assert resolve_named_experiment("pure_neckline_bottom_v6") == v6
     prod = production_default_recognition_config()
-    assert prod == resolve_named_experiment("pure_neckline_bottom_v6_support_spring_reclaim_075atr")
+    assert prod == resolve_named_experiment("pure_neckline_bottom_v7_support_spring")
+    assert resolve_named_experiment("v7") == prod
     assert prod.pure_neckline_mode is True
     assert len({x.cache_key() for x in (base, v1, v2, v3, v4, v5a, v5b, v6)}) == 8
 

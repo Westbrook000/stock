@@ -20,6 +20,7 @@ from ._accel import (
     solve_high_tip_cutting_plane,
 )
 from .indicators import volume_ratio
+from .patterns import invalidation_atr_buffer
 from .main_bottoms import (
     MAIN_RULES,
     _line_coverage_prefixes,
@@ -1639,19 +1640,37 @@ class PureNecklineTracker:
         close_val = float(session.close_values[current_index])
         high_val = float(session.high_values[current_index])
         date_str = session.date_strings[current_index]
+        buf = invalidation_atr_buffer(session.atr_values, current_index)
         for pattern in self.confirmed_patterns:
             if pattern.state != "confirmed" or current_index <= int(pattern.confirmed_at or -1):
                 continue
             line = pattern.neckline
-            if line and close_val < _at(line, current_index):
-                pattern.state = "invalidated"
-                pattern.last_observed_date = date_str
-                for item in pattern.evidence:
-                    if item.get("code") == "main_structure":
-                        item["value"]["terminal_state"] = "invalidated"
-                        item["value"]["structure_end_date"] = date_str
-                        break
-            elif pattern.targets and high_val >= float(pattern.targets[0]):
+            if line:
+                line_val = float(_at(line, current_index))
+                if close_val < line_val - buf:
+                    pattern.state = "invalidated"
+                    pattern.last_observed_date = date_str
+                    inv_value = {
+                        "date": date_str,
+                        "index": int(current_index),
+                        "level": line_val,
+                        "threshold": line_val - buf,
+                        "atr_buffer": buf,
+                        "close": close_val,
+                        "reason": "close_below_instance_frozen_boundary",
+                    }
+                    inv_ev = next((item for item in pattern.evidence if item.get("code") == "neckline_invalidation"), None)
+                    if inv_ev is None:
+                        pattern.evidence.append({"code": "neckline_invalidation", "value": inv_value})
+                    else:
+                        inv_ev["value"] = inv_value
+                    for item in pattern.evidence:
+                        if item.get("code") == "main_structure":
+                            item["value"]["terminal_state"] = "invalidated"
+                            item["value"]["structure_end_date"] = date_str
+                            break
+                    continue
+            if pattern.targets and high_val >= float(pattern.targets[0]):
                 pattern.state = "target_reached"
                 pattern.last_observed_date = date_str
                 for item in pattern.evidence:

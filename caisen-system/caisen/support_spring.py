@@ -74,6 +74,7 @@ class SupportSpringTracker:
         self.min_pre_drawdown = float(config.support_spring_min_pre_drawdown)
         self.pre_drawdown_years = int(config.support_spring_pre_drawdown_years)
         self.reclaim_buffer_atr = float(getattr(config, "support_spring_reclaim_buffer_atr", 0.0))
+        self.allow_drawdown_only = bool(getattr(config, "support_spring_allow_drawdown_only", True))
 
         self.prefix_min_low = np.inf
         self.prefix_max_high = -np.inf
@@ -451,7 +452,12 @@ class SupportSpringTracker:
         drawdown_pass = bool(
             pre_drawdown is not None and pre_drawdown >= self.min_pre_drawdown - 1e-12
         )
-        passed = True if not self.enforce_low_position else (position_pass or drawdown_pass)
+        if not self.enforce_low_position:
+            passed = True
+        elif self.allow_drawdown_only:
+            passed = position_pass or drawdown_pass
+        else:
+            passed = position_pass
         return {
             "passed": passed,
             "position_pass": position_pass,

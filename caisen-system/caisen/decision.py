@@ -111,6 +111,9 @@ def _watch_candidates(patterns_by_timeframe, prices, qualities, bars, contexts):
                 known = flag.get("known_at")
                 if flag.get("buffered_crossing_consumed_at"):
                     continue
+            elif family == "triangle_top":
+                geom = _evidence_value(pattern, "triangle_geometry") or {}
+                known = geom.get("known_at")
             elif family == "support_spring":
                 breakdown = _evidence_value(pattern, "spring_breakdown") or {}
                 if not isinstance(breakdown, dict) or breakdown.get("in_breakdown") is not True:

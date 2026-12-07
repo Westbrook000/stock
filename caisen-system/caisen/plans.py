@@ -8,7 +8,7 @@ from .fixed_backtest import (STOP_FRACTION, STRATEGY_VERSION, SUPPORT_SPRING_TAR
 
 BUY_CANDIDATE_PATTERN_TYPES = frozenset({
     'w_bottom', 'inverse_head_shoulders', 'triangle_bottom', 'pure_neckline_bottom', 'bull_flag',
-    'support_spring',
+    'support_spring', 'triangle_top',
 })
 
 

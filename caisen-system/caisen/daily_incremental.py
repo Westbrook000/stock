@@ -104,7 +104,12 @@ class DailyRecognitionSession:
             and self.recognition_config is not None
             and getattr(self.recognition_config, "bull_flag_v2_mode", False)
         )
-        if self.bull_flag_v2_mode:
+        self.triangle_top_mode = bool(
+            not self.only_support_spring
+            and self.recognition_config is not None
+            and getattr(self.recognition_config, "triangle_top_mode", False)
+        )
+        if self.bull_flag_v2_mode or self.triangle_top_mode:
             from .pole_patterns import PolePatternTracker
             self.pole_pattern_tracker = PolePatternTracker(
                 self.code, self.kind, self.timeframe, self.tick_size,
@@ -2093,6 +2098,7 @@ class DailyRecognitionSession:
             "triangle_bottom": 1,
             "support_spring": 0,
             "bull_flag": -1,
+            "triangle_top": -1,
         }
         detail = {item["code"]: item["value"] for item in pattern.evidence}
         tests = detail.get("neckline_tests", [])
@@ -2156,7 +2162,7 @@ class DailyRecognitionSession:
         # Terminal parents must release their nested-structure suppression.
         active = [p for p in patterns if p.state in {"forming", "confirmed"}]
         for child in active:
-            if child.pattern_type == "support_spring":
+            if child.pattern_type in {"support_spring", "triangle_top"}:
                 continue
             child_points = child.key_points
             child_dates = [pd.Timestamp(value) for key, value in child_points.items()
@@ -2544,6 +2550,8 @@ def recognize_daily_history(bars, code, kind, trade_start=None, progress_callbac
             remember_pattern(deepcopy(pattern))
     if session.pole_pattern_tracker is not None:
         for pattern in session.pole_pattern_tracker.confirmed_patterns:
+            remember_pattern(deepcopy(pattern))
+        for pattern in session.pole_pattern_tracker.confirmed_triangle_patterns:
             remember_pattern(deepcopy(pattern))
         for pattern in session.pole_pattern_tracker.invalidated_patterns:
             remember_pattern(deepcopy(pattern))

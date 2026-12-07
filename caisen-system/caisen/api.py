@@ -192,7 +192,7 @@ def _main_selection(pattern):
     return next((item.get("value") for item in evidence if item.get("code")=="main_selection"
                  and isinstance(item.get("value"),dict)),{})
 
-_STANDALONE_NEW_PATH_TYPES = frozenset({"bull_flag", "support_spring"})
+_STANDALONE_NEW_PATH_TYPES = frozenset({"bull_flag", "support_spring", "triangle_top"})
 
 
 def _decision_patterns_by_timeframe(patterns_by_timeframe):

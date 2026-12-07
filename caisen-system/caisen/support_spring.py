@@ -274,6 +274,15 @@ class SupportSpringTracker:
         """Minimum required breakdown price drop below `floor`."""
         return max(2.0 * self.tick_size, 0.5 * atr_at_low, self.min_breakdown_depth * floor)
 
+    def _base_duration_status(self, cand: dict, ref_date: str) -> tuple[int, str]:
+        """Return (calendar_days, status) from first touch to `ref_date`."""
+        days = _days_between_str(cand["first_pivot"].date, ref_date)
+        if self.max_base_duration_days > 0 and days > self.max_base_duration_days:
+            return days, "too_long"
+        if self.min_base_duration_days > 0 and days < self.min_base_duration_days:
+            return days, "too_short"
+        return days, "ok"
+
     def _tol_from_atr(self, atr_val: float, ratio: float) -> float:
         """Convert an ATR ratio to price tolerance, enforcing tick minimum when ratio > 0."""
         if ratio <= 0.0:
@@ -560,11 +569,11 @@ class SupportSpringTracker:
             floor = float(cand["floor"])
             if cand["phase"] == "forming":
                 if close_curr < floor:
-                    base_duration = _days_between_str(cand["first_pivot"].date, current_date)
-                    if self.max_base_duration_days > 0 and base_duration > self.max_base_duration_days:
+                    _, dur_status = self._base_duration_status(cand, current_date)
+                    if dur_status == "too_long":
                         self._remember_consumed(cand, current_index, "base_duration_exceeded")
                         continue
-                    if self.min_base_duration_days > 0 and base_duration < self.min_base_duration_days:
+                    if dur_status == "too_short":
                         retained.append(cand)
                         continue
                     last_touch_age = _days_between_str(cand["last_pivot"].date, current_date)
@@ -630,13 +639,13 @@ class SupportSpringTracker:
                 if self.max_last_touch_age_days > 0 and last_touch_age > self.max_last_touch_age_days:
                     self._remember_consumed(cand, current_index, "last_touch_too_old")
                     continue
-                base_duration = _days_between_str(
-                    cand["first_pivot"].date, cand["breakdown_start_date"]
+                base_duration, dur_status = self._base_duration_status(
+                    cand, cand["breakdown_start_date"]
                 )
-                if self.max_base_duration_days > 0 and base_duration > self.max_base_duration_days:
+                if dur_status == "too_long":
                     self._remember_consumed(cand, current_index, "base_duration_exceeded")
                     continue
-                if self.min_base_duration_days > 0 and base_duration < self.min_base_duration_days:
+                if dur_status == "too_short":
                     retained.append(cand)
                     continue
 
@@ -779,12 +788,10 @@ class SupportSpringTracker:
             )
             if self.max_last_touch_age_days > 0 and last_touch_age > self.max_last_touch_age_days:
                 continue
-            base_duration = _days_between_str(
-                cand["first_pivot"].date, cand["breakdown_start_date"]
+            base_duration, dur_status = self._base_duration_status(
+                cand, cand["breakdown_start_date"]
             )
-            if self.max_base_duration_days > 0 and base_duration > self.max_base_duration_days:
-                continue
-            if self.min_base_duration_days > 0 and base_duration < self.min_base_duration_days:
+            if dur_status != "ok":
                 continue
             low_pos_info = self._passes_low_position(
                 session, floor, cand["first_pivot"].date, current_index

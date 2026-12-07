@@ -13,6 +13,12 @@ from dataclasses import dataclass, replace
 from typing import FrozenSet, Optional
 
 
+_BASE_DURATION_FIELDS = (
+    ("support_spring_min_base_duration_days", "support_spring_max_base_duration_days", "min_base_duration_days", "max_base_duration_days"),
+    ("support_spring_min_base_duration_weekly_days", "support_spring_max_base_duration_weekly_days", "min_base_duration_weekly_days", "max_base_duration_weekly_days"),
+)
+
+
 @dataclass(frozen=True)
 class RecognitionExperimentConfig:
     experiment_id: str
@@ -184,26 +190,15 @@ class RecognitionExperimentConfig:
             raise ValueError("support_spring_touch_body_tol_atr must be >= 0.0")
         if not 0.0 <= float(self.support_spring_min_breakdown_depth) <= float(self.support_spring_max_breakdown_depth):
             raise ValueError("support_spring_min_breakdown_depth must be in [0, support_spring_max_breakdown_depth]")
-        for dur_name in (
-            "support_spring_min_base_duration_days",
-            "support_spring_max_base_duration_days",
-            "support_spring_min_base_duration_weekly_days",
-            "support_spring_max_base_duration_weekly_days",
-        ):
-            if int(getattr(self, dur_name)) < 0:
-                raise ValueError(f"{dur_name} must be >= 0")
-        if (
-            int(self.support_spring_min_base_duration_days) > 0
-            and int(self.support_spring_max_base_duration_days) > 0
-            and int(self.support_spring_min_base_duration_days) > int(self.support_spring_max_base_duration_days)
-        ):
-            raise ValueError("support_spring_min_base_duration_days must be <= max")
-        if (
-            int(self.support_spring_min_base_duration_weekly_days) > 0
-            and int(self.support_spring_max_base_duration_weekly_days) > 0
-            and int(self.support_spring_min_base_duration_weekly_days) > int(self.support_spring_max_base_duration_weekly_days)
-        ):
-            raise ValueError("support_spring_min_base_duration_weekly_days must be <= max")
+        for min_field, max_field, _, _ in _BASE_DURATION_FIELDS:
+            min_val = int(getattr(self, min_field))
+            max_val = int(getattr(self, max_field))
+            if min_val < 0:
+                raise ValueError(f"{min_field} must be >= 0")
+            if max_val < 0:
+                raise ValueError(f"{max_field} must be >= 0")
+            if min_val > 0 and max_val > 0 and min_val > max_val:
+                raise ValueError(f"{min_field} must be <= {max_field}")
 
     def cache_key(self):
         base = (
@@ -333,15 +328,11 @@ class RecognitionExperimentConfig:
                     "support_spring_min_breakdown_depth",
                     float(self.support_spring_min_breakdown_depth),
                 )
-            for dur_name in (
-                "support_spring_min_base_duration_days",
-                "support_spring_max_base_duration_days",
-                "support_spring_min_base_duration_weekly_days",
-                "support_spring_max_base_duration_weekly_days",
-            ):
-                dur_val = int(getattr(self, dur_name))
-                if dur_val > 0:
-                    key = key + (dur_name, dur_val)
+            for min_field, max_field, _, _ in _BASE_DURATION_FIELDS:
+                for dur_name in (min_field, max_field):
+                    dur_val = int(getattr(self, dur_name))
+                    if dur_val > 0:
+                        key = key + (dur_name, dur_val)
         return key
 
 
@@ -743,15 +734,11 @@ def recognition_context_snapshot():
             payload["support_spring_params"]["touch_body_tol_atr"] = float(config.support_spring_touch_body_tol_atr)
         if float(config.support_spring_min_breakdown_depth) > 0.0:
             payload["support_spring_params"]["min_breakdown_depth"] = float(config.support_spring_min_breakdown_depth)
-        for field_name, payload_key in (
-            ("support_spring_min_base_duration_days", "min_base_duration_days"),
-            ("support_spring_max_base_duration_days", "max_base_duration_days"),
-            ("support_spring_min_base_duration_weekly_days", "min_base_duration_weekly_days"),
-            ("support_spring_max_base_duration_weekly_days", "max_base_duration_weekly_days"),
-        ):
-            dur_val = int(getattr(config, field_name))
-            if dur_val > 0:
-                payload["support_spring_params"][payload_key] = dur_val
+        for min_field, max_field, min_key, max_key in _BASE_DURATION_FIELDS:
+            for field_name, payload_key in ((min_field, min_key), (max_field, max_key)):
+                dur_val = int(getattr(config, field_name))
+                if dur_val > 0:
+                    payload["support_spring_params"][payload_key] = dur_val
     return {"recognition_experiment": payload}
 
 

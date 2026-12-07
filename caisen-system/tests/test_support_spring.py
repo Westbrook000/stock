@@ -624,7 +624,7 @@ def test_support_spring_strict_corridor_requires_every_touch_on_candle():
                 floor_ev = next(e["value"] for e in pat.evidence if e.get("code") == "support_floor")
                 floor = float(floor_ev["floor"])
                 assert all(float(t["low"]) <= floor + 1e-12 for t in floor_ev["touches"]), (
-                    f"{cfg.experiment_id} {pat.pattern_id} had hovering touch: floor={floor}, touches={floor_ev['touches']}"
+                    f"{cfg.experiment_id} {pat.pattern_id} had uncontacted touch: floor={floor}, touches={floor_ev['touches']}"
                 )
 
 
@@ -723,3 +723,25 @@ def test_support_spring_base_duration_bounds_daily_weekly_and_causality():
     assert len(res_ok) == 1
     assert res_short == []
     assert res_long == []
+
+    # 3. Real-symbol (510680) P0 gate invariants under both 2% and 3% ablation configs
+    csv_path = Path(__file__).parents[2] / "data" / "etfs" / "510680.csv"
+    if csv_path.exists():
+        from caisen.market import aggregate_weekly, default_china_calendar
+        daily = pd.read_csv(csv_path, parse_dates=["date"])
+        weekly = aggregate_weekly(daily, calendar=default_china_calendar())
+        for name in ("v7_spring_only_p0_depth2", "v7_spring_only_p0_depth3"):
+            cfg = resolve_named_experiment(name)
+            with recognition_experiment(cfg):
+                for res, min_d, max_d in (
+                    (recognize_daily_history(daily, "510680", "etf"), 30, 365),
+                    (recognize_weekly_history(weekly, "510680", "etf"), 60, 730),
+                ):
+                    for pat in res["patterns"]:
+                        if pat.pattern_type != "support_spring" or pat.state != "confirmed":
+                            continue
+                        ev = {e["code"]: e["value"] for e in pat.evidence}
+                        floor = float(ev["support_floor"]["floor"])
+                        assert all(float(t["low"]) <= floor + 1e-12 for t in ev["support_floor"]["touches"])
+                        assert ev["spring_reclaim"]["breakdown_depth_ratio"] >= cfg.support_spring_min_breakdown_depth
+                        assert min_d <= ev["spring_reclaim"]["base_duration_days"] <= max_d

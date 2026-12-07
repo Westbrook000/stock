@@ -26,6 +26,38 @@ def _evidence_value(pattern, code):
             return item.get("value")
     return None
 
+def _bull_flag_progress(pattern):
+    """Return prior-high confirmation progress code for an active confirmed bull_flag."""
+    if (_value(pattern, "pattern_type") != "bull_flag"
+            or _value(pattern, "direction") != "bullish"
+            or _value(pattern, "state") != "confirmed"
+            or _execution_suppressed(pattern)):
+        return None
+    breakout = _evidence_value(pattern, "flag_breakout")
+    if isinstance(breakout, dict):
+        stage = breakout.get("flag_breakout_stage")
+        locked = breakout.get("measured_target_locked")
+        if stage == "prior_high_cleared" or locked is False:
+            return "bull_flag_prior_high_cleared"
+        if stage == "channel_breakout" or locked is True:
+            return "bull_flag_target_locked"
+    top_locked = _evidence_value(pattern, "measured_target_locked")
+    if top_locked is True:
+        return "bull_flag_target_locked"
+    if top_locked is False:
+        return "bull_flag_prior_high_cleared"
+    return None
+
+
+def _append_flag_progress_reasons(reasons, target_locked, prior_high_cleared):
+    """Append informational bull_flag progress codes while preserving order and uniqueness."""
+    if target_locked:
+        reasons.append("bull_flag_target_locked")
+    if prior_high_cleared:
+        reasons.append("bull_flag_prior_high_cleared")
+    return list(dict.fromkeys(reasons))
+
+
 def _execution_suppressed(pattern):
     value = _evidence_value(pattern, "execution_suppression")
     return isinstance(value, dict) and value.get("suppressed") is True
@@ -219,13 +251,9 @@ def synthesize_decision(code, kind, patterns_by_timeframe, prices_by_timeframe,
         and not _execution_suppressed(pattern)
         for pattern in active_patterns
     )
-    bull_flag_target_locked = any(
-        _value(pattern, "pattern_type") == "bull_flag"
-        and _value(pattern, "direction") == "bullish"
-        and _value(pattern, "state") == "confirmed"
-        and _evidence_value(pattern, "measured_target_locked") is True
-        for pattern in active_patterns
-    )
+    flag_progress = {_bull_flag_progress(pattern) for pattern in active_patterns}
+    bull_flag_target_locked = "bull_flag_target_locked" in flag_progress
+    bull_flag_prior_high_cleared = "bull_flag_prior_high_cleared" in flag_progress
 
     plans = []
     selected_main_ids = {
@@ -271,38 +299,43 @@ def synthesize_decision(code, kind, patterns_by_timeframe, prices_by_timeframe,
         watch_patterns_by_timeframe if watch_patterns_by_timeframe is not None else patterns_by_timeframe,
         prices_by_timeframe, qualities, bars_by_timeframe, watch_by_timeframe or {})
     if conflict and selected is None:
-        action, reasons = "WAIT", ["timeframe_direction_conflict"]
+        action = "WAIT"
+        reasons = _append_flag_progress_reasons(
+            ["timeframe_direction_conflict"], bull_flag_target_locked, bull_flag_prior_high_cleared)
     elif selected is not None:
-        action, reasons = "CONSIDER_BUY", []
+        action = "CONSIDER_BUY"
+        reasons = _append_flag_progress_reasons([], bull_flag_target_locked, bull_flag_prior_high_cleared)
     elif bearish_present:
         action, reasons = "SELL_IF_HELD", ["confirmed_bearish_structure_sell_warning_if_held"]
     elif has_position and any(_value(p, "direction") == "bullish" and
                               "ambiguous_structure" not in (_value(p, "flags", []) or [])
                               for p in active_patterns):
-        action, reasons = "HOLD", ["bullish_structure_exists_without_new_entry"]
+        action = "HOLD"
+        reasons = _append_flag_progress_reasons(
+            ["bullish_structure_exists_without_new_entry"],
+            bull_flag_target_locked, bull_flag_prior_high_cleared)
     elif watch:
         watch_reason = (
             "forming_support_spring_reclaiming"
             if watch[0].get("pattern_type") == "support_spring"
             else "forming_near_frozen_boundary"
         )
-        action, reasons = "WATCH", [watch_reason]
+        action = "WATCH"
+        reasons = _append_flag_progress_reasons(
+            [watch_reason], bull_flag_target_locked, bull_flag_prior_high_cleared)
     elif plans:
         action = "WAIT"
         reasons = sorted({reason for plan in plans for reason in plan.get("reason_codes", [])}) or ["buy_gates_not_met"]
         if waiting_for_breakout:
             reasons.append("pattern_waiting_for_breakout")
-        if bull_flag_target_locked:
-            reasons.append("bull_flag_target_locked")
-        reasons = list(dict.fromkeys(reasons))
+        reasons = _append_flag_progress_reasons(reasons, bull_flag_target_locked, bull_flag_prior_high_cleared)
     elif active_patterns:
         structural_ambiguity = any("ambiguous_structure" in (_value(p, "flags", []) or [])
                             for p in active_patterns)
         reasons = ["ambiguous_structure"] if structural_ambiguity else []
         if waiting_for_breakout:
             reasons.append("pattern_waiting_for_breakout")
-        if bull_flag_target_locked:
-            reasons.append("bull_flag_target_locked")
+        reasons = _append_flag_progress_reasons(reasons, bull_flag_target_locked, bull_flag_prior_high_cleared)
         action = "WAIT"
         if not reasons:
             reasons = ["no_confirmed_actionable_pattern"]
@@ -389,6 +422,7 @@ def _explain(action, reasons):
         "no_confirmed_actionable_pattern": "当前没有通过确认与交易空间检查的形态。",
         "pattern_waiting_for_breakout": "形态已成型，等待颈线或结构边界收盘突破。",
         "bull_flag_target_locked": "旗形边界已突破，但前高尚未收盘突破，测幅目标未解锁。",
+        "bull_flag_prior_high_cleared": "旗形已有效站上前高，等幅目标已确认。",
         "no_current_pattern": "当前周期没有识别到有效形态。",
         "confirmed_bearish_structure_sell_warning_if_held": "已确认顶部或空头结构；如有持仓，请复核退出计划。",
         "bullish_structure_exists_without_new_entry": "存在多头结构，但当前没有新的入场信号。",

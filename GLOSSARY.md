@@ -57,13 +57,17 @@ The vertical price interval `[low, body_bottom]` of a **Support Pivot** candle, 
 _Avoid_: lower wick box, shadow range
 
 **Support Touch**:
-A **Support Pivot** whose **Demand Corridor** expanded by contemporaneous tolerance (`max(2 ticks, 0.5 ATR14)`) is intersected by a horizontal **Support Floor**, with closer proximity to `low` strictly preferred.
-_Avoid_: low hit, floor contact
+A **Support Pivot** whose one-sided **Demand Corridor** `[low, body_bottom + max(2 ticks, 0.5 ATR14)]` is intersected by a horizontal **Support Floor**, requiring every touch candle to physically contact the floor (`low <= floor`) with zero downward hovering gap.
+_Avoid_: low hit, floor contact, hovering touch
 
 **Support Floor**:
 A strictly horizontal support boundary (`slope = 0`) established by at least two independent **Support Touch**es (separated by at least 10 daily sessions or 2 weekly bars with at least `1 ATR` intervening bounce), locked on the latest supporting touch's confirmation bar under body-strict formation support and a `1 ATR` lower-wick cap.
 _Avoid_: lower neckline, bottom neckline, box bottom
 
+**Base Duration**:
+The calendar-day span from a **Support Floor**'s first **Independent Touch** (earliest **Support Touch**) to the first bar that closes below the **Support Floor** to initiate a breakdown.
+_Avoid_: touch span, platform age, formation length
+
 **Support Spring**:
-An independent low-position bullish reversal structure in which price closes below an established **Support Floor** within a bounded breakdown depth (`max(2 ticks, 0.5 ATR14)` to `12%`) and then closes back above the **Support Floor** (`+2 ticks`) within the reclaim window (25 daily sessions or 5 weekly bars).
+An independent low-position bullish reversal structure in which price closes below an established **Support Floor** within a bounded **Base Duration** (`30–365` calendar days daily, `60–730` calendar days weekly) and bounded breakdown depth (`max(min_breakdown_depth * floor, 0.5 ATR14, 2 ticks)` to `12%`), then closes back above the **Support Floor** by `max(2 ticks, 0.75 * previous ATR14)` within the reclaim window (25 daily sessions or 5 weekly bars).
 _Avoid_: w_bottom_spring, box spring, false breakdown buy

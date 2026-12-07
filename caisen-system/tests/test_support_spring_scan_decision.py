@@ -164,3 +164,60 @@ def test_support_spring_scan_summary_and_store_query(tmp_path, monkeypatch):
     found, total = store.query_scan_results("run1", pattern_types=["support_spring"])
     assert total == 1
     assert found[0]["code"] == "000001"
+
+
+def test_support_spring_watch_blocks_shallow_breakdown_depth():
+    from dataclasses import replace
+
+    # floor=10.0, break_low=9.85 -> depth = 1.50% (< 2% min_breakdown_depth, >= 0.5*ATR)
+    bars = _spring_watch_bars(break_close=9.89, break_low=9.85, latest_close=10.02)
+    cfg_0 = replace(_core_spring_config(), support_spring_reclaim_buffer_atr=0.75, support_spring_min_breakdown_depth=0.0)
+    cfg_2 = replace(_core_spring_config(), support_spring_reclaim_buffer_atr=0.75, support_spring_min_breakdown_depth=0.02)
+
+    with recognition_experiment(cfg_0):
+        rec_0 = recognize_daily_history(bars, "000001", "stock")
+    forming_0 = [p for p in rec_0["patterns"] if p.pattern_type == "support_spring" and p.state == "forming"]
+    assert len(forming_0) == 1
+
+    with recognition_experiment(cfg_2):
+        rec_2 = recognize_daily_history(bars, "000001", "stock")
+    forming_2 = [p for p in rec_2["patterns"] if p.pattern_type == "support_spring" and p.state == "forming"]
+    assert forming_2 == []
+    dec_2 = synthesize_decision(
+        "000001",
+        "stock",
+        {"1d": forming_2, "1w": []},
+        {"1d": float(bars["close"].iloc[-1])},
+        {"1d": "usable", "1w": "unavailable"},
+        bars_by_timeframe={"1d": _dt_bars(bars)},
+        watch_by_timeframe={"1d": rec_2["latest_bar"]},
+        watch_patterns_by_timeframe={"1d": forming_2, "1w": []},
+    )
+    assert dec_2["action"] == "WAIT"
+
+
+def test_support_spring_watch_blocks_out_of_range_base_duration():
+    from dataclasses import replace
+
+    # _spring_watch_bars has first_touch=2025-01-28, breakdown_start=2025-03-06 -> base_duration = 37 days.
+    bars = _spring_watch_bars(break_close=9.75, break_low=9.5, latest_close=10.05)
+
+    for cfg_bad in (
+        replace(_core_spring_config(), support_spring_reclaim_buffer_atr=0.75, support_spring_min_base_duration_days=60),
+        replace(_core_spring_config(), support_spring_reclaim_buffer_atr=0.75, support_spring_max_base_duration_days=35),
+    ):
+        with recognition_experiment(cfg_bad):
+            rec = recognize_daily_history(bars, "000001", "stock")
+        forming = [p for p in rec["patterns"] if p.pattern_type == "support_spring" and p.state == "forming"]
+        assert forming == []
+        dec = synthesize_decision(
+            "000001",
+            "stock",
+            {"1d": forming, "1w": []},
+            {"1d": float(bars["close"].iloc[-1])},
+            {"1d": "usable", "1w": "unavailable"},
+            bars_by_timeframe={"1d": _dt_bars(bars)},
+            watch_by_timeframe={"1d": rec["latest_bar"]},
+            watch_patterns_by_timeframe={"1d": forming, "1w": []},
+        )
+        assert dec["action"] == "WAIT"

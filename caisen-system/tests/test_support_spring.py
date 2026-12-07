@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pandas as pd
 import pytest
 
@@ -179,6 +181,8 @@ def test_support_spring_enabled_in_production_default_and_flag_a1_disabled():
     assert prod.support_spring_mode is True
     assert prod.support_spring_reclaim_buffer_atr == 0.75
     assert prod.support_spring_allow_drawdown_only is False
+    assert prod.support_spring_touch_gap_atr == 0.0
+    assert prod.support_spring_touch_body_tol_atr == 0.50
     assert prod.bull_flag_min_impulse_ratio == 0.0
     assert v6.support_spring_mode is False
     bars = _make_spring_bars(reclaim_close=10.30)
@@ -550,3 +554,172 @@ def test_support_spring_pos_only_rejects_dd_only_and_keeps_low_position():
     assert low_pos_ev["drawdown_pass"] is True
     assert sigs_v7 == []
     assert sigs_pos_only == []
+
+
+def test_support_spring_strict_corridor_requires_every_touch_on_candle():
+    from caisen.daily_incremental import recognize_weekly_history
+    from caisen.market import aggregate_weekly, default_china_calendar
+
+    cfg_v7_only = resolve_named_experiment("v7_spring_only")
+    cfg_050 = resolve_named_experiment("v7_spring_only_corridor_050")
+    cfg_025 = resolve_named_experiment("v7_spring_only_corridor_025")
+    assert cfg_050.support_spring_touch_gap_atr == 0.0
+    assert cfg_050.support_spring_touch_body_tol_atr == 0.50
+    assert cfg_025.support_spring_touch_gap_atr == 0.0
+    assert cfg_025.support_spring_touch_body_tol_atr == 0.25
+    assert len({cfg_v7_only.cache_key(), cfg_050.cache_key(), cfg_025.cache_key()}) == 3
+
+    # Synthetic check: when touch 1 is higher than touch 2, V7's weighted floor
+    # hovers below touch 1's low, whereas strict corridor locks floor >= max(low)
+    # when intervals still intersect, and rejects when body_bottom + tol falls below max(low).
+    bars = _make_spring_bars(reclaim_close=10.55)
+    # Touch 1 is at idx=18 (low=9.96) and Touch 2 is at idx=32 (low=9.96, body_bot=10.00), ATR ~ 0.15-0.16.
+    # Raise touch 1 to low=10.08 (body_bot=10.09):
+    # - Under V7 (gap=0.5*ATR), floor settles below 10.08 (touch 1 hovers above floor).
+    # - Under 0.50*ATR strict corridor [low, body_bot + 0.50*ATR], 10.00 + 0.50*ATR >= 10.08 -> floor = 10.08.
+    # - Under 0.25*ATR strict corridor [low, body_bot + 0.25*ATR], 10.00 + 0.25*ATR < 10.08 -> rejected.
+    bars.loc[18, ["open", "high", "low", "close"]] = [10.11, 10.13, 10.08, 10.09]
+
+    c_v7 = resolve_named_experiment("v7_spring_only")
+    c_050 = resolve_named_experiment("v7_spring_only_corridor_050")
+    c_025 = resolve_named_experiment("v7_spring_only_corridor_025")
+
+    s_v7 = _spring_signals(bars, c_v7)
+    s_050 = _spring_signals(bars, c_050)
+    s_025 = _spring_signals(bars, c_025)
+    assert len(s_v7) == 1
+    assert len(s_050) == 1
+    assert s_025 == []  # 10.06 + 0.25*~0.30 < 10.18 -> no intersection under 0.25*ATR
+
+    ev_v7 = next(e["value"] for e in s_v7[0]["pattern"]["evidence"] if e.get("code") == "support_floor")
+    ev_050 = next(e["value"] for e in s_050[0]["pattern"]["evidence"] if e.get("code") == "support_floor")
+    assert any(t["low"] > ev_v7["floor"] + 1e-6 for t in ev_v7["touches"])
+    assert all(t["low"] <= ev_050["floor"] + 1e-12 for t in ev_050["touches"])
+
+    # Real 510680 ETF verification (weekly & daily)
+    csv_path = Path(__file__).parents[2] / "data" / "etfs" / "510680.csv"
+    if not csv_path.exists():
+        pytest.skip("510680.csv not present")
+    daily = pd.read_csv(csv_path, parse_dates=["date"])
+    weekly = aggregate_weekly(daily, calendar=default_china_calendar())
+
+    full_v7 = production_default_recognition_config()
+    with recognition_experiment(full_v7):
+        full_1d = [s for s in recognize_daily_history(daily, "510680", "etf")["signals"] if "support_spring" in s.get("pattern_types", [])]
+        full_1w = [s for s in recognize_weekly_history(weekly, "510680", "etf")["signals"] if "support_spring" in s.get("pattern_types", [])]
+    with recognition_experiment(cfg_050):
+        only_1d = [s for s in recognize_daily_history(daily, "510680", "etf")["signals"] if "support_spring" in s.get("pattern_types", [])]
+        only_1w = [s for s in recognize_weekly_history(weekly, "510680", "etf")["signals"] if "support_spring" in s.get("pattern_types", [])]
+    assert [s["signal_date"] for s in only_1d] == [s["signal_date"] for s in full_1d]
+    assert [s["signal_date"] for s in only_1w] == [s["signal_date"] for s in full_1w]
+
+    for cfg in (full_v7, cfg_050, cfg_025):
+        with recognition_experiment(cfg):
+            res_1d = recognize_daily_history(daily, "510680", "etf")
+            res_1w = recognize_weekly_history(weekly, "510680", "etf")
+        for res in (res_1d, res_1w):
+            for pat in res["patterns"]:
+                if pat.pattern_type != "support_spring":
+                    continue
+                floor_ev = next(e["value"] for e in pat.evidence if e.get("code") == "support_floor")
+                floor = float(floor_ev["floor"])
+                assert all(float(t["low"]) <= floor + 1e-12 for t in floor_ev["touches"]), (
+                    f"{cfg.experiment_id} {pat.pattern_id} had hovering touch: floor={floor}, touches={floor_ev['touches']}"
+                )
+
+
+def test_support_spring_min_breakdown_depth_rejects_shallow_without_consuming_floor():
+    from dataclasses import replace
+
+    cfg_base = resolve_named_experiment("v7_spring_only_corridor_050")
+    cfg_d2 = resolve_named_experiment("v7_spring_only_p0_depth2")
+    cfg_d3 = resolve_named_experiment("v7_spring_only_p0_depth3")
+    assert cfg_d2.support_spring_min_breakdown_depth == 0.02
+    assert cfg_d3.support_spring_min_breakdown_depth == 0.03
+    assert len({cfg_base.cache_key(), cfg_d2.cache_key(), cfg_d3.cache_key()}) == 3
+
+    # First breakdown at bar 45..48 is ~2.0% deep (floor=9.96, min_low=9.76 -> 2.01% < 3%).
+    # Subsequent breakdown at dip_idx=54 is ~5.1% deep (low=9.45) and reclaims at 56.
+    bars = _make_spring_bars(
+        break_close=9.79,
+        break_low=9.76,
+        reclaim_close=10.30,
+        second_dip_and_reclaim=True,
+    )
+    bars.loc[54, ["open", "high", "low", "close"]] = [9.75, 9.78, 9.45, 9.55]
+    bars.loc[55, ["open", "high", "low", "close"]] = [9.55, 9.80, 9.50, 9.65]
+    bars.loc[56, ["open", "high", "low", "close"]] = [9.70, 10.35, 9.68, 10.32]
+
+    cfg_0 = replace(_core_spring_config(), support_spring_min_breakdown_depth=0.0)
+    cfg_3 = replace(_core_spring_config(), support_spring_min_breakdown_depth=0.03)
+
+    sigs_0 = _spring_signals(bars, cfg_0)
+    sigs_3 = _spring_signals(bars, cfg_3)
+    assert len(sigs_0) == 1
+    assert len(sigs_3) == 1
+    assert sigs_0[0]["signal_date"] == bars.loc[48, "date"]
+    assert sigs_3[0]["signal_date"] == bars.loc[56, "date"]
+    reclaim_ev = next(
+        e["value"] for e in sigs_3[0]["pattern"]["evidence"] if e.get("code") == "spring_reclaim"
+    )
+    assert reclaim_ev["min_breakdown_depth_ratio"] == 0.03
+    assert reclaim_ev["breakdown_depth_ratio"] >= 0.03
+
+
+def test_support_spring_base_duration_bounds_daily_weekly_and_causality():
+    from dataclasses import replace
+    from caisen.daily_incremental import recognize_weekly_history
+
+    # 1. Daily: first_touch=18 (2025-01-28), break=45 (2025-03-06 -> 37 calendar days).
+    # Premature dip at bar 39 (2025-02-26 -> 29 days < 30) must NOT enter breakdown or consume floor;
+    # subsequent breakdown at bar 45 (37 days >= 30) and reclaim at 48 emits cleanly.
+    bars_premature = _make_spring_bars(reclaim_close=10.30)
+    bars_premature.loc[39, ["open", "high", "low", "close"]] = [9.95, 10.02, 9.60, 9.75]
+    bars_premature.loc[40, ["open", "high", "low", "close"]] = [9.80, 10.25, 9.78, 10.15]
+
+    cfg_daily_bounds = replace(
+        _core_spring_config(),
+        support_spring_min_base_duration_days=30,
+        support_spring_max_base_duration_days=365,
+    )
+    sigs_premature = _spring_signals(bars_premature, cfg_daily_bounds)
+    assert len(sigs_premature) == 1
+    assert sigs_premature[0]["signal_date"] == bars_premature.loc[48, "date"]
+    ev_prem = next(
+        e["value"] for e in sigs_premature[0]["pattern"]["evidence"] if e.get("code") == "spring_reclaim"
+    )
+    assert ev_prem["base_duration_days"] == 37
+
+    # Prefix causality with P0 base duration bounds
+    with recognition_experiment(cfg_daily_bounds):
+        prefix = recognize_daily_history(bars_premature.iloc[:49].copy(), "000001", "stock")
+    pref_sigs = [s for s in prefix["signals"] if "support_spring" in s.get("pattern_types", [])]
+    assert len(pref_sigs) == 1
+    assert pref_sigs[0]["signal_date"] == sigs_premature[0]["signal_date"]
+
+    # Daily > max_base_duration_days (37 > 35) consumes floor even if second dip follows
+    bars_plain = _make_spring_bars(reclaim_close=10.30, second_dip_and_reclaim=True)
+    cfg_daily_max = replace(
+        _core_spring_config(),
+        support_spring_min_base_duration_days=30,
+        support_spring_max_base_duration_days=35,
+    )
+    assert _spring_signals(bars_plain, cfg_daily_max) == []
+
+    # 2. Weekly [60, 730]: 154 days passes; 49 days (<60) and 756 days (>730) reject.
+    cfg_weekly_bounds = replace(
+        _core_spring_config(),
+        support_spring_min_base_duration_weekly_days=60,
+        support_spring_max_base_duration_weekly_days=730,
+    )
+    w_ok = _make_weekly_spring_bars(touch_1=12, touch_2=24, break_bar=34, reclaim_bar=37)
+    w_short = _make_weekly_spring_bars(n=60, touch_1=12, touch_2=16, break_bar=19, reclaim_bar=21)
+    w_long = _make_weekly_spring_bars(n=140, touch_1=12, touch_2=24, break_bar=120, reclaim_bar=122)
+
+    with recognition_experiment(cfg_weekly_bounds):
+        res_ok = [s for s in recognize_weekly_history(w_ok, "000001", "stock")["signals"] if "support_spring" in s.get("pattern_types", [])]
+        res_short = [s for s in recognize_weekly_history(w_short, "000001", "stock")["signals"] if "support_spring" in s.get("pattern_types", [])]
+        res_long = [s for s in recognize_weekly_history(w_long, "000001", "stock")["signals"] if "support_spring" in s.get("pattern_types", [])]
+    assert len(res_ok) == 1
+    assert res_short == []
+    assert res_long == []

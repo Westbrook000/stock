@@ -62,6 +62,7 @@ class SupportSpringTracker:
         self.min_tol_ticks = int(neckline_rules.get("minimum_tolerance_ticks", 2))
 
         self.min_touches = int(config.support_spring_min_touches)
+        self.min_breakdown_depth = float(getattr(config, "support_spring_min_breakdown_depth", 0.0))
         self.max_breakdown_depth = float(config.support_spring_max_breakdown_depth)
         self.reclaim_window_bars = int(
             config.support_spring_reclaim_window_weekly
@@ -69,12 +70,34 @@ class SupportSpringTracker:
             else config.support_spring_reclaim_window_daily
         )
         self.max_last_touch_age_days = int(config.support_spring_max_last_touch_age_days)
+        self.min_base_duration_days = int(
+            getattr(
+                config,
+                "support_spring_min_base_duration_weekly_days"
+                if self.weekly
+                else "support_spring_min_base_duration_days",
+                0,
+            )
+        )
+        self.max_base_duration_days = int(
+            getattr(
+                config,
+                "support_spring_max_base_duration_weekly_days"
+                if self.weekly
+                else "support_spring_max_base_duration_days",
+                0,
+            )
+        )
         self.enforce_low_position = bool(config.support_spring_enforce_low_position)
         self.max_history_position = float(config.support_spring_max_history_position)
         self.min_pre_drawdown = float(config.support_spring_min_pre_drawdown)
         self.pre_drawdown_years = int(config.support_spring_pre_drawdown_years)
         self.reclaim_buffer_atr = float(getattr(config, "support_spring_reclaim_buffer_atr", 0.0))
         self.allow_drawdown_only = bool(getattr(config, "support_spring_allow_drawdown_only", True))
+        raw_gap = getattr(config, "support_spring_touch_gap_atr", None)
+        self.touch_gap_atr = self.tolerance_atr if raw_gap is None else float(raw_gap)
+        raw_body_tol = getattr(config, "support_spring_touch_body_tol_atr", None)
+        self.touch_body_tol_atr = self.tolerance_atr if raw_body_tol is None else float(raw_body_tol)
 
         self.prefix_min_low = np.inf
         self.prefix_max_high = -np.inf
@@ -156,7 +179,7 @@ class SupportSpringTracker:
         h_tree = self._high_tree
         for j in range(self._trees_built_through + 1, current_index + 1):
             atr_j = float(atr_arr[j]) if j < len(atr_arr) and math.isfinite(atr_arr[j]) else 0.0
-            body_tol = max(self.min_tol_ticks * self.tick_size, self.tolerance_atr * atr_j)
+            body_tol = self._tol_from_atr(atr_j, self.touch_body_tol_atr)
             wick_tol = max(self.min_tol_ticks * self.tick_size, 1.0 * atr_j)
             bb_j = float(body_bot_arr[j])
             low_j = float(low_arr[j])
@@ -247,26 +270,41 @@ class SupportSpringTracker:
             grouped.append((pivot, float(tol)))
         return grouped
 
+    def _min_breakdown_depth_price(self, floor: float, atr_at_low: float) -> float:
+        """Minimum required breakdown price drop below `floor`."""
+        return max(2.0 * self.tick_size, 0.5 * atr_at_low, self.min_breakdown_depth * floor)
+
+    def _tol_from_atr(self, atr_val: float, ratio: float) -> float:
+        """Convert an ATR ratio to price tolerance, enforcing tick minimum when ratio > 0."""
+        if ratio <= 0.0:
+            return 0.0
+        return max(self.min_tol_ticks * self.tick_size, float(ratio) * atr_val)
+
+    def _touch_bounds(self, low_price: float, body_bot: float, atr_val: float) -> tuple[float, float, float]:
+        """Return (lo_bound, hi_bound, weight_tol) for a support touch candle."""
+        gap_tol = self._tol_from_atr(atr_val, self.touch_gap_atr)
+        body_tol = self._tol_from_atr(atr_val, self.touch_body_tol_atr)
+        weight_tol = max(body_tol, gap_tol, self.min_tol_ticks * self.tick_size)
+        return float(low_price) - gap_tol, float(body_bot) + body_tol, float(weight_tol)
+
     def _compute_weighted_floor(
         self,
         pivots: list[Pivot],
-        tols: list[float],
-        body_bots: list[float],
-        low_arr: np.ndarray,
-        body_bot_arr: np.ndarray,
-        atr_arr: np.ndarray,
+        weight_tols: list[float],
+        lo_bounds: list[float],
+        hi_bounds: list[float],
     ) -> tuple[float, int, float] | None:
         first_idx = pivots[0].index
         frozen_idx = max(p.confirmed_at for p in pivots)
-        y_lo = max(float(p.price) - tol for p, tol in zip(pivots, tols))
-        y_hi = min(bb + tol for bb, tol in zip(body_bots, tols))
+        y_lo = max(lo_bounds)
+        y_hi = min(hi_bounds)
         cov_ceil = self._query_min_ceil(first_idx, frozen_idx)
         if not math.isfinite(cov_ceil):
             return None
         y_hi = min(y_hi, cov_ceil)
         if y_lo > y_hi + 1e-12:
             return None
-        weights = [1.0 / max(tol, self.tick_size) ** 2 for tol in tols]
+        weights = [1.0 / max(tol, self.tick_size) ** 2 for tol in weight_tols]
         w_sum = sum(weights)
         if w_sum <= 0.0:
             return None
@@ -279,16 +317,15 @@ class SupportSpringTracker:
         self,
         sub_pivots: list[Pivot],
         sub_tols: list[float],
-        sub_body_bots: list[float],
-        low_arr: np.ndarray,
-        body_bot_arr: np.ndarray,
+        sub_lo_bounds: list[float],
+        sub_hi_bounds: list[float],
         high_arr: np.ndarray,
         atr_arr: np.ndarray,
     ) -> dict | None:
         if len(sub_pivots) < self.min_touches:
             return None
         initial = self._compute_weighted_floor(
-            sub_pivots, sub_tols, sub_body_bots, low_arr, body_bot_arr, atr_arr
+            sub_pivots, sub_tols, sub_lo_bounds, sub_hi_bounds
         )
         if initial is None:
             return None
@@ -298,11 +335,14 @@ class SupportSpringTracker:
         if len(grouped) < self.min_touches:
             return None
 
-        ind_pivots = [p for p, _ in grouped]
-        ind_tols = [t for _, t in grouped]
-        ind_bbs = [float(body_bot_arr[p.index]) for p in ind_pivots]
+        pos_by_id = {id(p): k for k, p in enumerate(sub_pivots)}
+        ind_positions = [pos_by_id[id(p)] for p, _ in grouped]
+        ind_pivots = [sub_pivots[k] for k in ind_positions]
+        ind_tols = [sub_tols[k] for k in ind_positions]
+        ind_lo_bounds = [sub_lo_bounds[k] for k in ind_positions]
+        ind_hi_bounds = [sub_hi_bounds[k] for k in ind_positions]
         refit = self._compute_weighted_floor(
-            ind_pivots, ind_tols, ind_bbs, low_arr, body_bot_arr, atr_arr
+            ind_pivots, ind_tols, ind_lo_bounds, ind_hi_bounds
         )
         if refit is None:
             return None
@@ -343,13 +383,11 @@ class SupportSpringTracker:
             atr_val = float(atr_arr[pivot.confirmed_at])
             if not math.isfinite(atr_val) or atr_val <= 0.0:
                 continue
-            tol = max(self.min_tol_ticks * self.tick_size, self.tolerance_atr * atr_val)
             bb = float(body_bot_arr[pivot.index])
-            lo_bound = float(pivot.price) - tol
-            hi_bound = bb + tol
+            lo_bound, hi_bound, tol = self._touch_bounds(float(pivot.price), bb, atr_val)
             if lo_bound > hi_bound:
                 continue
-            intervals.append((pivot, tol, bb, lo_bound, hi_bound))
+            intervals.append((pivot, tol, lo_bound, hi_bound))
             endpoints.append((lo_bound, 0, idx))
             endpoints.append((hi_bound, 1, idx))
 
@@ -386,7 +424,8 @@ class SupportSpringTracker:
         for pos_tuple in maximal_sets:
             sub_pivots = [intervals[p][0] for p in pos_tuple]
             sub_tols = [intervals[p][1] for p in pos_tuple]
-            sub_bbs = [intervals[p][2] for p in pos_tuple]
+            sub_los = [intervals[p][2] for p in pos_tuple]
+            sub_his = [intervals[p][3] for p in pos_tuple]
             for start in range(0, len(sub_pivots) - self.min_touches + 1):
                 slice_pivots = sub_pivots[start:]
                 fit_key = (tuple(p.index for p in slice_pivots), max(p.confirmed_at for p in slice_pivots))
@@ -396,9 +435,8 @@ class SupportSpringTracker:
                     fitted = self._fit_horizontal_floor(
                         slice_pivots,
                         sub_tols[start:],
-                        sub_bbs[start:],
-                        low_arr,
-                        body_bot_arr,
+                        sub_los[start:],
+                        sub_his[start:],
                         high_arr,
                         atr_arr,
                     )
@@ -522,6 +560,13 @@ class SupportSpringTracker:
             floor = float(cand["floor"])
             if cand["phase"] == "forming":
                 if close_curr < floor:
+                    base_duration = _days_between_str(cand["first_pivot"].date, current_date)
+                    if self.max_base_duration_days > 0 and base_duration > self.max_base_duration_days:
+                        self._remember_consumed(cand, current_index, "base_duration_exceeded")
+                        continue
+                    if self.min_base_duration_days > 0 and base_duration < self.min_base_duration_days:
+                        retained.append(cand)
+                        continue
                     last_touch_age = _days_between_str(cand["last_pivot"].date, current_date)
                     if self.max_last_touch_age_days > 0 and last_touch_age > self.max_last_touch_age_days:
                         self._remember_consumed(cand, current_index, "last_touch_too_old")
@@ -568,7 +613,7 @@ class SupportSpringTracker:
                     if min_low_idx < len(atr_arr) and math.isfinite(atr_arr[min_low_idx])
                     else 0.0
                 )
-                min_depth = max(2.0 * self.tick_size, 0.5 * atr_at_low)
+                min_depth = self._min_breakdown_depth_price(floor, atr_at_low)
                 if (floor - min_low) < min_depth - 1e-12:
                     # Shallow noise dip: reset back to forming without consuming floor
                     cand["phase"] = "forming"
@@ -584,6 +629,15 @@ class SupportSpringTracker:
                 )
                 if self.max_last_touch_age_days > 0 and last_touch_age > self.max_last_touch_age_days:
                     self._remember_consumed(cand, current_index, "last_touch_too_old")
+                    continue
+                base_duration = _days_between_str(
+                    cand["first_pivot"].date, cand["breakdown_start_date"]
+                )
+                if self.max_base_duration_days > 0 and base_duration > self.max_base_duration_days:
+                    self._remember_consumed(cand, current_index, "base_duration_exceeded")
+                    continue
+                if self.min_base_duration_days > 0 and base_duration < self.min_base_duration_days:
+                    retained.append(cand)
                     continue
 
                 low_pos_info = self._passes_low_position(
@@ -603,6 +657,7 @@ class SupportSpringTracker:
                             "min_low_date": date_strings[min_low_idx],
                             "depth_ratio": float(depth_ratio),
                             "last_touch_age_days": int(last_touch_age),
+                            "base_duration_days": int(base_duration),
                             "low_position": low_pos_info,
                             "reclaim_buffer_atr": float(self.reclaim_buffer_atr),
                             "reclaim_atr_previous": float(prev_atr),
@@ -716,13 +771,20 @@ class SupportSpringTracker:
                 if min_low_idx < len(atr_arr) and math.isfinite(atr_arr[min_low_idx])
                 else 0.0
             )
-            min_depth = max(2.0 * self.tick_size, 0.5 * atr_at_low)
+            min_depth = self._min_breakdown_depth_price(floor, atr_at_low)
             if (floor - min_low) < min_depth - 1e-12:
                 continue
             last_touch_age = _days_between_str(
                 cand["last_pivot"].date, cand["breakdown_start_date"]
             )
             if self.max_last_touch_age_days > 0 and last_touch_age > self.max_last_touch_age_days:
+                continue
+            base_duration = _days_between_str(
+                cand["first_pivot"].date, cand["breakdown_start_date"]
+            )
+            if self.max_base_duration_days > 0 and base_duration > self.max_base_duration_days:
+                continue
+            if self.min_base_duration_days > 0 and base_duration < self.min_base_duration_days:
                 continue
             low_pos_info = self._passes_low_position(
                 session, floor, cand["first_pivot"].date, current_index
@@ -740,6 +802,7 @@ class SupportSpringTracker:
                         "depth_ratio": float(depth_ratio),
                         "bars_since_breakdown": int(bars_since),
                         "last_touch_age_days": int(last_touch_age),
+                        "base_duration_days": int(base_duration),
                         "low_position": low_pos_info,
                     },
                 )
@@ -781,9 +844,11 @@ class SupportSpringTracker:
                     "breakdown_min_low": float(info["min_low"]),
                     "breakdown_min_low_date": info["min_low_date"],
                     "breakdown_depth_ratio": float(info["depth_ratio"]),
+                    "min_breakdown_depth_ratio": float(self.min_breakdown_depth),
                     "bars_since_breakdown": info["bars_since_breakdown"],
                     "reclaim_window_bars": int(self.reclaim_window_bars),
                     "last_touch_age_days": info["last_touch_age_days"],
+                    "base_duration_days": int(info.get("base_duration_days", 0)),
                     "reclaim_buffer_atr": float(self.reclaim_buffer_atr),
                     "reclaim_required_close": float(floor + reclaim_buf),
                 },
@@ -848,9 +913,11 @@ class SupportSpringTracker:
                     "breakdown_min_low": float(info["min_low"]),
                     "breakdown_min_low_date": info["min_low_date"],
                     "breakdown_depth_ratio": float(info["depth_ratio"]),
+                    "min_breakdown_depth_ratio": float(self.min_breakdown_depth),
                     "reclaim_date": current_date,
                     "reclaim_close": float(session.close_values[current_index]),
                     "last_touch_age_days": info["last_touch_age_days"],
+                    "base_duration_days": int(info.get("base_duration_days", 0)),
                     "reclaim_buffer_atr": float(info.get("reclaim_buffer_atr", 0.0)),
                     "reclaim_atr_previous": float(info.get("reclaim_atr_previous", 0.0)),
                     "reclaim_required_close": float(info.get("reclaim_required_close", floor)),

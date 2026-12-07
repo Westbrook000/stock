@@ -68,6 +68,13 @@ class RecognitionExperimentConfig:
     support_spring_pre_drawdown_years: int = 2
     support_spring_reclaim_buffer_atr: float = 0.0
     support_spring_allow_drawdown_only: bool = True
+    support_spring_touch_gap_atr: Optional[float] = None
+    support_spring_touch_body_tol_atr: Optional[float] = None
+    support_spring_min_breakdown_depth: float = 0.0
+    support_spring_min_base_duration_days: int = 0
+    support_spring_max_base_duration_days: int = 0
+    support_spring_min_base_duration_weekly_days: int = 0
+    support_spring_max_base_duration_weekly_days: int = 0
 
     def __post_init__(self):
         if not self.experiment_id:
@@ -171,6 +178,32 @@ class RecognitionExperimentConfig:
             raise ValueError("support_spring_reclaim_buffer_atr must be >= 0.0")
         if not isinstance(self.support_spring_allow_drawdown_only, bool):
             raise TypeError("support_spring_allow_drawdown_only must be bool")
+        if self.support_spring_touch_gap_atr is not None and float(self.support_spring_touch_gap_atr) < 0.0:
+            raise ValueError("support_spring_touch_gap_atr must be >= 0.0")
+        if self.support_spring_touch_body_tol_atr is not None and float(self.support_spring_touch_body_tol_atr) < 0.0:
+            raise ValueError("support_spring_touch_body_tol_atr must be >= 0.0")
+        if not 0.0 <= float(self.support_spring_min_breakdown_depth) <= float(self.support_spring_max_breakdown_depth):
+            raise ValueError("support_spring_min_breakdown_depth must be in [0, support_spring_max_breakdown_depth]")
+        for dur_name in (
+            "support_spring_min_base_duration_days",
+            "support_spring_max_base_duration_days",
+            "support_spring_min_base_duration_weekly_days",
+            "support_spring_max_base_duration_weekly_days",
+        ):
+            if int(getattr(self, dur_name)) < 0:
+                raise ValueError(f"{dur_name} must be >= 0")
+        if (
+            int(self.support_spring_min_base_duration_days) > 0
+            and int(self.support_spring_max_base_duration_days) > 0
+            and int(self.support_spring_min_base_duration_days) > int(self.support_spring_max_base_duration_days)
+        ):
+            raise ValueError("support_spring_min_base_duration_days must be <= max")
+        if (
+            int(self.support_spring_min_base_duration_weekly_days) > 0
+            and int(self.support_spring_max_base_duration_weekly_days) > 0
+            and int(self.support_spring_min_base_duration_weekly_days) > int(self.support_spring_max_base_duration_weekly_days)
+        ):
+            raise ValueError("support_spring_min_base_duration_weekly_days must be <= max")
 
     def cache_key(self):
         base = (
@@ -285,6 +318,30 @@ class RecognitionExperimentConfig:
                     "support_spring_allow_drawdown_only",
                     False,
                 )
+            if self.support_spring_touch_gap_atr is not None:
+                key = key + (
+                    "support_spring_touch_gap_atr",
+                    float(self.support_spring_touch_gap_atr),
+                )
+            if self.support_spring_touch_body_tol_atr is not None:
+                key = key + (
+                    "support_spring_touch_body_tol_atr",
+                    float(self.support_spring_touch_body_tol_atr),
+                )
+            if float(self.support_spring_min_breakdown_depth) > 0.0:
+                key = key + (
+                    "support_spring_min_breakdown_depth",
+                    float(self.support_spring_min_breakdown_depth),
+                )
+            for dur_name in (
+                "support_spring_min_base_duration_days",
+                "support_spring_max_base_duration_days",
+                "support_spring_min_base_duration_weekly_days",
+                "support_spring_max_base_duration_weekly_days",
+            ):
+                dur_val = int(getattr(self, dur_name))
+                if dur_val > 0:
+                    key = key + (dur_name, dur_val)
         return key
 
 
@@ -478,7 +535,7 @@ def pure_neckline_bottom_v6_support_spring_reclaim_075atr_pos_only_experiment() 
 
 
 def pure_neckline_bottom_v7_support_spring_experiment() -> RecognitionExperimentConfig:
-    """V7 production strategy: V6 pure-neckline bottom + horizontal Support Spring (0.75x prev_ATR reclaim, strict pos_ratio <= 35%, no dd_only)."""
+    """V7 production strategy: V6 pure-neckline bottom + horizontal Support Spring (0.75x prev_ATR reclaim, strict pos_ratio <= 35%, no dd_only, strict [low, body_bottom + 0.50*ATR] touch corridor)."""
     return replace(
         pure_neckline_bottom_v6_max_touch_experiment(),
         experiment_id="pure_neckline_bottom_v7_support_spring",
@@ -487,6 +544,66 @@ def pure_neckline_bottom_v7_support_spring_experiment() -> RecognitionExperiment
         support_spring_max_last_touch_age_days=180,
         support_spring_reclaim_buffer_atr=0.75,
         support_spring_allow_drawdown_only=False,
+        support_spring_touch_gap_atr=0.0,
+        support_spring_touch_body_tol_atr=0.50,
+    )
+
+
+def v7_spring_only_experiment() -> RecognitionExperimentConfig:
+    """Pre-strict-corridor Support Spring baseline isolated from neckline/flag engines for ablation."""
+    return replace(
+        pure_neckline_bottom_v7_support_spring_experiment(),
+        experiment_id="v7_spring_only",
+        pure_neckline_mode=False,
+        admission_types=frozenset({"support_spring"}),
+        support_spring_touch_gap_atr=None,
+        support_spring_touch_body_tol_atr=None,
+    )
+
+
+def v7_spring_only_corridor_050_experiment() -> RecognitionExperimentConfig:
+    """Support Spring with strict on-candle touch corridor [low, body_bottom + 0.50*ATR]."""
+    return replace(
+        v7_spring_only_experiment(),
+        experiment_id="v7_spring_only_corridor_050",
+        support_spring_touch_gap_atr=0.0,
+        support_spring_touch_body_tol_atr=0.50,
+    )
+
+
+def v7_spring_only_corridor_025_experiment() -> RecognitionExperimentConfig:
+    """Support Spring with strict on-candle touch corridor [low, body_bottom + 0.25*ATR]."""
+    return replace(
+        v7_spring_only_experiment(),
+        experiment_id="v7_spring_only_corridor_025",
+        support_spring_touch_gap_atr=0.0,
+        support_spring_touch_body_tol_atr=0.25,
+    )
+
+
+def v7_spring_only_p0_depth2_experiment() -> RecognitionExperimentConfig:
+    """Support Spring P0 ablation: strict 0.50*ATR corridor + >=2% breakdown depth + [30,365]d daily / [60,730]d weekly base duration."""
+    return replace(
+        v7_spring_only_corridor_050_experiment(),
+        experiment_id="v7_spring_only_p0_depth2",
+        support_spring_min_breakdown_depth=0.02,
+        support_spring_min_base_duration_days=30,
+        support_spring_max_base_duration_days=365,
+        support_spring_min_base_duration_weekly_days=60,
+        support_spring_max_base_duration_weekly_days=730,
+    )
+
+
+def v7_spring_only_p0_depth3_experiment() -> RecognitionExperimentConfig:
+    """Support Spring P0 ablation: strict 0.50*ATR corridor + >=3% breakdown depth + [30,365]d daily / [60,730]d weekly base duration."""
+    return replace(
+        v7_spring_only_corridor_050_experiment(),
+        experiment_id="v7_spring_only_p0_depth3",
+        support_spring_min_breakdown_depth=0.03,
+        support_spring_min_base_duration_days=30,
+        support_spring_max_base_duration_days=365,
+        support_spring_min_base_duration_weekly_days=60,
+        support_spring_max_base_duration_weekly_days=730,
     )
 
 
@@ -530,6 +647,16 @@ def resolve_named_experiment(name: Optional[str]) -> Optional[RecognitionExperim
         return pure_neckline_bottom_v6_support_spring_reclaim_075atr_pos_only_experiment()
     if normalized in {"pure_neckline_bottom_v7_support_spring", "pure_neckline_bottom_v7", "v7"}:
         return pure_neckline_bottom_v7_support_spring_experiment()
+    if normalized == "v7_spring_only":
+        return v7_spring_only_experiment()
+    if normalized in {"v7_spring_only_corridor_050", "spring_corridor_050"}:
+        return v7_spring_only_corridor_050_experiment()
+    if normalized in {"v7_spring_only_corridor_025", "spring_corridor_025"}:
+        return v7_spring_only_corridor_025_experiment()
+    if normalized in {"v7_spring_only_p0_depth2", "spring_p0_depth2"}:
+        return v7_spring_only_p0_depth2_experiment()
+    if normalized in {"v7_spring_only_p0_depth3", "spring_p0_depth3"}:
+        return v7_spring_only_p0_depth3_experiment()
     raise ValueError(f"unknown recognition experiment: {name}")
 
 
@@ -610,6 +737,21 @@ def recognition_context_snapshot():
             )
         if not config.support_spring_allow_drawdown_only:
             payload["support_spring_params"]["allow_drawdown_only"] = False
+        if config.support_spring_touch_gap_atr is not None:
+            payload["support_spring_params"]["touch_gap_atr"] = float(config.support_spring_touch_gap_atr)
+        if config.support_spring_touch_body_tol_atr is not None:
+            payload["support_spring_params"]["touch_body_tol_atr"] = float(config.support_spring_touch_body_tol_atr)
+        if float(config.support_spring_min_breakdown_depth) > 0.0:
+            payload["support_spring_params"]["min_breakdown_depth"] = float(config.support_spring_min_breakdown_depth)
+        for field_name, payload_key in (
+            ("support_spring_min_base_duration_days", "min_base_duration_days"),
+            ("support_spring_max_base_duration_days", "max_base_duration_days"),
+            ("support_spring_min_base_duration_weekly_days", "min_base_duration_weekly_days"),
+            ("support_spring_max_base_duration_weekly_days", "max_base_duration_weekly_days"),
+        ):
+            dur_val = int(getattr(config, field_name))
+            if dur_val > 0:
+                payload["support_spring_params"][payload_key] = dur_val
     return {"recognition_experiment": payload}
 
 

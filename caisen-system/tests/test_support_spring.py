@@ -183,6 +183,11 @@ def test_support_spring_enabled_in_production_default_and_flag_a1_disabled():
     assert prod.support_spring_allow_drawdown_only is False
     assert prod.support_spring_touch_gap_atr == 0.0
     assert prod.support_spring_touch_body_tol_atr == 0.50
+    assert prod.support_spring_min_breakdown_depth == 0.03
+    assert prod.support_spring_min_base_duration_days == 30
+    assert prod.support_spring_max_base_duration_days == 365
+    assert prod.support_spring_min_base_duration_weekly_days == 60
+    assert prod.support_spring_max_base_duration_weekly_days == 730
     assert prod.bull_flag_min_impulse_ratio == 0.0
     assert v6.support_spring_mode is False
     bars = _make_spring_bars(reclaim_close=10.30)
@@ -604,10 +609,11 @@ def test_support_spring_strict_corridor_requires_every_touch_on_candle():
     weekly = aggregate_weekly(daily, calendar=default_china_calendar())
 
     full_v7 = production_default_recognition_config()
+    cfg_p0_d3 = resolve_named_experiment("v7_spring_only_p0_depth3")
     with recognition_experiment(full_v7):
         full_1d = [s for s in recognize_daily_history(daily, "510680", "etf")["signals"] if "support_spring" in s.get("pattern_types", [])]
         full_1w = [s for s in recognize_weekly_history(weekly, "510680", "etf")["signals"] if "support_spring" in s.get("pattern_types", [])]
-    with recognition_experiment(cfg_050):
+    with recognition_experiment(cfg_p0_d3):
         only_1d = [s for s in recognize_daily_history(daily, "510680", "etf")["signals"] if "support_spring" in s.get("pattern_types", [])]
         only_1w = [s for s in recognize_weekly_history(weekly, "510680", "etf")["signals"] if "support_spring" in s.get("pattern_types", [])]
     assert [s["signal_date"] for s in only_1d] == [s["signal_date"] for s in full_1d]

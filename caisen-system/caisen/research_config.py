@@ -526,7 +526,7 @@ def pure_neckline_bottom_v6_support_spring_reclaim_075atr_pos_only_experiment() 
 
 
 def pure_neckline_bottom_v7_support_spring_experiment() -> RecognitionExperimentConfig:
-    """V7 production strategy: V6 pure-neckline bottom + horizontal Support Spring (0.75x prev_ATR reclaim, strict pos_ratio <= 35%, no dd_only, strict [low, body_bottom + 0.50*ATR] touch corridor)."""
+    """V7 production strategy: V6 pure-neckline bottom + horizontal Support Spring (0.75x prev_ATR reclaim, pos_ratio <= 35%, strict 0.50*ATR corridor, >=3% depth, [30,365]d / [60,730]w base duration)."""
     return replace(
         pure_neckline_bottom_v6_max_touch_experiment(),
         experiment_id="pure_neckline_bottom_v7_support_spring",
@@ -537,6 +537,11 @@ def pure_neckline_bottom_v7_support_spring_experiment() -> RecognitionExperiment
         support_spring_allow_drawdown_only=False,
         support_spring_touch_gap_atr=0.0,
         support_spring_touch_body_tol_atr=0.50,
+        support_spring_min_breakdown_depth=0.03,
+        support_spring_min_base_duration_days=30,
+        support_spring_max_base_duration_days=365,
+        support_spring_min_base_duration_weekly_days=60,
+        support_spring_max_base_duration_weekly_days=730,
     )
 
 
@@ -549,6 +554,11 @@ def v7_spring_only_experiment() -> RecognitionExperimentConfig:
         admission_types=frozenset({"support_spring"}),
         support_spring_touch_gap_atr=None,
         support_spring_touch_body_tol_atr=None,
+        support_spring_min_breakdown_depth=0.0,
+        support_spring_min_base_duration_days=0,
+        support_spring_max_base_duration_days=0,
+        support_spring_min_base_duration_weekly_days=0,
+        support_spring_max_base_duration_weekly_days=0,
     )
 
 

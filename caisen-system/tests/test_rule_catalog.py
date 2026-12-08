@@ -21,7 +21,9 @@ def test_catalog_covers_exactly_ten_active_pattern_ids_with_verified_sources():
 
     rules = {item["rule_id"]: item for item in catalog["patterns"]}
     assert set(rules) == ACTIVE_PATTERN_IDS
-    assert set(rules) == set(BOOK_PATTERNS)
+    # pure_neckline_bottom is an engine label, not one of the ten named
+    # source-book rule catalog entries.
+    assert set(rules).issubset(BOOK_PATTERNS)
     assert len(rules) == 10
     assert catalog["rule_set_version"] == "caisen-rules-v7"
     assert len(rules) == len(catalog["patterns"])

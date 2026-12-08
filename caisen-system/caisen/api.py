@@ -48,7 +48,7 @@ DISPLAY_DERIVATION_VERSION = "scan_decision_v4_watch_2atr"
 
 
 def _resolve_recognition_config(experiment: Optional[str] = None):
-    """Resolve an optional experiment profile name, defaulting strictly to V7 production."""
+    """Resolve an optional experiment profile name, defaulting to full V8 production."""
     if experiment is None:
         return production_default_recognition_config()
     if not isinstance(experiment, str):

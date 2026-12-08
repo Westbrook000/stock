@@ -23,7 +23,7 @@ from .main_bottoms import (
 from .patterns import PATTERN_LABELS, _line, _at, invalidation_atr_buffer
 from .schemas import Pattern, Pivot
 
-ENGINE_VERSION = "caisen-joint-pattern-session-v10-premature-boundary-retirement"
+ENGINE_VERSION = "caisen-joint-pattern-session-v11-flag-consolidation-invalidation"
 BOUNDARY_FIRST_ENGINE_VERSION = ENGINE_VERSION
 SOURCE_RULE_VERSION = str(MAIN_RULES.get("source_rule_version", "unknown"))
 from .research_config import recognition_context_snapshot
@@ -743,9 +743,7 @@ class DailyRecognitionSession:
                 old_index = self.local_raw[-1][0]
                 self.local_raw[-1] = candidate
                 self.local_pivots[-1] = self._pivot(center, kind, price, i, "1.5ATR_radius2")
-                for key, sequence in list(self.flag_candidates.items()):
-                    if any(p.index == old_index for p in sequence):
-                        self.flag_candidates.pop(key, None)
+                self._retire_replaced_flag_candidates(old_index, self.date_strings[i])
                 if len(self.local_pivots) >= 5:
                     sequence = tuple(self.local_pivots[-5:])
                     if [p.kind for p in sequence] == ["low", "high", "low", "high", "low"]:
@@ -925,7 +923,7 @@ class DailyRecognitionSession:
             checked_through = self._flag_floor_checked.get(cache_seq_key)
             scan_start = seq[-1].confirmed_at if checked_through is None else checked_through + 1
             if scan_start <= i and any(
-                self.close_values[j] < lo0 - invalidation_atr_buffer(self.atr_values, j)
+                self.close_values[j] < lo2 - invalidation_atr_buffer(self.atr_values, j)
                 for j in range(scan_start, i + 1)
             ):
                 self.flag_candidates.pop(key, None)
@@ -934,7 +932,7 @@ class DailyRecognitionSession:
                 formation = self.flag_formations.get(pattern_id)
                 if formation is not None and formation.state == "forming":
                     self._terminate_flag_formation(formation, "invalidated", self.date_strings[i],
-                                                   "close_below_impulse_floor", lo0)
+                                                   "close_below_consolidation_low", lo2)
                 continue
             self._flag_floor_checked[cache_seq_key] = i
             impulse, correction = hi0 - lo0, hi0 - lo2
@@ -982,7 +980,7 @@ class DailyRecognitionSession:
                         (f"pivot_{n}", float(p.price)), (f"pivot_{n}_kind", p.kind))},
                                 "first_trough_index": i0, "latest_anchor_index": i4,
                                 "pivot_scale": "flag"},
-                    neckline=dict(upper), invalidation=lo0,
+                    neckline=dict(upper), invalidation=lo2,
                     evidence=[{"code": "flag_geometry", "value": geometry},
                               {"code": "flag_lifecycle", "value": {"state": "forming",
                                "known_at": known_date, "anchors": geometry["anchors"], "events": []}},
@@ -1042,7 +1040,7 @@ class DailyRecognitionSession:
                                           "first_trough_index": i0,
                                           "latest_anchor_index": i4,
                                           "pivot_scale": "flag"},
-                              neckline=dict(upper), invalidation=lo0,
+                              neckline=dict(upper), invalidation=lo2,
                               evidence=[{"code": "flag_geometry", "value": next(
                                           item["value"] for item in formation.evidence
                                           if item["code"] == "flag_geometry")},
@@ -1296,8 +1294,26 @@ class DailyRecognitionSession:
         attached = self._attach_session_lifecycle(pattern)
         self.retired_patterns[attached["instance_id"]] = deepcopy(pattern)
 
+    def _retire_replaced_flag_candidates(self, old_index, date):
+        """Retire forming flags whose pivot anchor was replaced by a better pivot."""
+        for key, sequence in list(self.flag_candidates.items()):
+            if not any(p.index == old_index for p in sequence):
+                continue
+            self.flag_candidates.pop(key, None)
+            for cache in (self._flag_floor_checked, self._flag_geometry_cache):
+                for cache_key in list(cache):
+                    if cache_key[0] == key:
+                        cache.pop(cache_key, None)
+            anchor_key = "-".join(f"{p.index + self.coordinate_offset}:{p.kind}" for p in sequence)
+            flag_prefix = "bull_flag" if self.timeframe == "1d" else "bull_flag:1w"
+            pattern_id = f"{self.code}:{flag_prefix}:{anchor_key}"
+            formation = self.flag_formations.get(pattern_id)
+            if formation is not None and formation.state == "forming":
+                self._terminate_flag_formation(
+                    formation, "invalidated", date, "flag_anchor_replaced", formation.invalidation)
+
     def _advance_flag_lifecycles(self, index):
-        """Advance confirmed flag instances on their frozen upper boundary."""
+        """Advance confirmed flag instances and invalidate them below consolidation support."""
         if index < 0 or index >= len(self.bars):
             return
         date = self.date_strings[index] if index < len(self.date_strings) else str(
@@ -1312,17 +1328,28 @@ class DailyRecognitionSession:
             )
             if pattern.state != "confirmed" or coord_index <= int(pattern.confirmed_at):
                 continue
-            boundary = float(_at(pattern.neckline, coord_index))
             detail = {item.get("code"): item.get("value") for item in pattern.evidence}
             breakout = detail.get("flag_breakout", {}) or {}
+            geometry = detail.get("flag_geometry", {}) or {}
+            boundary = pattern.invalidation
+            if boundary is None:
+                boundary = breakout.get("pullback_low", geometry.get("pullback_low"))
+            if boundary is None:
+                points = pattern.key_points or {}
+                boundary = points.get("pullback_low", points.get("pivot_5"))
+            if boundary is None:
+                boundary = _at(pattern.neckline, coord_index)
+            if boundary is not None:
+                boundary = float(boundary)
             lifecycle = detail.get("flag_lifecycle", {}) or {}
             target = lifecycle.get("target")
             event = None
             unlocked_now = False
             buf = invalidation_atr_buffer(self.atr_values, index)
-            if float(row["close"]) < boundary - buf:
+            if boundary is not None and float(row["close"]) < boundary - buf:
                 pattern.state = "invalidated"
                 event = {"date": date, "kind": "invalidated", "boundary": boundary,
+                         "reason": "close_below_consolidation_low",
                          "threshold": boundary - buf, "atr_buffer": buf,
                          "close": float(row["close"])}
                 pattern.invalidation = boundary
@@ -1335,8 +1362,7 @@ class DailyRecognitionSession:
                     impulse = float(breakout.get("impulse_size", 0.0))
                     pullback_low = breakout.get("pullback_low")
                     if pullback_low is None:
-                        geom = detail.get("flag_geometry", {}) or {}
-                        pullback_low = geom.get("pullback_low")
+                        pullback_low = geometry.get("pullback_low")
                     if pullback_low is None:
                         pts = pattern.key_points or {}
                         pullback_low = pts.get("pullback_low", pts.get("pivot_5"))

@@ -40,12 +40,14 @@ def test_v8_triangle_top_config_profiles_and_cache_key_isolation():
     assert v8_full.bull_flag_v2_mode is True
     assert v8_full.triangle_top_mode is True
 
-    assert prod.triangle_top_mode is False
+    assert prod == v8_full
+    assert prod.triangle_top_mode is True
+    assert prod.bull_flag_v2_mode is True
     assert len(baseline.cache_key()) == 6
     assert v8_tri.cache_key() != baseline.cache_key()
     assert v8_tri.cache_key() != prod.cache_key()
     assert v8_pole.cache_key() != v8_tri.cache_key()
-    assert v8_full.cache_key() != prod.cache_key()
+    assert v8_full.cache_key() == prod.cache_key()
 
     custom_tri = RecognitionExperimentConfig(
         experiment_id="v8_triangle_top_only",

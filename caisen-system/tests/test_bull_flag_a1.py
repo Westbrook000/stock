@@ -102,7 +102,9 @@ def test_flag_a1_experiment_config_and_cache_key_isolation():
 
 
 def test_flag_a1_rejects_10pct_flagpole_and_accepts_exact_15pct_and_20pct_flagpole():
-    prod = production_default_recognition_config()
+    # Compare the A1 threshold against its V7 baseline. Production now defaults
+    # to full V8, which also enables the independent V2 flag recognizer.
+    prod = resolve_named_experiment("v7")
     a1 = resolve_named_experiment("pure_neckline_bottom_v6_flag_a1")
 
     small_bars = _make_bull_flag_bars(lo0=10.0, hi0=11.0)  # 10% flagpole

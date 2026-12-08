@@ -1413,7 +1413,7 @@ class PolePatternTracker:
                 confirmed_at=None,
                 key_points=key_points,
                 neckline=upper_line,
-                invalidation=float(pole.lo0_price),
+                invalidation=float(channel.pullback_low),
                 targets=[],
                 evidence=evidence,
                 data_version=data_version,
@@ -1480,7 +1480,7 @@ class PolePatternTracker:
             confirmed_at=confirm_idx + offset,
             key_points=key_points,
             neckline=upper_line,
-            invalidation=float(pole.lo0_price),
+            invalidation=float(channel.pullback_low),
             targets=targets,
             evidence=evidence,
             data_version=data_version,
@@ -1514,6 +1514,14 @@ class PolePatternTracker:
         )
         prior_atr = float(atr_arr[current_index - 1]) if usable_atr else 0.0
         min_buf = 2.0 * self.tick_size
+        inv_buf = invalidation_atr_buffer(session.atr_values, current_index)
+
+        # A close below a frozen consolidation floor ends that flag phase before breakout evaluation.
+        for hi0_idx, entry in list(self.active_peaks.items()):
+            channel: Optional[ParallelFlagChannel] = entry.get("channel")
+            if (channel is not None
+                    and close_curr < channel.pullback_low - inv_buf):
+                self.active_peaks.pop(hi0_idx, None)
 
         # 1. Check Buffered Breakout on frozen channels from t - 1.
         if usable_atr and math.isfinite(close_curr):
@@ -1589,7 +1597,6 @@ class PolePatternTracker:
             emitted.append(pattern)
 
         # 2. Update surviving active peaks with bar `current_index` and retire breached peaks.
-        inv_buf = invalidation_atr_buffer(session.atr_values, current_index)
         for hi0_idx, entry in list(self.active_peaks.items()):
             if hi0_idx in self.consumed_peak_indices:
                 self.active_peaks.pop(hi0_idx, None)
@@ -1650,7 +1657,9 @@ class PolePatternTracker:
             if elapsed > pole.pole_bars:
                 self.active_peaks.pop(hi0_idx, None)
                 continue
-            if close_curr < pole.lo0_price - inv_buf:
+            channel: Optional[ParallelFlagChannel] = entry.get("channel")
+            invalidation_low = channel.pullback_low if channel is not None else pole.lo0_price
+            if close_curr < invalidation_low - inv_buf:
                 self.active_peaks.pop(hi0_idx, None)
                 continue
             if (pole.hi0_price - low_curr) / pole.pole_height > self.max_retrace + 1e-12:

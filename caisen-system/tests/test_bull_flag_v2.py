@@ -23,7 +23,8 @@ def test_v8_bull_flag_v2_only_config_and_cache_key_isolation():
     assert v8_flag.pure_neckline_mode is False
     assert v8_flag.admission_types == frozenset({"bull_flag"})
 
-    assert prod.bull_flag_v2_mode is False
+    assert prod.bull_flag_v2_mode is True
+    assert prod.triangle_top_mode is True
     assert len(baseline.cache_key()) == 6
     assert v8_flag.cache_key() != baseline.cache_key()
     assert v8_flag.cache_key() != prod.cache_key()
@@ -172,6 +173,10 @@ def test_bull_flag_v2_confirms_parallel_channel_breakout_and_emits_signal():
 
     v8_flag = resolve_named_experiment("v8_bull_flag_v2_only")
     bars = _make_bull_flag_v2_bars(breakout_above_hi0=False, clear_hi0_offset=None)
+    bars.loc[36, "close"] = 11.70
+    bars.loc[36, "open"] = 11.65
+    bars.loc[36, "high"] = 11.75
+    bars.loc[36, "low"] = 11.60
     with recognition_experiment(v8_flag):
         result = recognize_daily_history(bars, "000001", "stock")
 
@@ -207,6 +212,10 @@ def test_bull_flag_v2_max_er_resists_long_flat_pre_base_dilution():
         breakout_above_hi0=False,
         clear_hi0_offset=None,
     )
+    bars.loc[66, "close"] = 11.70
+    bars.loc[66, "open"] = 11.65
+    bars.loc[66, "high"] = 11.75
+    bars.loc[66, "low"] = 11.60
     with recognition_experiment(v8_flag):
         result = recognize_daily_history(bars, "000001", "stock")
 
@@ -315,6 +324,12 @@ def test_bull_flag_v2_unified_target_unlock_and_fixed_backtest():
 
     # Case A: Breakout below hi0 -> channel_breakout (locked), then later close > hi0 unlocks pullback_low + pole_height
     bars = _make_bull_flag_v2_bars(breakout_above_hi0=False, clear_hi0_offset=3, total_days=65)
+    # Hold closes below the detected prior high through bar 38; clear it at bar 39.
+    for idx in range(36, 39):
+        bars.loc[idx, "close"] = 11.70
+        bars.loc[idx, "open"] = 11.65
+        bars.loc[idx, "high"] = 11.75
+        bars.loc[idx, "low"] = 11.60
     # Keep post-breakout closes above hi0 (12.0) but below target (~13.30) on unlock day so target_reached doesn't fire same bar
     for idx in range(39, len(bars)):
         bars.loc[idx, "close"] = 12.30
@@ -336,6 +351,7 @@ def test_bull_flag_v2_unified_target_unlock_and_fixed_backtest():
     geom = ev["flag_geometry"]
     brk = ev["flag_breakout"]
     expected_target = geom["pullback_low"] + geom["impulse"]
+    assert pat.invalidation == pytest.approx(geom["pullback_low"])
     assert brk["flag_breakout_stage"] == "prior_high_cleared"
     assert brk["measured_target_locked"] is False
     assert brk["target_unlocked_date"] == str(bars.iloc[39]["date"])
@@ -407,16 +423,41 @@ def test_bull_flag_v2_preserves_prefix_causality_and_snapshot_forming_contract()
         if k == 36:
             forming = [p for p in pref_res["patterns"] if p.pattern_type == "bull_flag" and p.state == "forming"]
             assert len(forming) == 1
+            geom = next(item["value"] for item in forming[0].evidence if item["code"] == "flag_geometry")
+            assert forming[0].invalidation == geom["pullback_low"]
             kp = forming[0].key_points
             assert any(key.startswith("pivot_") and key.endswith("_index") and isinstance(val, int) for key, val in kp.items())
             snap = current_pattern_snapshot(pref_res["patterns"])
             assert any(p.pattern_type == "bull_flag" and p.state == "forming" for p in snap)
 
 
-def test_v7_baseline_does_not_emit_v2_flag_geometry():
+def test_bull_flag_v2_forming_candidate_is_removed_after_pullback_low_break():
     from caisen.daily_incremental import recognize_daily_history
 
-    prod = production_default_recognition_config()
+    v8_flag = resolve_named_experiment("v8_bull_flag_v2_only")
+    full_bars = _make_bull_flag_v2_bars(
+        breakout_above_hi0=False, clear_hi0_offset=3, total_days=65)
+    bars = full_bars.iloc[:36].copy()
+    breakdown = bars.iloc[-1].copy()
+    breakdown["date"] = pd.Timestamp(breakdown["date"]) + pd.Timedelta(days=1)
+    breakdown["open"] = 11.25
+    breakdown["high"] = 11.20
+    breakdown["low"] = 11.08
+    breakdown["close"] = 11.10
+    bars = pd.concat([bars, breakdown.to_frame().T], ignore_index=True)
+
+    with recognition_experiment(v8_flag):
+        result = recognize_daily_history(bars, "000001", "stock")
+
+    flags = [p for p in result["patterns"] if p.pattern_type == "bull_flag"]
+    assert not any(p.state == "forming" for p in flags)
+    assert not any("bull_flag" in signal.get("pattern_types", []) for signal in result["signals"])
+
+
+def test_explicit_v7_profile_does_not_emit_v2_flag_geometry():
+    from caisen.daily_incremental import recognize_daily_history
+
+    prod = resolve_named_experiment("v7")
     bars = _make_bull_flag_v2_bars(breakout_above_hi0=False, clear_hi0_offset=None)
     with recognition_experiment(prod):
         res = recognize_daily_history(bars, "000001", "stock")

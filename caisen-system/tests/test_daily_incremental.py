@@ -229,7 +229,7 @@ def test_weekly_recognition_uses_same_engine_and_twelve_month_maturity():
     result = recognize_weekly_history(weekly_bars, "WEEKLY", "stock", tick_size=0.01)
     assert result["performance"]["timeframe"] == "1w"
     assert result["performance"]["engine_version"] == \
-        "caisen-joint-pattern-session-v10-premature-boundary-retirement"
+        "caisen-joint-pattern-session-v11-flag-consolidation-invalidation"
     assert all(pattern.timeframe == "1w" for pattern in result["patterns"])
 
 
@@ -264,7 +264,7 @@ def test_boundary_first_dispatch_is_explicit_and_reports_pair_reuse():
                                      performance=performance)
 
     assert signals == []
-    assert performance["engine_version"] == "caisen-joint-pattern-session-v10-premature-boundary-retirement"
+    assert performance["engine_version"] == "caisen-joint-pattern-session-v11-flag-consolidation-invalidation"
     assert performance["effective_recognizer"] == performance["engine_version"]
     assert performance["bars_appended"] == len(bars)
     assert performance["prefix_frame_builds"] <= len(bars)
@@ -314,12 +314,12 @@ def test_confirmed_flag_lifecycle_invalidates_before_target_touch():
                      "low": 14.8, "close": 15.0},
                     {"date": pd.Timestamp("2026-01-06"), "open": 14.9, "high": 15.0,
                      "low": 14.7, "close": 14.9},
-                    {"date": pd.Timestamp("2026-01-07"), "open": 14.7, "high": 16.0,
-                     "low": 14.6, "close": 14.7}]
+                    {"date": pd.Timestamp("2026-01-07"), "open": 15.1, "high": 15.2,
+                     "low": 14.9, "close": 15.0}]
     pattern = Pattern(
         "flag-instance", "FLAG", "stock", "1d", "bull_flag", "bullish", "confirmed",
         "2026-01-01", 1, confirmation_date="2026-01-06", data_version="freeze-A",
-        neckline={"slope": -0.1, "intercept": 15.0}, targets=[15.5],
+        neckline={"slope": -0.1, "intercept": 15.0}, invalidation=15.2, targets=[15.5],
         evidence=[{"code": "flag_lifecycle", "value": {"state": "confirmed", "target": 15.5,
                   "events": [{"date": "2026-01-06", "kind": "confirmed"}]}}],
     )
@@ -330,7 +330,8 @@ def test_confirmed_flag_lifecycle_invalidates_before_target_touch():
     assert pattern.state == "invalidated"
     lifecycle = next(item["value"] for item in pattern.evidence if item["code"] == "flag_lifecycle")
     assert lifecycle["events"][-1]["kind"] == "invalidated"
-    assert lifecycle["events"][-1]["boundary"] == 14.8
+    assert lifecycle["events"][-1]["boundary"] == 15.2
+    assert lifecycle["events"][-1]["reason"] == "close_below_consolidation_low"
 
 
 def test_confirmed_flag_reaches_first_recorded_target_when_not_invalidated():
@@ -400,6 +401,7 @@ def test_flag_freezes_forming_geometry_before_a_later_bar_can_confirm(monkeypatc
     assert signals[0]["signal_date"] == "2026-01-22"
     assert signals[0]["pattern"]["confirmation_date"] == "2026-01-22"
     confirmed = signals[0]["pattern"]
+    assert confirmed["invalidation"] == 16.0
     evidence = {item["code"]: item["value"] for item in confirmed["evidence"]}
     flag_lifecycle = evidence["flag_lifecycle"]
     joint_lifecycle = evidence["joint_lifecycle"]
@@ -472,7 +474,7 @@ def test_flag_confirmation_is_suppressed_by_active_main_and_not_released_retroac
     assert lifecycle["entry_eligible_at_confirmation"] is False
 
 
-def test_flag_forming_snapshot_invalidates_when_price_breaks_impulse_floor(monkeypatch):
+def test_flag_forming_snapshot_invalidates_when_price_breaks_consolidation_low(monkeypatch):
     from caisen.schemas import Pivot
 
     monkeypatch.setattr("caisen.daily_incremental._neckline_formation_coverage",
@@ -496,16 +498,61 @@ def test_flag_forming_snapshot_invalidates_when_price_breaks_impulse_floor(monke
     session._check_bull_flag()
     pattern = next(iter(session.flag_formations.values()))
 
-    session.bars.append({"date": pd.Timestamp("2026-01-22"), "open": 9.5,
-                         "high": 10.0, "low": 8.9, "close": 9.0, "volume": 1000})
+    session.bars.append({"date": pd.Timestamp("2026-01-22"), "open": 15.3,
+                         "high": 15.5, "low": 15.0, "close": 15.4, "volume": 1000})
     session.date_strings.append("2026-01-22")
     session.atr_values.append(1.0)
     session._check_bull_flag()
 
     assert pattern.state == "invalidated"
+    assert pattern.invalidation == 16.0
     lifecycle = next(item["value"] for item in pattern.evidence if item["code"] == "flag_lifecycle")
     assert lifecycle["events"][-1]["kind"] == "invalidated"
-    assert lifecycle["events"][-1]["reason"] == "close_below_impulse_floor"
+    assert lifecycle["events"][-1]["reason"] == "close_below_consolidation_low"
+
+
+def test_flag_forming_snapshot_is_retired_when_its_anchor_is_replaced(monkeypatch):
+    from caisen.schemas import Pivot
+
+    monkeypatch.setattr("caisen.daily_incremental._neckline_formation_coverage",
+                        lambda *args, **kwargs: {"passed": True})
+    session = DailyRecognitionSession("FLAG", "stock", tick_size=0.01)
+    dates = pd.date_range("2026-01-01", periods=21, freq="D")
+    session.bars = [{"date": date, "open": 18.5, "high": 19.0, "low": 17.0,
+                     "close": 18.5, "volume": 1000} for date in dates]
+    session.bars[5].update(high=20.0, low=19.0, close=19.5)
+    session.bars[10].update(high=17.0, low=15.0, close=15.5)
+    session.bars[15].update(high=19.0, low=18.0, close=18.5)
+    session.bars[20].update(high=18.0, low=16.0, close=17.0)
+    session.date_strings = [str(date.date()) for date in dates]
+    session.atr_values = [1.0] * 21
+    seq = (Pivot(0, "2026-01-01", 10.0, "low", 20, "2026-01-21"),
+           Pivot(5, "2026-01-06", 20.0, "high", 20, "2026-01-21"),
+           Pivot(10, "2026-01-11", 15.0, "low", 20, "2026-01-21"),
+           Pivot(15, "2026-01-16", 19.0, "high", 20, "2026-01-21"),
+           Pivot(20, "2026-01-21", 16.0, "low", 20, "2026-01-21"))
+    session.flag_candidates["flag-geometry"] = seq
+    session._check_bull_flag()
+    pattern = next(iter(session.flag_formations.values()))
+    original_key = tuple(p.index for p in seq)
+    session.local_pivots = list(seq)
+    session.local_raw = [(p.index, p.kind, float(p.price), 1.0) for p in seq]
+    for offset in range(4):
+        date = pd.Timestamp("2026-01-22") + pd.Timedelta(days=offset)
+        session.bars.append({"date": date, "open": 17.5, "high": 18.0,
+                             "low": 17.0, "close": 17.5, "volume": 1000})
+        session.date_strings.append(str(date.date()))
+        session.atr_values.append(1.0)
+    session.bars[22].update(open=15.25, high=15.35, low=15.15, close=15.2)
+
+    assert session._append_local_pivot(24) is True
+
+    assert pattern.state == "invalidated"
+    assert original_key not in session.flag_candidates
+    assert any(retired.pattern_id == pattern.pattern_id
+               for retired in session.retired_patterns.values())
+    lifecycle = next(item["value"] for item in pattern.evidence if item["code"] == "flag_lifecycle")
+    assert lifecycle["events"][-1]["reason"] == "flag_anchor_replaced"
 
 
 def test_flag_buffered_cross_during_pairing_cannot_rearm_after_reset(monkeypatch):

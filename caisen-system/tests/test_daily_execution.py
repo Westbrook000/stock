@@ -42,8 +42,15 @@ def test_retired_strategies_and_weekly_backtests_cannot_execute():
 def test_only_fixed_execution_plan_uses_actual_entry_not_old_structure_or_target():
     from caisen.plans import build_trade_plan
     candidate=dict(pattern_id='p',pattern_type='w_bottom',direction='bullish',state='confirmed',
-                   invalidation=2,targets=[10.01],volume_verified=False,evidence=[])
-    plan=build_trade_plan(candidate,10)
+                   confirmation_date='2024-01-03',invalidation=2,targets=[10.01],
+                   volume_verified=False,neckline={'slope':0,'intercept':11},
+                   key_points={'pivot_1':8,'pivot_1_kind':'low','pivot_1_index':0,
+                               'pivot_2':10,'pivot_2_kind':'low','pivot_2_index':1},evidence=[])
+    bars=pd.DataFrame([('2024-01-01',8,8.1,7.9,8,100),
+                       ('2024-01-02',10,10.1,9.9,10,100),
+                       ('2024-01-03',10,10.2,9.9,10,100)],
+                      columns=['date','open','high','low','close','volume'])
+    plan=build_trade_plan(candidate,10,bars=bars)
     assert plan['decision']=='CONSIDER_BUY'
     assert abs(plan['stop']-9.2)<1e-9
     assert plan['targets']==[12]
@@ -57,5 +64,11 @@ def test_only_fixed_execution_plan_uses_actual_entry_not_old_structure_or_target
 def test_confirmed_flag_can_buy_before_old_measured_target_unlock():
     from caisen.plans import build_trade_plan
     candidate=dict(pattern_id='flag',pattern_type='bull_flag',direction='bullish',state='confirmed',
-                   evidence=[dict(code='measured_target_locked',value=True)])
-    assert build_trade_plan(candidate,10)['decision']=='CONSIDER_BUY'
+                   confirmation_date='2024-01-03',key_points={'pivot_1':10,'pivot_2':12},
+                   evidence=[dict(code='flag_breakout',value={
+                       'prior_high':12,'pullback_low':11,'impulse_size':2})])
+    bars=pd.DataFrame([('2024-01-03',11.5,11.9,11.4,11.8,100)],
+                      columns=['date','open','high','low','close','volume'])
+    plan=build_trade_plan(candidate,11.8,bars=bars)
+    assert plan['decision']=='CONSIDER_BUY'
+    assert plan['measured_target_status']=='pending_prior_high'

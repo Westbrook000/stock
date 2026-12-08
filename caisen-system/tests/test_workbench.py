@@ -215,8 +215,8 @@ def test_backtest_page_has_one_fixed_daily_research_entry():
 def test_modified_workbench_assets_use_current_cache_version():
     from pathlib import Path
     html = (Path(__file__).parents[1] / "caisen" / "static" / "index.html").read_text(encoding="utf-8")
-    assert "/static/pattern-chart.js?v=20261120-anchor-offset" in html
-    assert "/static/app.js?v=20261123-ui" in html
+    assert "/static/pattern-chart.js?v=20261207-dense-boundary" in html
+    assert "/static/app.js?v=20261207-spring-watch-copy" in html
     assert "/static/workspace.css?v=20261123-ui" in html
     assert "/static/app.css?v=20261122-history-results" in html
     for asset in ("refresh_report.js", "scan-filters.js", "http-client.js"):
@@ -378,7 +378,7 @@ def test_detail_chart_exposes_range_controls_and_both_zoom_modes():
     assert "resize" in js
     assert "renderDetailChart(lastAnalysis" in js
     assert "显示 ${bars.length.toLocaleString()} / ${allBars.length.toLocaleString()}" in js
-    assert "grid:[{left:120,right:70,top:66,height:'55%'},{left:120,right:70,top:'74%',height:'14%'}]" in js
+    assert "grid:[{left:120,right:130,top:66,height:'55%'},{left:120,right:130,top:'74%',height:'14%'}]" in js
 
 
 def test_single_symbol_refresh_keeps_success_message_after_reanalysis():

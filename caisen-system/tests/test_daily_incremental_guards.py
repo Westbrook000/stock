@@ -107,9 +107,10 @@ def test_cached_breakout_pre_maturity_cross_consumes_same_frozen_boundary(monkey
     assert early == []
     assert after_maturity == []
     assert session.consumed_neckline_phases
-    candidate = next(iter(session.active.values()))
-    assert candidate["pattern"].state == "expired"
-    detail = {item["code"]: item["value"] for item in candidate["pattern"].evidence}
+    terminal = next(pattern for pattern in session.retired_patterns.values()
+                    if pattern.pattern_id == "cached-bottom")
+    assert terminal.state == "expired"
+    detail = {item["code"]: item["value"] for item in terminal.evidence}
     assert detail["neckline_selection"]["early_breakouts"][0]["date"] == "2024-06-30"
     assert detail["main_structure"]["terminal_state"] == "expired"
     assert detail["joint_lifecycle"]["state_at"] == "expired"

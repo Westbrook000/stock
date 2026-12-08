@@ -41,6 +41,7 @@ def _run_preflight(tmp_path, monkeypatch, members, registry):
 
     monkeypatch.setattr(daily_research, "run_daily_research", fake_run_daily_research)
     monkeypatch.setattr(daily_research, "_all_ledger_checks_pass", lambda *_: True)
+    monkeypatch.setattr(runner, "_tree_rss_bytes", lambda _pid: 1)
     monkeypatch.setattr(sys, "argv", [
         "run_e1_lifecycle_replay.py", "--sample", "all1000",
         "--snapshot-root", str(snapshot), "--universe", str(universe),

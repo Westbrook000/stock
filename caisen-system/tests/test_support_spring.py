@@ -176,8 +176,10 @@ def test_support_spring_tracer_bullet_recognizes_and_executes_20pct_target():
 def test_support_spring_enabled_in_production_default_and_flag_a1_disabled():
     prod = production_default_recognition_config()
     v6 = pure_neckline_bottom_v6_max_touch_experiment()
-    assert prod == resolve_named_experiment("pure_neckline_bottom_v7_support_spring")
-    assert prod.experiment_id == "pure_neckline_bottom_v7_support_spring"
+    assert prod == resolve_named_experiment("pure_neckline_bottom_v8_pole_patterns")
+    assert prod.experiment_id == "pure_neckline_bottom_v8_pole_patterns"
+    assert prod.bull_flag_v2_mode is True
+    assert prod.triangle_top_mode is True
     assert prod.support_spring_mode is True
     assert prod.support_spring_reclaim_buffer_atr == 0.75
     assert prod.support_spring_allow_drawdown_only is False
@@ -529,7 +531,7 @@ def test_support_spring_reclaim_buffer_atr_blocks_weak_reclaim_and_confirms_stro
 
 def test_support_spring_pos_only_rejects_dd_only_and_keeps_low_position():
     prod = production_default_recognition_config()
-    assert prod.experiment_id == "pure_neckline_bottom_v7_support_spring"
+    assert prod.experiment_id == "pure_neckline_bottom_v8_pole_patterns"
     assert prod.support_spring_allow_drawdown_only is False
 
     cfg_075 = resolve_named_experiment("pure_neckline_bottom_v6_support_spring_reclaim_075atr")
@@ -549,7 +551,7 @@ def test_support_spring_pos_only_rejects_dd_only_and_keeps_low_position():
     }
 
     sigs_with_dd = _spring_signals(bars, cfg_075)
-    sigs_v7 = _spring_signals(bars, prod)
+    sigs_prod = _spring_signals(bars, prod)
     sigs_pos_only = _spring_signals(bars, cfg_pos_only)
     assert len(sigs_with_dd) == 1
     low_pos_ev = next(
@@ -557,7 +559,7 @@ def test_support_spring_pos_only_rejects_dd_only_and_keeps_low_position():
     )
     assert low_pos_ev["position_pass"] is False
     assert low_pos_ev["drawdown_pass"] is True
-    assert sigs_v7 == []
+    assert sigs_prod == []
     assert sigs_pos_only == []
 
 
@@ -608,9 +610,9 @@ def test_support_spring_strict_corridor_requires_every_touch_on_candle():
     daily = pd.read_csv(csv_path, parse_dates=["date"])
     weekly = aggregate_weekly(daily, calendar=default_china_calendar())
 
-    full_v7 = production_default_recognition_config()
+    full_v8 = production_default_recognition_config()
     cfg_p0_d3 = resolve_named_experiment("v7_spring_only_p0_depth3")
-    with recognition_experiment(full_v7):
+    with recognition_experiment(full_v8):
         full_1d = [s for s in recognize_daily_history(daily, "510680", "etf")["signals"] if "support_spring" in s.get("pattern_types", [])]
         full_1w = [s for s in recognize_weekly_history(weekly, "510680", "etf")["signals"] if "support_spring" in s.get("pattern_types", [])]
     with recognition_experiment(cfg_p0_d3):
@@ -619,7 +621,7 @@ def test_support_spring_strict_corridor_requires_every_touch_on_candle():
     assert [s["signal_date"] for s in only_1d] == [s["signal_date"] for s in full_1d]
     assert [s["signal_date"] for s in only_1w] == [s["signal_date"] for s in full_1w]
 
-    for cfg in (full_v7, cfg_050, cfg_025):
+    for cfg in (full_v8, cfg_050, cfg_025):
         with recognition_experiment(cfg):
             res_1d = recognize_daily_history(daily, "510680", "etf")
             res_1w = recognize_weekly_history(weekly, "510680", "etf")

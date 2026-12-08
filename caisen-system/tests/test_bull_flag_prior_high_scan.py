@@ -57,6 +57,11 @@ def _synthesize_for_bars(sub_bars, recognition, *, has_position: bool = False, c
 def test_lifecycle_and_decision_transition_from_target_locked_to_prior_high_cleared():
     # Breakout on bar 36 below hi0 (12.0), then post-breakout close > hi0 on bar 39
     bars = _make_bull_flag_v2_bars(breakout_above_hi0=False, clear_hi0_offset=3, total_days=65)
+    for idx in range(36, 39):
+        bars.loc[idx, "close"] = 11.70
+        bars.loc[idx, "open"] = 11.65
+        bars.loc[idx, "high"] = 11.75
+        bars.loc[idx, "low"] = 11.60
     for idx in range(39, len(bars)):
         bars.loc[idx, "close"] = 12.30
         bars.loc[idx, "open"] = 12.15
@@ -137,6 +142,11 @@ def test_same_day_prior_high_cleared_surfaces_reason_without_breaking_consider_b
 
     # Full-history backtest behavior remains completely unchanged for channel_breakout -> later unlock
     delayed_bars = _make_bull_flag_v2_bars(breakout_above_hi0=False, clear_hi0_offset=3, total_days=65)
+    for idx in range(36, 39):
+        delayed_bars.loc[idx, "close"] = 11.70
+        delayed_bars.loc[idx, "open"] = 11.65
+        delayed_bars.loc[idx, "high"] = 11.75
+        delayed_bars.loc[idx, "low"] = 11.60
     for idx in range(39, len(delayed_bars)):
         delayed_bars.loc[idx, "close"] = 12.30
         delayed_bars.loc[idx, "open"] = 12.15

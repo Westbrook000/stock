@@ -764,8 +764,8 @@ def pure_neckline_bottom_v8_pole_patterns_experiment() -> RecognitionExperimentC
 
 
 def production_default_recognition_config() -> RecognitionExperimentConfig:
-    """Default recognition configuration V7 (pure_neckline_bottom_v7_support_spring) used by production backtests and market scans."""
-    return pure_neckline_bottom_v7_support_spring_experiment()
+    """Full V8 production configuration used by market scans and backtests."""
+    return pure_neckline_bottom_v8_pole_patterns_experiment()
 
 
 def resolve_named_experiment(name: Optional[str]) -> Optional[RecognitionExperimentConfig]:

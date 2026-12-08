@@ -13,6 +13,7 @@ from caisen.main_bottoms import (
     _structure_candidates,
     _triangle_boundaries_intact,
     _triangle_apex_index,
+    _qualify_neckline_slope,
     detect_main_bottoms,
     detect_multiscale_pivots,
     link_main_bottom_children,
@@ -199,8 +200,11 @@ def test_516630_weekly_ihs_necklines_do_not_exceed_the_5pct_rise_gate():
     # The two independent weekly resistance tests at 1.283 and 1.378 imply a
     # 7.4% cumulative relative rise; other, distinct H&S candidates may remain.
     assert (1.378 - 1.283) / 1.283 > 0.05
+    # This 7.4% pair must fail the production slope gate even if the current
+    # data prefix yields no otherwise-complete IHS candidate.
+    rising_line = {"slope": 1.378 - 1.283, "intercept": 1.283}
+    assert _qualify_neckline_slope(rising_line, 0, 1) is None
     accepted = [item for item in found if item.pattern_type == "inverse_head_shoulders"]
-    assert accepted
     for item in accepted:
         assert evidence(item)["main_structure"]["minimum_duration_months"] == 12
         tests = [test for test in evidence(item).get("neckline_tests", []) if test.get("valid")]

@@ -10,7 +10,11 @@ def bars(rows):
 
 
 def signal(date):
-    return dict(signal_date='2026-01-05',entry_date=date,pattern_ids=['fixture-pattern'])
+    pattern = {'pattern_id':'fixture-pattern','pattern_type':'support_spring','direction':'bullish',
+               'state':'confirmed','evidence':[]}
+    return dict(signal_date='2026-01-05',entry_date=date,pattern_id='fixture-pattern',
+                pattern_ids=['fixture-pattern'],pattern_types=['support_spring'],
+                pattern=pattern,patterns=[pattern])
 
 
 def test_backtrader_enters_next_open_exits_fixed_target_and_uses_zero_fees():

@@ -140,7 +140,7 @@ def scan_env(tmp_path, monkeypatch):
     return tmp_path, _AsgiClient(api.app)
 
 
-def test_api_experiment_param_validation_and_v7_default(scan_env):
+def test_api_experiment_param_validation_and_v8_default(scan_env):
     root, client = scan_env
     bars = _make_bull_flag_v2_bars(breakout_above_hi0=True, clear_hi0_offset=None, total_days=55).iloc[:37].copy()
     _write_csv_instrument(root, "000001", "stock", bars)
@@ -152,11 +152,12 @@ def test_api_experiment_param_validation_and_v7_default(scan_env):
     bad_scan = client.post("/api/v1/scans", json={"timeframes": ["1d"], "kinds": ["stock"], "experiment": "no_such_exp"})
     assert bad_scan.status_code == 400
 
-    # 2. Omitted or empty experiment defaults strictly to V7 production baseline.
+    # 2. Omitted or empty experiment defaults to the full V8 production profile.
     default_analysis = client.get("/api/v1/analysis", params={"code": "000001", "kind": "stock"})
     assert default_analysis.status_code == 200
     default_payload = default_analysis.json()
     assert default_payload["recognition_experiment"] == production_default_recognition_config().experiment_id
+    assert default_payload["recognition_experiment"] == "pure_neckline_bottom_v8_pole_patterns"
 
     default_scan = client.post("/api/v1/scans", json={"timeframes": ["1d"], "kinds": ["stock"]})
     assert default_scan.status_code == 202
@@ -239,6 +240,10 @@ def test_api_bull_flag_v2_1d_and_1w_watch_locked_and_prior_high_cleared(scan_env
 
     # 2. 1d breakout below hi0 -> CONSIDER_BUY + bull_flag_target_locked + pending_prior_high
     buy_locked_1d = bars_locked_full.iloc[:37].copy()
+    buy_locked_1d.loc[36, "close"] = 11.70
+    buy_locked_1d.loc[36, "open"] = 11.65
+    buy_locked_1d.loc[36, "high"] = 11.75
+    buy_locked_1d.loc[36, "low"] = 11.60
     _write_csv_instrument(root, "000011", "stock", buy_locked_1d)
 
     # 3. 1d follow-through clearing hi0 -> bull_flag_prior_high_cleared + unlocked target

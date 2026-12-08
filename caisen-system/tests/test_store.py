@@ -254,8 +254,8 @@ class StoreTests(unittest.TestCase):
                 original_history = store.get_lifecycle_events(analysis_batch_id="prefix-run-1")
                 self.assertEqual([event["kind"] for event in original_history], ["paired"])
 
-                session.append_bar({"date": "2025-01-03", "open": 8.9, "high": 9.0,
-                                    "low": 8.7, "close": 8.8, "volume": 120})
+                session.append_bar({"date": "2025-01-03", "open": 7.1, "high": 7.2,
+                                    "low": 6.8, "close": 7.0, "volume": 120})
                 terminal = session.retired_patterns[next(iter(session.retired_patterns))]
                 terminal_payload = terminal.to_dict()
                 save_pattern(terminal_payload, analysis_batch_id="prefix-run-1")

@@ -13,7 +13,7 @@ import math
 import pandas as pd
 
 
-VARIANT_NAMES = ("production_v8", "frozen_confirmation", "frozen_confirmation_flag")
+VARIANT_NAMES = ("production_v8", "frozen_confirmation")
 PAIRED_IDENTITY_FIELDS = ("data_fingerprint", "universe_fingerprint", "data_cutoff",
                           "execution_fingerprint")
 _EVENT_KIND = {
@@ -268,7 +268,7 @@ def _summarize_variant(run):
 
 
 def summarize_paired_replay(variant_runs):
-    """Summarize three variants, refusing non-paired data or execution inputs.
+    """Summarize the paired replays, refusing non-paired data or execution inputs.
 
     Each variant has ``metadata`` carrying the four fingerprints in
     ``PAIRED_IDENTITY_FIELDS`` and ``accounts`` containing full per-security
@@ -307,5 +307,5 @@ def summarize_paired_replay(variant_runs):
         summaries[name], conflicts[name] = _summarize_variant(variant_runs[name])
     return {"research_only": True, "paired_account_count": len(reference_members),
             "paired_identity": reference, "variants": summaries,
-            "conflicts": conflicts["frozen_confirmation_flag"]}
+            "conflicts": conflicts["frozen_confirmation"]}
 

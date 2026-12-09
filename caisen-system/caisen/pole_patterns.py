@@ -21,18 +21,6 @@ _INV_PHI = (math.sqrt(5.0) - 1.0) / 2.0
 _INV_PHI2 = 1.0 - _INV_PHI
 
 
-def _valid_near_parallel_width_ratio(initial_width, terminal_width, minimum, maximum) -> bool:
-    """Whether a positive flag channel narrows within the configured inclusive range."""
-    values = (float(initial_width), float(terminal_width), float(minimum), float(maximum))
-    if not all(math.isfinite(value) for value in values):
-        return False
-    initial, terminal, lower, upper = values
-    if initial <= 0.0 or terminal <= 0.0 or not (0.0 < lower <= upper <= 1.0):
-        return False
-    ratio = terminal / initial
-    return lower - 1e-12 <= ratio <= upper + 1e-12
-
-
 @dataclass(frozen=True)
 class PriorThrust:
     """Causal upward thrust (Flagpole or Prior Rally) selected by maximum close-based Kaufman ER."""
@@ -69,10 +57,6 @@ class ParallelFlagChannel:
     pullback_low_date: str
     retrace_ratio: float
     max_wick_pierce_atr: float
-    lower_slope: Optional[float] = None
-    initial_width: Optional[float] = None
-    terminal_width: Optional[float] = None
-    terminal_width_ratio: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -285,9 +269,6 @@ def fit_parallel_flag_channel(
     max_retrace: float = 0.50,
     max_channel_width_ratio: float = 0.35,
     max_wick_pierce_atr: float = 0.50,
-    near_parallel_mode: bool = False,
-    min_terminal_width_ratio: float = 0.80,
-    max_terminal_width_ratio: float = 1.00,
 ) -> Optional[ParallelFlagChannel]:
     """Solve 1D convex minimum-width downward-sloping parallel channel over `[hi0+1, frozen_idx]`."""
     hi0_idx = pole.hi0_idx
@@ -356,29 +337,6 @@ def fit_parallel_flag_channel(
     candidates = [(w1, x1), (w2, x2), (_eval(a_mid)[0], a_mid)]
     _, slope_best = min(candidates, key=lambda item: item[0])
     width, b_top, b_bot = _eval(slope_best)
-    upper_slope = float(slope_best)
-    lower_slope = float(slope_best)
-    initial_width = terminal_width = float(width)
-    terminal_width_ratio = 1.0
-    if near_parallel_mode:
-        upper_slope = float(np.polyfit(xs_u, bt_u, 1)[0])
-        lower_slope = float(np.polyfit(xs_l, bb_l, 1)[0])
-        if upper_slope >= 0.0 or lower_slope >= 0.0:
-            return None
-        b_top = float(np.max(bt_u - upper_slope * xs_u))
-        b_bot = float(np.min(bb_l - lower_slope * xs_l))
-        x_start = float(hi0_idx)
-        x_end = float(pb_end)
-        initial_width = (upper_slope * x_start + b_top) - (lower_slope * x_start + b_bot)
-        terminal_width = (upper_slope * x_end + b_top) - (lower_slope * x_end + b_bot)
-        if initial_width <= 0.0 or terminal_width <= 0.0:
-            return None
-        terminal_width_ratio = terminal_width / initial_width
-        if not _valid_near_parallel_width_ratio(
-            initial_width, terminal_width, min_terminal_width_ratio, max_terminal_width_ratio
-        ):
-            return None
-        width = max(initial_width, terminal_width)
 
     # Require genuine downward slope (reject flat horizontal boxes).
     if -slope_best * float(flag_bars) < max(float(tick_size), 0.01 * pole_height):
@@ -392,7 +350,7 @@ def fit_parallel_flag_channel(
         body_top_arr,
         high_arr,
         atr_arr,
-        upper_slope,
+        slope_best,
         b_top,
         hi0_idx,
         pb_end,
@@ -407,7 +365,7 @@ def fit_parallel_flag_channel(
         body_bot_arr,
         low_arr,
         atr_arr,
-        lower_slope,
+        slope_best,
         b_bot,
         pb_start,
         pb_end,
@@ -423,7 +381,7 @@ def fit_parallel_flag_channel(
         frozen_idx=int(frozen_idx),
         frozen_date=date_strings[frozen_idx],
         flag_bars=int(flag_bars),
-        slope=float(upper_slope),
+        slope=float(slope_best),
         upper_intercept=float(b_top),
         lower_intercept=float(b_bot),
         width=float(width),
@@ -433,10 +391,6 @@ def fit_parallel_flag_channel(
         pullback_low_date=date_strings[pullback_low_idx],
         retrace_ratio=float(retrace_ratio),
         max_wick_pierce_atr=float(max(upper_pierce, lower_pierce)),
-        lower_slope=float(lower_slope),
-        initial_width=float(initial_width),
-        terminal_width=float(terminal_width),
-        terminal_width_ratio=float(terminal_width_ratio),
     )
 
 
@@ -1030,9 +984,6 @@ class PolePatternTracker:
         self.max_retrace = float(getattr(config, "bull_flag_v2_max_retrace", 0.50))
         self.max_channel_width_ratio = float(getattr(config, "bull_flag_v2_max_channel_width_ratio", 0.35))
         self.max_wick_pierce_atr = float(getattr(config, "bull_flag_v2_max_wick_pierce_atr", 0.50))
-        self.near_parallel_mode = bool(getattr(config, "bull_flag_v2_near_parallel_mode", False))
-        self.min_terminal_width_ratio = float(getattr(config, "bull_flag_v2_min_terminal_width_ratio", 0.80))
-        self.max_terminal_width_ratio = float(getattr(config, "bull_flag_v2_max_terminal_width_ratio", 1.00))
 
         self.triangle_top_mode = bool(getattr(config, "triangle_top_mode", False))
         self.tri_rally_min_bars = int(getattr(config, "triangle_top_rally_min_bars", 10))
@@ -1373,11 +1324,10 @@ class PolePatternTracker:
     ) -> Pattern:
         offset = int(session.coordinate_offset)
         slope = float(channel.slope)
-        lower_slope = float(channel.lower_slope if channel.lower_slope is not None else slope)
         upper_intercept_global = float(channel.upper_intercept - slope * offset)
-        lower_intercept_global = float(channel.lower_intercept - lower_slope * offset)
+        lower_intercept_global = float(channel.lower_intercept - slope * offset)
         upper_line = {"slope": slope, "intercept": upper_intercept_global}
-        lower_line = {"slope": lower_slope, "intercept": lower_intercept_global}
+        lower_line = {"slope": slope, "intercept": lower_intercept_global}
 
         anchors = [
             {"date": pole.lo0_date, "price": float(pole.lo0_price), "kind": "low"},
@@ -1435,14 +1385,10 @@ class PolePatternTracker:
             "pullback_low_index": int(channel.pullback_low_idx + offset),
             "pullback_low_date": channel.pullback_low_date,
             "channel_slope": slope,
-            "channel_lower_slope": lower_slope,
             "channel_upper_intercept": upper_intercept_global,
             "channel_lower_intercept": lower_intercept_global,
             "channel_width": float(channel.width),
             "channel_width_ratio": float(channel.width_ratio),
-            "channel_initial_width": float(channel.initial_width if channel.initial_width is not None else channel.width),
-            "channel_terminal_width": float(channel.terminal_width if channel.terminal_width is not None else channel.width),
-            "channel_terminal_width_ratio": float(channel.terminal_width_ratio if channel.terminal_width_ratio is not None else 1.0),
             "max_wick_pierce_atr": float(channel.max_wick_pierce_atr),
             "prior_position_ratio": pole.prior_position_ratio,
             "lower_rail": lower_line,
@@ -1779,9 +1725,6 @@ class PolePatternTracker:
                     max_retrace=self.max_retrace,
                     max_channel_width_ratio=self.max_channel_width_ratio,
                     max_wick_pierce_atr=self.max_wick_pierce_atr,
-                    near_parallel_mode=self.near_parallel_mode,
-                    min_terminal_width_ratio=self.min_terminal_width_ratio,
-                    max_terminal_width_ratio=self.max_terminal_width_ratio,
                 )
                 if fitted is not None:
                     entry["channel"] = fitted

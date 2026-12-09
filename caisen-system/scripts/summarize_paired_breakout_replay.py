@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate and summarize the three frozen-data breakout replay variants."""
+"""Compare production V8 with the frozen confirmation replay."""
 
 from __future__ import annotations
 
@@ -199,13 +199,11 @@ def main():
     parser.add_argument("--snapshot", type=Path, required=True)
     parser.add_argument("--production-v8", type=Path, required=True)
     parser.add_argument("--frozen-confirmation", type=Path, required=True)
-    parser.add_argument("--frozen-confirmation-flag", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     snapshot_root, snapshot_manifest, universe, snapshot_hash = verify_input_snapshot(args.snapshot)
     cutoff = snapshot_manifest["date_to"]
-    report_dirs = dict(zip(VARIANT_NAMES, (args.production_v8, args.frozen_confirmation,
-                                          args.frozen_confirmation_flag)))
+    report_dirs = dict(zip(VARIANT_NAMES, (args.production_v8, args.frozen_confirmation)))
     runs = {name: _load_variant(name, path, snapshot_root, snapshot_manifest,
                                 snapshot_hash, universe, cutoff)
             for name, path in report_dirs.items()}

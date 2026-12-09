@@ -42,12 +42,12 @@ def test_paired_replay_reports_conflicts_waits_and_paired_trade_metrics():
     curve = [{"date": "2026-01-04", "equity": 100000, "invested_value": 0},
              {"date": "2026-01-08", "equity": 100200, "invested_value": 0}]
     runs = {name: _variant([_account("AAA", signals=[signal], trades=[trade], daily_equity=curve)])
-            for name in ("production_v8", "frozen_confirmation", "frozen_confirmation_flag")}
+            for name in ("production_v8", "frozen_confirmation")}
 
     report = summarize_paired_replay(runs)
 
     assert report["paired_account_count"] == 1
-    summary = report["variants"]["frozen_confirmation_flag"]
+    summary = report["variants"]["frozen_confirmation"]
     assert summary["same_day_conflict_count"] == 1
     assert summary["pattern_events"]["w_bottom"]["confirmed"] == 1
     assert summary["pattern_events"]["w_bottom"]["mean_wait_bars"] == 2
@@ -62,8 +62,8 @@ def test_paired_replay_refuses_different_frozen_data_or_execution_rules():
     from caisen.paired_replay import summarize_paired_replay
 
     runs = {name: _variant([_account("AAA")])
-            for name in ("production_v8", "frozen_confirmation", "frozen_confirmation_flag")}
-    runs["frozen_confirmation_flag"]["metadata"]["data_fingerprint"] = "different-bars"
+            for name in ("production_v8", "frozen_confirmation")}
+    runs["frozen_confirmation"]["metadata"]["data_fingerprint"] = "different-bars"
 
     with pytest.raises(ValueError, match="data_fingerprint"):
         summarize_paired_replay(runs)
@@ -83,11 +83,11 @@ def test_attempt_lifecycle_statistics_include_non_signal_patterns():
     account = _account("AAA")
     account["patterns"] = [cancelled, expired]
     runs = {name: _variant([account])
-            for name in ("production_v8", "frozen_confirmation", "frozen_confirmation_flag")}
+            for name in ("production_v8", "frozen_confirmation")}
 
     report = summarize_paired_replay(runs)
 
-    stats = report["variants"]["frozen_confirmation_flag"]["pattern_events"]["triangle_bottom"]
+    stats = report["variants"]["frozen_confirmation"]["pattern_events"]["triangle_bottom"]
     assert stats["attempt_started"] == 2
     assert stats["cancelled"] == 1
     assert stats["expired"] == 1
@@ -106,11 +106,11 @@ def test_pattern_summary_confirmation_does_not_double_count_candidate_outcome():
     account = _account("AAA")
     account["patterns"] = [pattern]
     runs = {name: _variant([account])
-            for name in ("production_v8", "frozen_confirmation", "frozen_confirmation_flag")}
+            for name in ("production_v8", "frozen_confirmation")}
 
     report = summarize_paired_replay(runs)
 
-    stats = report["variants"]["frozen_confirmation_flag"]["pattern_events"]["bull_flag"]
+    stats = report["variants"]["frozen_confirmation"]["pattern_events"]["bull_flag"]
     assert stats["attempt_started"] == 1
     assert stats["confirmed"] == 1
     assert stats["mean_wait_bars"] == 1
@@ -237,11 +237,11 @@ def test_paired_replay_flags_confirmation_or_evidence_after_signal_date():
     future["confirmation_date"] = "2026-01-05"
     signal = _signal("AAA", "2026-01-03", [future], "future")
     runs = {name: _variant([_account("AAA", signals=[signal])])
-            for name in ("production_v8", "frozen_confirmation", "frozen_confirmation_flag")}
+            for name in ("production_v8", "frozen_confirmation")}
 
     report = summarize_paired_replay(runs)
 
-    summary = report["variants"]["frozen_confirmation_flag"]
+    summary = report["variants"]["frozen_confirmation"]
     assert summary["causality_violation_count"] == 2
 
 
@@ -269,7 +269,7 @@ def test_missing_legacy_lifecycle_history_is_reported_as_unavailable():
     pattern.update(state="confirmed", confirmation_date="2026-01-02")
     signal = _signal("AAA", "2026-01-02", [pattern], "w1")
     runs = {name: _variant([_account("AAA", signals=[signal])])
-            for name in ("production_v8", "frozen_confirmation", "frozen_confirmation_flag")}
+            for name in ("production_v8", "frozen_confirmation")}
     runs["production_v8"]["event_history_available"] = False
 
     report = summarize_paired_replay(runs)

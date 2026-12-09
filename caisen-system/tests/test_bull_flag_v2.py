@@ -44,48 +44,6 @@ def test_v8_bull_flag_v2_only_config_and_cache_key_isolation():
     assert snap["bull_flag_v2_params"]["max_wick_pierce_atr"] == 0.50
 
 
-def test_near_parallel_flag_research_config_is_opt_in_and_uses_first_round_widths():
-    from caisen.research_config import resolve_named_experiment
-
-    study = resolve_named_experiment("v8_near_parallel_flag_research")
-    prod = production_default_recognition_config()
-    assert study.bull_flag_v2_near_parallel_mode is True
-    assert study.bull_flag_v2_min_terminal_width_ratio == 0.80
-    assert study.bull_flag_v2_max_terminal_width_ratio == 1.00
-    assert prod.bull_flag_v2_near_parallel_mode is False
-    assert study.cache_key() != resolve_named_experiment("v8_bull_flag_v2_only").cache_key()
-
-
-def test_near_parallel_flag_width_ratio_includes_both_bounds_and_rejects_flare_or_excess_taper():
-    from caisen.pole_patterns import _valid_near_parallel_width_ratio
-
-    assert _valid_near_parallel_width_ratio(100.0, 80.0, 0.80, 1.00)
-    assert _valid_near_parallel_width_ratio(100.0, 100.0, 0.80, 1.00)
-    assert not _valid_near_parallel_width_ratio(100.0, 79.9, 0.80, 1.00)
-    assert not _valid_near_parallel_width_ratio(100.0, 100.1, 0.80, 1.00)
-
-
-def test_near_parallel_research_flag_keeps_distinct_downward_rails_and_immediate_target():
-    from caisen.daily_incremental import recognize_daily_history
-
-    bars = _make_bull_flag_v2_bars(breakout_above_hi0=False, clear_hi0_offset=None)
-    bars.loc[36, ["close", "open", "high", "low"]] = [11.70, 11.65, 11.75, 11.60]
-    with recognition_experiment(resolve_named_experiment("v8_near_parallel_flag_research")):
-        result = recognize_daily_history(bars, "000001", "stock")
-
-    patterns = [p for p in result["patterns"] if p.pattern_type == "bull_flag" and p.state == "confirmed"]
-    assert patterns
-    pattern = patterns[-1]
-    evidence = {item["code"]: item["value"] for item in pattern.evidence}
-    geometry = evidence["flag_geometry"]
-    assert geometry["channel_slope"] < 0.0
-    assert geometry["channel_lower_slope"] < 0.0
-    assert geometry["channel_lower_slope"] != geometry["channel_slope"]
-    assert 0.80 <= geometry["channel_terminal_width_ratio"] <= 1.00
-    assert evidence["flag_breakout"]["measured_target_locked"] is False
-    assert pattern.targets == [geometry["pullback_low"] + geometry["impulse"]]
-
-
 def _make_bull_flag_v2_bars(
     *,
     lo0_idx: int = 15,

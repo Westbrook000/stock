@@ -82,9 +82,6 @@ class RecognitionExperimentConfig:
     support_spring_min_base_duration_weekly_days: int = 0
     support_spring_max_base_duration_weekly_days: int = 0
     bull_flag_v2_mode: bool = False
-    bull_flag_v2_near_parallel_mode: bool = False
-    bull_flag_v2_min_terminal_width_ratio: float = 0.80
-    bull_flag_v2_max_terminal_width_ratio: float = 1.00
     bull_flag_v2_pole_min_bars: int = 4
     bull_flag_v2_pole_max_bars: int = 25
     bull_flag_v2_pole_min_er: float = 0.45
@@ -232,11 +229,6 @@ class RecognitionExperimentConfig:
                 raise ValueError(f"{min_field} must be <= {max_field}")
         if not isinstance(self.bull_flag_v2_mode, bool):
             raise TypeError("bull_flag_v2_mode must be bool")
-        if not isinstance(self.bull_flag_v2_near_parallel_mode, bool):
-            raise TypeError("bull_flag_v2_near_parallel_mode must be bool")
-        if not (0.0 < float(self.bull_flag_v2_min_terminal_width_ratio)
-                <= float(self.bull_flag_v2_max_terminal_width_ratio) <= 1.0):
-            raise ValueError("bull_flag_v2 terminal width ratio bounds must be in (0, 1]")
         if self.bull_flag_v2_pole_min_bars < 1 or self.bull_flag_v2_pole_max_bars < self.bull_flag_v2_pole_min_bars:
             raise ValueError("bull_flag_v2 pole bar bounds are invalid")
         if not 0.0 <= float(self.bull_flag_v2_pole_min_er) <= 1.0:
@@ -303,9 +295,6 @@ class RecognitionExperimentConfig:
     def _bull_flag_v2_cache_tuple(self):
         return (
             "bull_flag_v2_mode",
-            bool(self.bull_flag_v2_near_parallel_mode),
-            float(self.bull_flag_v2_min_terminal_width_ratio),
-            float(self.bull_flag_v2_max_terminal_width_ratio),
             int(self.bull_flag_v2_pole_min_bars),
             int(self.bull_flag_v2_pole_max_bars),
             float(self.bull_flag_v2_pole_min_er),
@@ -745,18 +734,6 @@ def v8_bull_flag_v2_only_experiment() -> RecognitionExperimentConfig:
     )
 
 
-def v8_near_parallel_flag_research_experiment() -> RecognitionExperimentConfig:
-    """First-round opt-in research profile for mildly converging bull flags."""
-    return RecognitionExperimentConfig(
-        experiment_id="v8_near_parallel_flag_research",
-        admission_types=frozenset({"bull_flag"}),
-        bull_flag_v2_mode=True,
-        bull_flag_v2_near_parallel_mode=True,
-        bull_flag_v2_min_terminal_width_ratio=0.80,
-        bull_flag_v2_max_terminal_width_ratio=1.00,
-    )
-
-
 def v8_triangle_top_only_experiment() -> RecognitionExperimentConfig:
     """Standalone V8 Converging Triangle Top (Prior Rally + Dual QP) ablation profile."""
     return RecognitionExperimentConfig(
@@ -838,8 +815,6 @@ def resolve_named_experiment(name: Optional[str]) -> Optional[RecognitionExperim
         return v7_spring_only_p0_depth3_experiment()
     if normalized in {"v8_bull_flag_v2_only", "bull_flag_v2_only", "bull_flag_v2"}:
         return v8_bull_flag_v2_only_experiment()
-    if normalized == "v8_near_parallel_flag_research":
-        return v8_near_parallel_flag_research_experiment()
     if normalized in {"v8_triangle_top_only", "triangle_top_only"}:
         return v8_triangle_top_only_experiment()
     if normalized in {"v8_pole_patterns_only", "pole_patterns_only"}:
@@ -951,9 +926,6 @@ def recognition_context_snapshot():
             "max_retrace": float(config.bull_flag_v2_max_retrace),
             "max_channel_width_ratio": float(config.bull_flag_v2_max_channel_width_ratio),
             "max_wick_pierce_atr": float(config.bull_flag_v2_max_wick_pierce_atr),
-            "near_parallel_mode": bool(config.bull_flag_v2_near_parallel_mode),
-            "min_terminal_width_ratio": float(config.bull_flag_v2_min_terminal_width_ratio),
-            "max_terminal_width_ratio": float(config.bull_flag_v2_max_terminal_width_ratio),
         }
     if config.triangle_top_mode:
         payload["triangle_top_mode"] = True

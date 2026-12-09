@@ -53,6 +53,17 @@ def _events(value):
             yield from _events(child)
 
 
+def _confirmation_threshold(event):
+    try:
+        return round(float(event.get("required_close")), 8)
+    except (TypeError, ValueError):
+        return None
+
+
+def _pattern_code(pattern_id):
+    return pattern_id.split(":", 1)[0] if ":" in pattern_id else pattern_id
+
+
 def compact_pattern_history(pattern):
     """Keep lifecycle evidence without copying bulky geometry and chart payloads."""
     if hasattr(pattern, "to_dict"):
@@ -105,30 +116,38 @@ def _event_stats(signals, pattern_history=()):
     seen_events = set()
     for pattern_id, pattern in snapshots_by_id.items():
         pattern_type = str(pattern.get("pattern_type") or "unknown")
+        code = _pattern_code(pattern_id)
+        scope = (pattern_type, code)
         item = stats[pattern_type]
         started_indices = []
         lifecycle = list(_events(pattern.get("evidence", ())))
-        # Some recognizers emit the candidate-level confirmation and a
-        # pattern-level confirmation summary for the same event. Count the
-        # candidate event as the attempt outcome; the summary is not another
-        # breakout confirmation.
-        candidate_confirmation_dates = {
-            str(event.get("date") or "")[:10] for event in lifecycle
-            if event.get("kind") == "confirmed" and event.get("candidate_id")
-        }
-        candidate_confirmation_boundaries = {
-            event.get("boundary_version_id") for event in lifecycle
-            if event.get("kind") == "confirmed" and event.get("candidate_id")
-            and event.get("boundary_version_id")
-        }
         for event in lifecycle:
-            if (event.get("kind") == "confirmed" and not event.get("candidate_id")
-                    and (event.get("boundary_version_id") in candidate_confirmation_boundaries
-                         or str(event.get("date") or "")[:10] in candidate_confirmation_dates)):
-                continue
             category = _EVENT_KIND[event["kind"]]
-            identity = (pattern_id, event.get("kind"), event.get("date"), event.get("index"),
-                        event.get("candidate_id"), event.get("attempt_started_at"))
+            event_date = str(event.get("date") or "")[:10]
+            if event.get("candidate_id"):
+                identity = ("candidate", scope, event.get("candidate_id"), event.get("kind"),
+                            event_date, event.get("attempt_started_at") or event_date,
+                            _confirmation_threshold(event))
+            elif event.get("kind") == "confirmed":
+                # Pattern-level confirmations are emitted repeatedly after
+                # the actual attempt result. Count them only when they carry
+                # their own attempt linkage (as support-spring events do).
+                attempt_start = event.get("attempt_started_at") or event.get("attempt_started_index")
+                if attempt_start is None:
+                    continue
+                identity = ("attempt", scope, event.get("kind"), event_date,
+                            attempt_start, _confirmation_threshold(event))
+            elif event.get("kind") == "attempt_started":
+                identity = ("attempt", scope, event.get("kind"), event_date,
+                            event.get("attempt_started_at") or event.get("index"),
+                            _confirmation_threshold(event))
+            elif (event.get("kind") in {"invalidated", "structure_invalidated", "attempt_expired", "expired"}
+                  and event.get("boundary_version_id")):
+                identity = ("boundary", scope, event.get("boundary_version_id"),
+                            event.get("kind"), event_date)
+            else:
+                identity = (pattern_id, event.get("kind"), event.get("date"), event.get("index"),
+                            event.get("candidate_id"), event.get("attempt_started_at"))
             if identity in seen_events:
                 continue
             seen_events.add(identity)

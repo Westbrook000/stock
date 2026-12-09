@@ -29,11 +29,13 @@ def test_paired_replay_reports_conflicts_waits_and_paired_trade_metrics():
     from caisen.paired_replay import summarize_paired_replay
 
     events = [{"kind": "attempt_started", "index": 10, "date": "2026-01-01"},
-              {"kind": "confirmed", "index": 12, "date": "2026-01-03"}]
+              {"kind": "confirmed", "index": 12, "date": "2026-01-03",
+               "attempt_started_index": 10}]
     signal = _signal("AAA", "2026-01-03", [
         _pattern("w1", "w_bottom", events),
         _pattern("f1", "bull_flag", [{"kind": "attempt_started", "index": 12},
-                                      {"kind": "confirmed", "index": 12}]),
+                                      {"kind": "confirmed", "index": 12,
+                                       "attempt_started_index": 12}]),
     ], "w1")
     trade = {"pattern_ids": ["w1", "f1"], "pattern_types": ["w_bottom", "bull_flag"],
              "pnl": 200.0, "entry_date": "2026-01-04", "exit_date": "2026-01-08"}
@@ -117,21 +119,66 @@ def test_pattern_summary_confirmation_does_not_double_count_candidate_outcome():
 def test_pattern_confirmation_echoes_across_dates_are_deduplicated_by_boundary_version():
     from caisen.paired_replay import _event_stats
 
-    pattern = _pattern("triangle", "triangle_bottom", [
+    pattern = _pattern("AAA:triangle", "triangle_bottom", [
         {"kind": "attempt_started", "index": 4, "date": "2026-01-01",
          "candidate_id": "attempt-1", "boundary_version_id": "line-v1"},
         {"kind": "confirmed", "index": 5, "date": "2026-01-02",
-         "candidate_id": "attempt-1", "boundary_version_id": "line-v1"},
-        {"kind": "confirmed", "date": "2026-01-02", "boundary_version_id": "line-v1"},
-        {"kind": "confirmed", "date": "2026-01-03", "boundary_version_id": "line-v1"},
+         "candidate_id": "attempt-1", "required_close": 10.5},
+        {"kind": "confirmed", "date": "2026-01-02", "boundary_version_id": "line-v1",
+         "required_close": 10.5},
+        {"kind": "confirmed", "date": "2026-01-03", "boundary_version_id": "line-v1",
+         "required_close": 10.5},
         {"kind": "attempt_started", "index": 8, "date": "2026-01-05",
          "candidate_id": "attempt-2", "boundary_version_id": "line-v2"},
         {"kind": "confirmed", "index": 9, "date": "2026-01-06",
-         "candidate_id": "attempt-2", "boundary_version_id": "line-v2"},
-        {"kind": "confirmed", "date": "2026-01-06", "boundary_version_id": "line-v2"},
+         "candidate_id": "attempt-2", "required_close": 10.5},
+        {"kind": "confirmed", "date": "2026-01-06", "boundary_version_id": "line-v2",
+         "required_close": 10.5},
+    ])
+    echo_only_snapshot = _pattern("AAA:triangle-echo", "triangle_bottom", [
+        {"kind": "confirmed", "date": "2026-01-03", "boundary_version_id": "line-v1",
+         "required_close": 10.5},
+        {"kind": "confirmed", "date": "2026-01-07", "boundary_version_id": "line-v2",
+         "required_close": 10.5},
+        {"kind": "structure_invalidated", "date": "2026-01-08",
+         "boundary_version_id": "line-v1"},
+        {"kind": "attempt_expired", "date": "2026-01-09",
+         "boundary_version_id": "line-v2"},
+    ])
+    duplicate_candidate_snapshot = {**pattern, "pattern_id": "AAA:triangle-copy"}
+    duplicate_boundary_snapshot = _pattern("AAA:triangle-echo-copy", "triangle_bottom", [
+        {"kind": "structure_invalidated", "date": "2026-01-08",
+         "boundary_version_id": "line-v1"},
+        {"kind": "attempt_expired", "date": "2026-01-09",
+         "boundary_version_id": "line-v2"},
     ])
 
-    stats, _ = _event_stats([], [pattern])
+    stats, _ = _event_stats([], [pattern, echo_only_snapshot,
+                                 duplicate_candidate_snapshot, duplicate_boundary_snapshot])
+
+    assert stats["triangle_bottom"]["attempt_started"] == 2
+    assert stats["triangle_bottom"]["confirmed"] == 2
+    assert stats["triangle_bottom"]["invalidated"] == 1
+    assert stats["triangle_bottom"]["expired"] == 1
+
+
+def test_distinct_candidate_attempts_with_same_code_date_and_threshold_both_count():
+    from caisen.paired_replay import _event_stats
+
+    first = _pattern("AAA:triangle-first", "triangle_bottom", [
+        {"kind": "attempt_started", "index": 5, "date": "2026-01-02",
+         "candidate_id": "attempt-a", "required_close": 10.5},
+        {"kind": "confirmed", "index": 5, "date": "2026-01-02",
+         "candidate_id": "attempt-a", "required_close": 10.5},
+    ])
+    second = _pattern("AAA:triangle-second", "triangle_bottom", [
+        {"kind": "attempt_started", "index": 5, "date": "2026-01-02",
+         "candidate_id": "attempt-b", "required_close": 10.5},
+        {"kind": "confirmed", "index": 5, "date": "2026-01-02",
+         "candidate_id": "attempt-b", "required_close": 10.5},
+    ])
+
+    stats, _ = _event_stats([], [first, second])
 
     assert stats["triangle_bottom"]["attempt_started"] == 2
     assert stats["triangle_bottom"]["confirmed"] == 2

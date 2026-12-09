@@ -64,7 +64,7 @@ def _breakout_attempt(pattern):
     return result
 
 
-def representative_patterns(row):
+def representative_patterns(row, by_type=False):
     plan = row.get("selected_plan") or {}
     watch = row.get("watch") or []
     relevant = ({item.get("pattern_id") for item in watch} if row.get("action") == "WATCH"
@@ -83,6 +83,9 @@ def representative_patterns(row):
             selected = marked or max(main or group, key=lambda p:
                 p.get("confirmation_date") or p.get("formed_at") or "")
             compact = {k:selected[k] for k in _PATTERN_FIELDS if selected.get(k) is not None}
+            if by_type:
+                compact["pattern_id"] = selected.get("pattern_id")
+                compact["decision_pattern"] = selected.get("pattern_id") in relevant
             attempt = _breakout_attempt(selected)
             if attempt:
                 compact["breakout_attempt"] = attempt

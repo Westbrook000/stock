@@ -1976,6 +1976,7 @@ def _make_main_pattern(bars, code, kind, timeframe, family, sequence, pivots,
     consumed_phases = [dict(item) for item in (consumed_boundary_phases or [])]
     chosen_candidate = None
     pending_breakout = None
+    triangle_attempts = {}
     historical_only = False
     for index in range(structure_known_at, len(frame)):
         if close[index] < support_boundary(index):
@@ -2035,6 +2036,63 @@ def _make_main_pattern(bars, code, kind, timeframe, family, sequence, pivots,
         # boundary are known; discovering an old structure while price is
         # already through the buffered trigger must not create a retroactive entry.
         if index <= structure_known_at or index <= chosen_candidate["frozen_index"]:
+            continue
+        if family == "triangle_bottom":
+            from .structure_boundary import start_confirmation_attempt, advance_confirmation_attempt
+            candidate_id = selected_tests[0]["pair_id"]
+            attempt = triangle_attempts.get(candidate_id)
+            expiry_index = int(np.ceil(apex_index))
+            # Expiry is inclusive and wins over a confirmation on the same bar.
+            if index >= expiry_index:
+                if attempt is not None:
+                    attempt.state = "expired"
+                    attempt.events.append({"kind": "attempt_expired", "index": int(index),
+                        "date": date_strings[index], "reason": "triangle_apex_or_structure_expiry"})
+                    triangle_attempts.pop(candidate_id, None)
+                continue
+            if attempt is not None:
+                events = advance_confirmation_attempt(attempt, index, date_strings[index], close[index])
+                if attempt.state == "cancelled":
+                    triangle_attempts.pop(candidate_id, None)
+                    continue
+                if attempt.state == "confirmed":
+                    item = {"date": date_strings[index], "index": int(index),
+                        "close": float(close[index]), "frozen_neckline": float(attempt.boundary_at_start),
+                        "required_close": float(attempt.required_close),
+                        "atr14_previous": float(attempt.atr_reference),
+                        "candidate_id": candidate_id, "attempt_events": list(attempt.events)}
+                    item["attempt_started_index"] = int(attempt.start_index)
+                    item["attempt_started_date"] = attempt.start_date
+                    pending_breakout = {"candidate": chosen_candidate, "item": item}
+                    triangle_attempts.pop(candidate_id, None)
+                continue
+            position = (index - first_trough.index) / max(apex_index - first_trough.index, 1.0)
+            if not 0.5 <= position <= 0.75:
+                continue
+            previous_atr = atr_values[index - 1] if index > 0 else np.nan
+            if not np.isfinite(previous_atr) or previous_atr <= 0:
+                continue
+            previous_level = _at(neckline, index - 1)
+            attempt, events = start_confirmation_attempt(candidate_id,
+                float(neckline["slope"]), float(neckline["intercept"]), index, date_strings[index],
+                float(close[index - 1]), float(previous_level), float(close[index]),
+                float(previous_atr), tick_size,
+                buffer_multiple=float(MAIN_RULES.get("breakout", {}).get(
+                    "close_buffer_previous_atr_multiple", 1.0)),
+                minimum_ticks=float(MAIN_RULES.get("breakout", {}).get("minimum_buffer_ticks", 2)))
+            if attempt is None:
+                continue
+            if attempt.state == "confirmed":
+                item = {"date": date_strings[index], "index": int(index),
+                    "close": float(close[index]), "frozen_neckline": float(attempt.boundary_at_start),
+                    "required_close": float(attempt.required_close),
+                    "atr14_previous": float(attempt.atr_reference),
+                    "candidate_id": candidate_id, "attempt_events": list(attempt.events)}
+                item["attempt_started_index"] = int(attempt.start_index)
+                item["attempt_started_date"] = attempt.start_date
+                pending_breakout = {"candidate": chosen_candidate, "item": item}
+            else:
+                triangle_attempts[candidate_id] = attempt
             continue
         previous_level = _at(neckline, index - 1)
         previous_atr_for_buffer = atr_values[index - 2] if index > 1 else np.nan
@@ -2173,7 +2231,8 @@ def _make_main_pattern(bars, code, kind, timeframe, family, sequence, pivots,
                                   "level": float(support_boundary(first_structure_break))}
         breakout = None
     if breakout is not None and family == "triangle_bottom":
-        breakout_position = (breakout["index"] - first_trough.index) / max(apex_index - first_trough.index, 1.0)
+        breakout_position = ((breakout.get("attempt_started_index", breakout["index"]) - first_trough.index)
+                             / max(apex_index - first_trough.index, 1.0))
         if not 0.5 <= breakout_position <= 0.75:
             # The first close beyond the buffered boundary was outside the
             # book's effective triangle window; later price cannot re-label it.

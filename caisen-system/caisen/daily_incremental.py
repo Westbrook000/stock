@@ -2110,7 +2110,12 @@ class DailyRecognitionSession:
             if pattern.flags:
                 tag["flags"] = list(pattern.flags)
             tags.append(tag)
+        primary = patterns[0] if patterns else None
+        primary_lifecycle = ({item.get("code"): item.get("value", {}) for item in primary.evidence}
+                             .get("joint_lifecycle", {}) if primary else {})
         return {"code": self.code, "kind": self.kind, "signal_date": signal_date,
+                "primary_pattern_id": primary.pattern_id if primary else None,
+                "primary_instance_id": primary_lifecycle.get("instance_id"),
                 "entry_date": None, "pattern_ids": [p.pattern_id for p in patterns],
                 "pattern_types": [p.pattern_type for p in patterns],
                 "pattern_labels": labels, "pattern_tags": tags,

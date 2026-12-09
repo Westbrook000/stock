@@ -589,9 +589,11 @@ def _rss_peak_bytes():
 
 def _prepare_account(instrument, root, date_to, trade_start, progress_callback=None,
                      recognizer="v7", signal_cache_dir=None, recognition_config=None,
-                     require_signal_cache=False):
+                     require_signal_cache=False, include_pattern_history=False):
     if require_signal_cache and signal_cache_dir is None:
         raise ValueError("signal_cache_dir is required when require_signal_cache is true")
+    if include_pattern_history and signal_cache_dir is not None:
+        raise ValueError("pattern history requires recognition without signal cache")
     if recognition_config is None:
         from .research_config import current_recognition_experiment
         recognition_config = current_recognition_experiment()
@@ -618,7 +620,7 @@ def _prepare_account(instrument, root, date_to, trade_start, progress_callback=N
         if progress_callback:
             progress_callback({"phase": "no_data", "bars_completed": 0, "bars_total": 0})
         return {"code": instrument.code, "kind": instrument.kind, "status": "no_data",
-                "bars": bars, "signals": [], "provenance": provenance,
+                "bars": bars, "signals": [], "patterns": [], "provenance": provenance,
                 "load_seconds": load_seconds, "recognition_seconds": 0.0,
                 "recognition_stats": {}, "recognizer": recognizer,
                 "recognition_config": recognition_config}
@@ -648,7 +650,7 @@ def _prepare_account(instrument, root, date_to, trade_start, progress_callback=N
         if progress_callback:
             progress_callback({"phase": "no_bars_before_cutoff", "bars_completed": 0, "bars_total": 0})
         return {"code": instrument.code, "kind": instrument.kind, "status": "no_bars_before_cutoff",
-                "bars": bars, "signals": [], "provenance": provenance,
+                "bars": bars, "signals": [], "patterns": [], "provenance": provenance,
                 "load_seconds": load_seconds, "recognition_seconds": 0.0,
                 "recognition_stats": {}, "recognizer": recognizer,
                 "recognition_config": recognition_config}
@@ -657,6 +659,7 @@ def _prepare_account(instrument, root, date_to, trade_start, progress_callback=N
         progress_callback({"phase": "recognition", "bars_completed": 0, "bars_total": len(bars)})
     recognized = time.perf_counter()
     recognition_stats = {}
+    patterns = []
     cache_path = None
     cache_identity = None
     cache_key = None
@@ -676,7 +679,17 @@ def _prepare_account(instrument, root, date_to, trade_start, progress_callback=N
         from .research_config import recognition_experiment
         config_context = recognition_experiment(recognition_config) if recognition_config is not None else nullcontext()
         with config_context:
-            if recognizer == "v7":
+            if include_pattern_history:
+                from .daily_incremental import recognize_daily_history
+                recognized_result = recognize_daily_history(
+                    bars, instrument.code, instrument.kind, trade_start=trade_start,
+                    progress_callback=progress_callback, recognizer=recognizer,
+                    performance=recognition_stats)
+                signals = recognized_result["signals"]
+                from .paired_replay import compact_pattern_history
+                patterns = [summary for pattern in recognized_result["patterns"]
+                            if (summary := compact_pattern_history(pattern)) is not None]
+            elif recognizer == "v7":
                 options = {"trade_start": trade_start, "progress_callback": progress_callback}
                 if "performance" in inspect.signature(generate_daily_signals).parameters:
                     options["performance"] = recognition_stats
@@ -691,7 +704,7 @@ def _prepare_account(instrument, root, date_to, trade_start, progress_callback=N
         signals = _write_signal_cache(cache_path, cache_key, cache_identity, signals, recognition_stats)
     recognition_seconds = time.perf_counter() - recognized
     return {"code": instrument.code, "kind": instrument.kind, "status": "ready",
-            "bars": bars, "signals": signals, "provenance": provenance,
+            "bars": bars, "signals": signals, "patterns": patterns, "provenance": provenance,
             "load_seconds": load_seconds, "recognition_seconds": recognition_seconds,
             "recognition_stats": recognition_stats, "recognizer": recognizer,
             "recognition_config": recognition_config}
@@ -722,7 +735,8 @@ def _account_from_prepared(prepared, code, kind):
     account = {"code": str(code), "kind": str(kind), "status": prepared["status"],
                "recognizer": prepared.get("recognizer", "v7"),
                "starting_cash": STARTING_CASH, "ending_equity": STARTING_CASH,
-               "signals": prepared["signals"], "trades": [], "daily_equity": [],
+               "signals": prepared["signals"], "patterns": prepared.get("patterns", []),
+               "trades": [], "daily_equity": [],
                "rejections": [], "order_events": [], "provenance": prepared["provenance"],
                "timings": {"load_seconds": prepared["load_seconds"],
                            "recognition_seconds": prepared["recognition_seconds"],
@@ -762,13 +776,14 @@ def _account_summary_row(account, account_path, output_dir):
 
 def _complete_account_task(instrument, root, date_to, trade_start, account_path, recognizer="v7",
                            signal_cache_dir=None, recognition_config=None,
-                           require_signal_cache=False):
+                           require_signal_cache=False, include_pattern_history=False):
     """Run and atomically persist one account; return only its compact summary over IPC."""
     prepared = _prepare_account(instrument, root, date_to, trade_start,
                                 progress_callback=_worker_progress_callback(instrument.kind, instrument.code),
                                 recognizer=recognizer, signal_cache_dir=signal_cache_dir,
                                 recognition_config=recognition_config,
-                                require_signal_cache=require_signal_cache)
+                                require_signal_cache=require_signal_cache,
+                                include_pattern_history=include_pattern_history)
     account = _account_from_prepared(prepared, instrument.code, instrument.kind)
     _atomic_write(account_path, json.dumps(account, ensure_ascii=False, indent=2, default=_json_default))
     return _account_summary_row(account, account_path, Path(account_path).parent.parent)
@@ -869,7 +884,7 @@ def run_daily_research(universe_path, output_dir, date_to=DEFAULT_DATE_TO, trade
                        allow_test_universe=False, recognizer=None, execution_mode=None,
                        dispatch_sessions=None, signal_cache_dir=None, recognition_config=None,
                        require_signal_cache=False, worker_source_override=None,
-                       fallback_workers=None):
+                       fallback_workers=None, include_pattern_history=False):
     """Recognize and replay isolated accounts with a bounded worker pool."""
     actual_execution_mode = execution_mode or ("in_process" if allow_test_universe else "spawn")
     effective_config = resolve_daily_research_config(
@@ -885,6 +900,8 @@ def run_daily_research(universe_path, output_dir, date_to=DEFAULT_DATE_TO, trade
         recognition_config = current_recognition_experiment()
     if require_signal_cache and signal_cache_dir is None:
         raise ValueError("signal_cache_dir is required when require_signal_cache is true")
+    if include_pattern_history and signal_cache_dir is not None:
+        raise ValueError("pattern history requires recognition without signal cache")
     universe = _load_universe(universe_path, allow_test=allow_test_universe)
     client_date = _client_date()
     date_to = min(pd.Timestamp(date_to or client_date).date().isoformat(), client_date)
@@ -938,7 +955,8 @@ def run_daily_research(universe_path, output_dir, date_to=DEFAULT_DATE_TO, trade
                        "initial_cash": STARTING_CASH, "lot_size": LOT_SIZE,
                        "stop_pct": STOP_FRACTION, "target_pct": TARGET_FRACTION,
                        "target_method": "signal_pattern_first_measured_target",
-                       "end_of_period_close": True},
+                       "end_of_period_close": True,
+                       "include_pattern_history": bool(include_pattern_history)},
     }
     recognition_experiment = _recognition_experiment_metadata(recognition_config)
     if recognition_experiment is not None:
@@ -1041,7 +1059,7 @@ def run_daily_research(universe_path, output_dir, date_to=DEFAULT_DATE_TO, trade
     def empty_account(code, kind, status, error=None, provenance=None, signals=None):
         return {"code": code, "kind": kind, "status": status,
                 "starting_cash": STARTING_CASH, "ending_equity": STARTING_CASH,
-                "signals": list(signals or []), "trades": [], "daily_equity": [],
+                "signals": list(signals or []), "patterns": [], "trades": [], "daily_equity": [],
                 "rejections": [], "order_events": [], "provenance": provenance or {},
                 "accounting_checks": {"cash_plus_position_equals_equity": True,
                                       "realized_pnl_matches_ending_equity": True},
@@ -1091,11 +1109,12 @@ def run_daily_research(universe_path, output_dir, date_to=DEFAULT_DATE_TO, trade
                         future = executor.submit(_complete_account_task, instrument, str(root), date_to,
                                                  trade_start, str(account_path), recognizer,
                                                  str(signal_cache_dir) if signal_cache_dir is not None else None,
-                                                 recognition_config, require_signal_cache)
+                                                 recognition_config, require_signal_cache,
+                                                 include_pattern_history)
                     else:
                         future = executor.submit(_prepare_account, instrument, root, date_to, trade_start,
                                                  callback, recognizer, signal_cache_dir, recognition_config,
-                                                 require_signal_cache)
+                                                 require_signal_cache, include_pattern_history)
                     futures[future] = (kind, code)
             if not futures:
                 continue

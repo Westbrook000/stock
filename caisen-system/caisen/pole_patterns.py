@@ -1157,6 +1157,7 @@ class PolePatternTracker:
         prior_atr: Optional[float] = None,
         upper_at_confirm: Optional[float] = None,
         convergence_at_confirm: Optional[float] = None,
+        attempt_events: Optional[list[dict]] = None,
     ) -> Pattern:
         offset = int(session.coordinate_offset)
         u_slope = float(tri.upper_slope)
@@ -1219,8 +1220,16 @@ class PolePatternTracker:
         engine_version = self.recognition_context.get("engine_version", "caisen-pole-patterns-v2")
 
         if state == "forming":
+            final_attempt_kind = (attempt_events or [{}])[-1].get("kind")
+            attempt_state = {"attempt_started": "waiting", "attempt_cancelled": "cancelled",
+                             "attempt_expired": "expired", "confirmed": "confirmed"}.get(
+                                 final_attempt_kind, "none")
             evidence = [
                 {"code": "triangle_geometry", "value": geometry},
+                {"code": "triangle_breakout_attempt", "value": {
+                    "state": attempt_state,
+                    "events": deepcopy(attempt_events or []),
+                }},
                 {"code": "recognition_context", "value": deepcopy(self.recognition_context)},
             ]
             return Pattern(
@@ -1263,6 +1272,7 @@ class PolePatternTracker:
                     "convergence_ratio": float(convergence_at_confirm),
                     "base_width": float(tri.base_width),
                     "prior_position_ratio": rally.prior_position_ratio,
+                    "attempt_events": deepcopy(attempt_events or []),
                 },
             },
             {
@@ -1812,39 +1822,68 @@ class PolePatternTracker:
 
                 gap_curr = upper_at_curr - lower_at_curr
                 convergence_curr = 1.0 - (gap_curr / tri.base_width) if tri.base_width > 0.0 else 1.0
-                if gap_curr <= 0.0 or convergence_curr > self.tri_max_convergence + 1e-12:
-                    # This frozen wedge narrowed past the 3/4 apex window; clear it so Step 2 can re-fit if valid.
+                apex_denominator = tri.upper_slope - tri.lower_slope
+                apex_index = ((tri.lower_intercept - tri.upper_intercept) / apex_denominator
+                              if abs(apex_denominator) > 1e-12 else math.inf)
+                expiry_index = min(int(math.ceil(apex_index)), tri.start_idx + self.tri_max_bars)
+                attempt = entry.get("confirmation_attempt")
+                # Geometry failure and expiry are terminal before any confirmation on this bar.
+                if gap_curr <= 0.0:
                     entry["triangle"] = None
+                    entry["confirmation_attempt"] = None
+                    continue
+                if attempt is not None and current_index >= expiry_index:
+                    attempt.state = "expired"
+                    attempt.events.append({"kind": "attempt_expired", "index": current_index,
+                        "date": date_strings[current_index], "reason": "triangle_apex_or_max_duration"})
+                    entry["confirmation_attempt"] = None
+                    self._remember_consumed_triangle_phase(
+                        upper_local, hi0_idx, tri.frozen_idx, prior_atr, "triangle_attempt_expired"
+                    )
+                    self.consumed_triangle_peaks.add(hi0_idx)
+                    self.active_triangle_peaks.pop(hi0_idx, None)
                     continue
 
-                required_curr = upper_at_curr + curr_buf
-                if close_curr > required_curr:
-                    if convergence_curr < self.tri_min_convergence - 1e-12:
-                        self._remember_consumed_triangle_phase(
-                            upper_local, hi0_idx, tri.frozen_idx, prior_atr, "early_breakout_before_convergence_window"
-                        )
-                        self.consumed_triangle_peaks.add(hi0_idx)
-                        self.active_triangle_peaks.pop(hi0_idx, None)
-                        continue
-                    score = (
-                        rally.er,
-                        len(tri.upper_touches) + len(tri.lower_touches),
-                        hi0_idx,
-                    )
-                    confirmed_candidates.append(
-                        (
-                            score,
+                confirmation_events = []
+                if attempt is not None:
+                    confirmation_events = advance_confirmation_attempt(
+                        attempt, current_index, date_strings[current_index], close_curr)
+                    if attempt.state == "cancelled":
+                        entry["last_attempt_events"] = list(attempt.events)
+                        entry["attempt_events"] = list(attempt.events)
+                        entry["confirmation_attempt"] = None
+                        attempt = None
+                if attempt is None and current_index > tri.frozen_idx and usable_atr:
+                    previous_upper = float(_at(upper_local, current_index - 1))
+                    is_fresh_close_cross = float(close_arr[current_index - 1]) <= previous_upper and close_curr > upper_at_curr
+                    if (is_fresh_close_cross
+                            and (close_curr > upper_at_curr + curr_buf
+                                 or body_top_arr[current_index] <= upper_at_curr + 1e-12)
+                            and self.tri_min_convergence - 1e-12 <= convergence_curr <= self.tri_max_convergence + 1e-12):
+                        attempt, confirmation_events = start_confirmation_attempt(
+                            f"{hi0_idx}:{tri.frozen_idx}", tri.upper_slope, tri.upper_intercept,
+                            current_index, date_strings[current_index], float(close_arr[current_index - 1]),
+                            previous_upper, close_curr, prior_atr, self.tick_size)
+                        if attempt is not None:
+                            attempt.events[-1]["convergence_ratio"] = float(convergence_curr)
+                            entry["confirmation_attempt"] = attempt
+                            entry["attempt_events"] = list(attempt.events)
+                if attempt is not None and attempt.state == "confirmed":
+                    required_curr = attempt.required_close
+                    confirmation = next((event for event in reversed(attempt.events)
+                                         if event.get("kind") == "confirmed"), {})
+                    if confirmation.get("index") == current_index:
+                        score = (
+                            rally.er,
+                            len(tri.upper_touches) + len(tri.lower_touches),
                             hi0_idx,
-                            {
-                                "rally": rally,
-                                "tri": tri,
-                                "upper_local": upper_local,
-                                "upper_at_curr": upper_at_curr,
-                                "required_curr": required_curr,
-                                "convergence_curr": convergence_curr,
-                            },
                         )
-                    )
+                        confirmed_candidates.append((score, hi0_idx, {
+                            "rally": rally, "tri": tri, "upper_local": upper_local,
+                            "upper_at_curr": upper_at_curr, "required_curr": required_curr,
+                            "convergence_curr": convergence_curr,
+                            "attempt_events": list(attempt.events),
+                        }))
 
         emitted: list[Pattern] = []
         if confirmed_candidates:
@@ -1862,6 +1901,7 @@ class PolePatternTracker:
                 prior_atr=prior_atr,
                 upper_at_confirm=info["upper_at_curr"],
                 convergence_at_confirm=info["convergence_curr"],
+                attempt_events=info.get("attempt_events"),
             )
             self._remember_consumed_triangle_phase(
                 info["upper_local"], best_hi0, tri.frozen_idx, prior_atr, "confirmed_upward_breakout"
@@ -1936,6 +1976,11 @@ class PolePatternTracker:
                 continue
             if close_curr < rally.lo0_price - inv_buf:
                 self.active_triangle_peaks.pop(hi0_idx, None)
+                continue
+
+            pending_attempt = entry.get("confirmation_attempt")
+            if pending_attempt is not None and pending_attempt.state == "waiting":
+                # Preserve the original rails from first crossing through confirmation/cancellation.
                 continue
 
             if elapsed >= self.tri_min_bars:
@@ -2073,7 +2118,9 @@ class PolePatternTracker:
                 conv_now = 1.0 - (gap_now / tri.base_width)
                 if conv_now < 0.35 or conv_now > self.tri_max_convergence + 1e-12:
                     continue
-                pattern = self._build_triangle_pattern(session, rally, tri, state="forming")
+                attempt = entry.get("confirmation_attempt")
+                pattern = self._build_triangle_pattern(session, rally, tri, state="forming",
+                    attempt_events=list(attempt.events) if attempt is not None else entry.get("attempt_events", []))
                 pattern.last_observed_date = session.date_strings[last_idx]
                 tri_candidates.append(((rally.er, len(tri.upper_touches) + len(tri.lower_touches), hi0_idx), pattern))
             if tri_candidates:

@@ -204,17 +204,16 @@ def _measured_pattern_target(pattern, signal, bars, date_to_index):
         impulse = float(flag.get("impulse_size", first_wave_high - wave_low))
         if not all(math.isfinite(value) for value in (wave_low, first_wave_high, pullback_low, impulse)) or impulse <= 0:
             return None
-        signal_index = date_to_index.get(signal_date)
-        signal_close = (float(bars.iloc[signal_index].close) if signal_index is not None else
-                        float(flag.get("close", float("nan"))))
-        if signal_close > first_wave_high:
-            return {"price": pullback_low + impulse, "status": "active",
+        if flag.get("measured_target_locked") is True:
+            return {"price": None, "status": "pending_prior_high",
                     "source_pattern_id": pattern.get("pattern_id"),
                     "method": "bull_flag_pullback_low_plus_first_wave_impulse",
-                    "unlocked_date": signal_date}
-        return {"price": None, "status": "pending_prior_high",
+                    "first_wave_high": first_wave_high, "pullback_low": pullback_low,
+                    "impulse": impulse}
+        return {"price": pullback_low + impulse, "status": "active",
                 "source_pattern_id": pattern.get("pattern_id"),
                 "method": "bull_flag_pullback_low_plus_first_wave_impulse",
+                "unlocked_date": signal_date,
                 "first_wave_high": first_wave_high, "pullback_low": pullback_low,
                 "impulse": impulse}
 

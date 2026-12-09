@@ -37,9 +37,9 @@ def _bull_flag_progress(pattern):
     if isinstance(breakout, dict):
         stage = breakout.get("flag_breakout_stage")
         locked = breakout.get("measured_target_locked")
-        if stage == "prior_high_cleared" or locked is False:
+        if stage == "prior_high_cleared":
             return "bull_flag_prior_high_cleared"
-        if stage == "channel_breakout" or locked is True:
+        if stage == "channel_breakout" and locked is not False:
             return "bull_flag_target_locked"
     top_locked = _evidence_value(pattern, "measured_target_locked")
     if top_locked is True:

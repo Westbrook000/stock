@@ -68,31 +68,24 @@ def test_lifecycle_and_decision_transition_from_target_locked_to_prior_high_clea
         bars.loc[idx, "high"] = 12.40
         bars.loc[idx, "low"] = 12.10
 
-    # 1. Breakout day (bar 36 -> prefix[:37]): CONSIDER_BUY + bull_flag_target_locked
+    # 1. Breakout day (bar 36 -> prefix[:37]): target is already active below pole high.
     brk_bars, brk_rec = _run_v2(bars, upto=37)
     brk_decision = _synthesize_for_bars(brk_bars, brk_rec)
     assert brk_decision["action"] == "CONSIDER_BUY"
     assert brk_decision["rank"]["action_priority"] == 0
-    assert brk_decision["selected_plan"]["measured_target_status"] == "pending_prior_high"
-    assert "bull_flag_target_locked" in brk_decision["reason_codes"]
+    assert brk_decision["selected_plan"]["measured_target_status"] == "active"
+    assert "bull_flag_target_locked" not in brk_decision["reason_codes"]
     assert "bull_flag_prior_high_cleared" not in brk_decision["reason_codes"]
     brk_summary = scan_summary({**brk_decision, "latest_date": str(brk_bars.iloc[-1]["date"])[:10]})
-    assert "bull_flag_target_locked" in brk_summary["reason_codes"]
+    assert "bull_flag_target_locked" not in brk_summary.get("reason_codes", [])
 
-    # 2. Next bar still below hi0 (bar 37 -> prefix[:38]): WAIT / HOLD both surface bull_flag_target_locked
-    still_locked_bars, still_locked_rec = _run_v2(bars, upto=38)
-    wait_locked = _synthesize_for_bars(still_locked_bars, still_locked_rec, has_position=False)
-    hold_locked = _synthesize_for_bars(still_locked_bars, still_locked_rec, has_position=True)
-    assert wait_locked["action"] == "WAIT"
-    assert "bull_flag_target_locked" in wait_locked["reason_codes"]
-    assert "bull_flag_prior_high_cleared" not in wait_locked["reason_codes"]
-    assert "bull_flag_target_locked" in scan_summary(wait_locked)["reason_codes"]
-    assert hold_locked["action"] == "HOLD"
-    assert "bull_flag_target_locked" in hold_locked["reason_codes"]
-    assert "bull_flag_target_locked" in scan_summary(hold_locked)["reason_codes"]
+    # 2. Next bar still below hi0. Pole-high progress is not a target lock.
+    below_high_bars, below_high_rec = _run_v2(bars, upto=38)
+    below_high_wait = _synthesize_for_bars(below_high_bars, below_high_rec, has_position=False)
+    assert below_high_wait["action"] == "WAIT"
+    assert "bull_flag_target_locked" not in below_high_wait["reason_codes"]
 
-    # 3. Post-breakout close clears hi0 (bar 39 -> prefix[:40]):
-    #    lifecycle advances to prior_high_cleared with pullback_low + impulse, and decision/scan emit bull_flag_prior_high_cleared
+    # 3. Later pole-high close does not rewrite the frozen confirmation event.
     cleared_bars, cleared_rec = _run_v2(bars, upto=40)
     confirmed_flags = [
         p for p in cleared_rec["patterns"] if p.pattern_type == "bull_flag" and p.state == "confirmed"
@@ -101,7 +94,7 @@ def test_lifecycle_and_decision_transition_from_target_locked_to_prior_high_clea
     pat = confirmed_flags[0]
     ev = {item["code"]: item["value"] for item in pat.evidence}
     expected_target = ev["flag_geometry"]["pullback_low"] + ev["flag_geometry"]["impulse"]
-    assert ev["flag_breakout"]["flag_breakout_stage"] == "prior_high_cleared"
+    assert ev["flag_breakout"]["flag_breakout_stage"] == "channel_breakout"
     assert ev["flag_breakout"]["measured_target_locked"] is False
     assert ev["flag_breakout"]["target"] == pytest.approx(expected_target)
     assert ev["flag_lifecycle"]["target"] == pytest.approx(expected_target)
@@ -110,15 +103,13 @@ def test_lifecycle_and_decision_transition_from_target_locked_to_prior_high_clea
     wait_cleared = _synthesize_for_bars(cleared_bars, cleared_rec, has_position=False)
     hold_cleared = _synthesize_for_bars(cleared_bars, cleared_rec, has_position=True)
     assert wait_cleared["action"] == "WAIT"
-    assert "bull_flag_prior_high_cleared" in wait_cleared["reason_codes"]
+    assert "bull_flag_prior_high_cleared" not in wait_cleared["reason_codes"]
     assert "bull_flag_target_locked" not in wait_cleared["reason_codes"]
-    assert "旗形已有效站上前高，等幅目标已确认" in wait_cleared["explanation"]
-    assert "bull_flag_prior_high_cleared" in scan_summary(wait_cleared)["reason_codes"]
 
     assert hold_cleared["action"] == "HOLD"
-    assert "bull_flag_prior_high_cleared" in hold_cleared["reason_codes"]
+    assert "bull_flag_prior_high_cleared" not in hold_cleared["reason_codes"]
     assert "bull_flag_target_locked" not in hold_cleared["reason_codes"]
-    assert "bull_flag_prior_high_cleared" in scan_summary(hold_cleared)["reason_codes"]
+    assert "bull_flag_prior_high_cleared" not in scan_summary(hold_cleared).get("reason_codes", [])
 
 
 def test_same_day_prior_high_cleared_surfaces_reason_without_breaking_consider_buy_or_backtest():
@@ -160,7 +151,7 @@ def test_same_day_prior_high_cleared_surfaces_reason_without_breaking_consider_b
     bt = simulate_fixed_trades(delayed_bars, flag_sigs)
     assert len(bt["trades"]) == 1
     assert bt["trades"][0]["entry_date"] == str(delayed_bars.iloc[37]["date"])
-    assert bt["trades"][0]["measured_target_unlocked_date"] == str(delayed_bars.iloc[39]["date"])
+    assert bt["trades"][0]["measured_target_unlocked_date"] == flag_sigs[0]["signal_date"]
 
 
 def test_legacy_bull_flag_sets_flag_breakout_stage_and_advances_prior_high_cleared():
@@ -187,7 +178,7 @@ def test_legacy_bull_flag_sets_flag_breakout_stage_and_advances_prior_high_clear
     assert len(brk_flags) >= 1
     ev_brk = {item["code"]: item["value"] for item in brk_flags[-1].evidence}
     assert ev_brk["flag_breakout"]["flag_breakout_stage"] == "channel_breakout"
-    assert ev_brk["flag_breakout"]["measured_target_locked"] is True
+    assert ev_brk["flag_breakout"]["measured_target_locked"] is False
 
     # Prefix through bar 52: prior_high_cleared + unlocked
     sub_clr = bars.iloc[:53].copy().reset_index(drop=True)
@@ -196,7 +187,7 @@ def test_legacy_bull_flag_sets_flag_breakout_stage_and_advances_prior_high_clear
     clr_flags = [p for p in rec_clr["patterns"] if p.pattern_type == "bull_flag" and p.state == "confirmed"]
     assert len(clr_flags) >= 1
     ev_clr = {item["code"]: item["value"] for item in clr_flags[-1].evidence}
-    assert ev_clr["flag_breakout"]["flag_breakout_stage"] == "prior_high_cleared"
+    assert ev_clr["flag_breakout"]["flag_breakout_stage"] == "channel_breakout"
     assert ev_clr["flag_breakout"]["measured_target_locked"] is False
 
 

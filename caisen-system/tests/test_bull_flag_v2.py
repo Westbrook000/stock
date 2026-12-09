@@ -44,6 +44,48 @@ def test_v8_bull_flag_v2_only_config_and_cache_key_isolation():
     assert snap["bull_flag_v2_params"]["max_wick_pierce_atr"] == 0.50
 
 
+def test_near_parallel_flag_research_config_is_opt_in_and_uses_first_round_widths():
+    from caisen.research_config import resolve_named_experiment
+
+    study = resolve_named_experiment("v8_near_parallel_flag_research")
+    prod = production_default_recognition_config()
+    assert study.bull_flag_v2_near_parallel_mode is True
+    assert study.bull_flag_v2_min_terminal_width_ratio == 0.80
+    assert study.bull_flag_v2_max_terminal_width_ratio == 1.00
+    assert prod.bull_flag_v2_near_parallel_mode is False
+    assert study.cache_key() != resolve_named_experiment("v8_bull_flag_v2_only").cache_key()
+
+
+def test_near_parallel_flag_width_ratio_includes_both_bounds_and_rejects_flare_or_excess_taper():
+    from caisen.pole_patterns import _valid_near_parallel_width_ratio
+
+    assert _valid_near_parallel_width_ratio(100.0, 80.0, 0.80, 1.00)
+    assert _valid_near_parallel_width_ratio(100.0, 100.0, 0.80, 1.00)
+    assert not _valid_near_parallel_width_ratio(100.0, 79.9, 0.80, 1.00)
+    assert not _valid_near_parallel_width_ratio(100.0, 100.1, 0.80, 1.00)
+
+
+def test_near_parallel_research_flag_keeps_distinct_downward_rails_and_immediate_target():
+    from caisen.daily_incremental import recognize_daily_history
+
+    bars = _make_bull_flag_v2_bars(breakout_above_hi0=False, clear_hi0_offset=None)
+    bars.loc[36, ["close", "open", "high", "low"]] = [11.70, 11.65, 11.75, 11.60]
+    with recognition_experiment(resolve_named_experiment("v8_near_parallel_flag_research")):
+        result = recognize_daily_history(bars, "000001", "stock")
+
+    patterns = [p for p in result["patterns"] if p.pattern_type == "bull_flag" and p.state == "confirmed"]
+    assert patterns
+    pattern = patterns[-1]
+    evidence = {item["code"]: item["value"] for item in pattern.evidence}
+    geometry = evidence["flag_geometry"]
+    assert geometry["channel_slope"] < 0.0
+    assert geometry["channel_lower_slope"] < 0.0
+    assert geometry["channel_lower_slope"] != geometry["channel_slope"]
+    assert 0.80 <= geometry["channel_terminal_width_ratio"] <= 1.00
+    assert evidence["flag_breakout"]["measured_target_locked"] is False
+    assert pattern.targets == [geometry["pullback_low"] + geometry["impulse"]]
+
+
 def _make_bull_flag_v2_bars(
     *,
     lo0_idx: int = 15,
@@ -188,7 +230,7 @@ def test_bull_flag_v2_confirms_parallel_channel_breakout_and_emits_signal():
     assert pat["pattern_type"] == "bull_flag"
     assert pat["direction"] == "bullish"
     assert pat["state"] == "confirmed"
-    assert pat["targets"] == []
+    assert len(pat["targets"]) == 1
     evidence = {item["code"]: item["value"] for item in pat["evidence"]}
     geom = evidence["flag_geometry"]
     brk = evidence["flag_breakout"]
@@ -199,7 +241,7 @@ def test_bull_flag_v2_confirms_parallel_channel_breakout_and_emits_signal():
     assert geom["channel_width_ratio"] <= 0.35
     assert 0.12 <= geom["correction_ratio"] <= 0.50
     assert brk["flag_breakout_stage"] == "channel_breakout"
-    assert brk["measured_target_locked"] is True
+    assert brk["measured_target_locked"] is False
     assert pat["neckline"]["slope"] < 0
 
 
@@ -381,7 +423,8 @@ def test_bull_flag_v2_unified_target_unlock_and_fixed_backtest():
 
     v8_flag = resolve_named_experiment("v8_bull_flag_v2_only")
 
-    # Case A: Breakout below hi0 -> channel_breakout (locked), then later close > hi0 unlocks pullback_low + pole_height
+    # A channel breakout receives the flag measurement on its confirmation bar,
+    # even when that close remains below the flagpole high.
     bars = _make_bull_flag_v2_bars(breakout_above_hi0=False, clear_hi0_offset=3, total_days=65)
     # Hold closes below the detected prior high through bar 38; clear it at bar 39.
     for idx in range(36, 39):
@@ -411,18 +454,18 @@ def test_bull_flag_v2_unified_target_unlock_and_fixed_backtest():
     brk = ev["flag_breakout"]
     expected_target = geom["pullback_low"] + geom["impulse"]
     assert pat.invalidation == pytest.approx(geom["pullback_low"])
-    assert brk["flag_breakout_stage"] == "prior_high_cleared"
+    assert brk["flag_breakout_stage"] == "channel_breakout"
     assert brk["measured_target_locked"] is False
-    assert brk["target_unlocked_date"] == str(bars.iloc[39]["date"])
+    assert brk["target_unlocked_date"] == flag_sigs[0]["signal_date"]
     assert brk["target"] == pytest.approx(expected_target)
     assert pat.targets == [pytest.approx(expected_target)]
 
-    # Verify Backtrader fixed_backtest retains pending_prior_high semantics and unlocks same pullback_low + pole_height
+    # Fixed backtest consumes the same target immediately from the confirmation evidence.
     bt_res = simulate_fixed_trades(bars, flag_sigs)
     assert len(bt_res["trades"]) == 1
     trade = bt_res["trades"][0]
     assert trade["measured_target_status"] == "active"
-    assert trade["measured_target_unlocked_date"] == str(bars.iloc[39]["date"])
+    assert trade["measured_target_unlocked_date"] == flag_sigs[0]["signal_date"]
     assert trade["measured_target_price"] == pytest.approx(expected_target)
 
     # Case B: Immediate breakout already clearing hi0 unlocks immediately on confirmation bar

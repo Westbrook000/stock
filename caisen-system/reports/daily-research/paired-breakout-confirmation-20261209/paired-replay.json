@@ -79,36 +79,36 @@
           "attempt_started": 6982,
           "confirmed": 6981,
           "cancelled": 0,
-          "invalidated": 3638,
+          "invalidated": 3637,
           "expired": 0,
           "mean_wait_bars": 1.6530583011029938
         },
         "pure_neckline_bottom": {
           "signal_count": 11141,
-          "attempt_started": 16899,
-          "confirmed": 25459,
-          "cancelled": 5758,
-          "invalidated": 5853,
+          "attempt_started": 14205,
+          "confirmed": 9347,
+          "cancelled": 4858,
+          "invalidated": 5845,
           "expired": 0,
-          "mean_wait_bars": 1.774069471566365
+          "mean_wait_bars": 1.7693065821893699
         },
         "support_spring": {
           "signal_count": 6688,
-          "attempt_started": 0,
-          "confirmed": 0,
-          "cancelled": 0,
-          "invalidated": 5333,
+          "attempt_started": 9109,
+          "confirmed": 6688,
+          "cancelled": 2410,
+          "invalidated": 5310,
           "expired": 0,
-          "mean_wait_bars": null
+          "mean_wait_bars": 1.6336557485161574
         },
         "triangle_bottom": {
           "signal_count": 735,
-          "attempt_started": 833,
-          "confirmed": 2309,
+          "attempt_started": 597,
+          "confirmed": 597,
           "cancelled": 0,
-          "invalidated": 10788,
+          "invalidated": 8504,
           "expired": 0,
-          "mean_wait_bars": 1.1260504201680672
+          "mean_wait_bars": 1.221105527638191
         },
         "triangle_top": {
           "signal_count": 299,
@@ -125,11 +125,11 @@
       "causality_violation_count": 0,
       "causality_violations": [],
       "trade_metrics": {
-        "trade_count": 17177,
-        "win_rate": 0.3757932118530593,
-        "net_pnl": 39971343.51060054,
-        "profit_factor": 1.398879128241073,
-        "maximum_drawdown": 0.04501843781544611
+        "trade_count": 17182,
+        "win_rate": 0.37609125829356305,
+        "net_pnl": 40243906.34759601,
+        "profit_factor": 1.4008833279803286,
+        "maximum_drawdown": 0.04509929262637681
       }
     },
     "frozen_confirmation_flag": {
@@ -147,30 +147,30 @@
         },
         "pure_neckline_bottom": {
           "signal_count": 11141,
-          "attempt_started": 16899,
-          "confirmed": 25459,
-          "cancelled": 5758,
-          "invalidated": 5853,
+          "attempt_started": 14205,
+          "confirmed": 9347,
+          "cancelled": 4858,
+          "invalidated": 5845,
           "expired": 0,
-          "mean_wait_bars": 1.774069471566365
+          "mean_wait_bars": 1.7693065821893699
         },
         "support_spring": {
           "signal_count": 6688,
-          "attempt_started": 0,
-          "confirmed": 0,
-          "cancelled": 0,
-          "invalidated": 5333,
+          "attempt_started": 9109,
+          "confirmed": 6688,
+          "cancelled": 2410,
+          "invalidated": 5310,
           "expired": 0,
-          "mean_wait_bars": null
+          "mean_wait_bars": 1.6336557485161574
         },
         "triangle_bottom": {
           "signal_count": 735,
-          "attempt_started": 833,
-          "confirmed": 2309,
+          "attempt_started": 597,
+          "confirmed": 597,
           "cancelled": 0,
-          "invalidated": 10788,
+          "invalidated": 8504,
           "expired": 0,
-          "mean_wait_bars": 1.1260504201680672
+          "mean_wait_bars": 1.221105527638191
         },
         "triangle_top": {
           "signal_count": 299,
@@ -3356,7 +3356,7 @@
       }
     },
     "frozen_confirmation": {
-      "run_id": "f2e186c36dae4a27ab8aff681582e18b",
+      "run_id": "22615280708c4ac3bbaa1f7acc582f4b",
       "engine_version": "caisen-joint-pattern-session-v11-flag-consolidation-invalidation",
       "source_rule_version": "caisen-main-bottoms-v17-relative-neckline-height-100",
       "recognition_rules": {
@@ -3383,15 +3383,15 @@
         "end_of_period_close": true
       },
       "timings": {
-        "load_seconds": 11.305861657999484,
-        "recognition_seconds": 4548.45171832101,
-        "backtrader_seconds": 745.7638511279986,
-        "total_seconds": 552.2571601669999,
-        "write_seconds": 0.4237436249999291
+        "load_seconds": 11.3456277330006,
+        "recognition_seconds": 4514.6728121049955,
+        "backtrader_seconds": 738.6595807749991,
+        "total_seconds": 548.387587917,
+        "write_seconds": 0.4496944169999324
       }
     },
     "frozen_confirmation_flag": {
-      "run_id": "8194bc8c25bc4ab8b4decc3c4054467c",
+      "run_id": "98ac0cb44b3d4f20bd23d703f6a9be6e",
       "engine_version": "caisen-joint-pattern-session-v11-flag-consolidation-invalidation",
       "source_rule_version": "caisen-main-bottoms-v17-relative-neckline-height-100",
       "recognition_rules": {
@@ -3418,11 +3418,11 @@
         "end_of_period_close": true
       },
       "timings": {
-        "load_seconds": 12.081727193999388,
-        "recognition_seconds": 4529.599922812984,
-        "backtrader_seconds": 735.3103852749985,
-        "total_seconds": 547.561604667,
-        "write_seconds": 0.39344145799998387
+        "load_seconds": 15.107977592998404,
+        "recognition_seconds": 4647.926752423009,
+        "backtrader_seconds": 761.4910368480005,
+        "total_seconds": 562.984098917,
+        "write_seconds": 0.402647707999904
       }
     }
   }

@@ -6,10 +6,29 @@
     return query.toString();
   }
 
-  function historyPatterns(row) {
+  function historyPatterns(row, options) {
     const relevant = row.action === "WATCH" ? (row.watch || []).map(item => item.pattern_id)
       : row.action === "CONSIDER_BUY" ? [row.selected_plan?.pattern_id].filter(Boolean) : [];
     const ended = new Set(["invalidated", "expired", "target_reached", "followthrough_confirmed"]);
+    const timeframes = options?.timeframes?.length ? options.timeframes : ["1d", "1w"];
+    const patternTypes = options?.patternTypes || [];
+    if (options) {
+      return timeframes.flatMap(timeframe => {
+        const types = patternTypes.length ? patternTypes : [...new Set((row.patterns || [])
+          .filter(item => item.timeframe === timeframe).map(item => item.pattern_type))];
+        return types.map(patternType => {
+        const matches = (row.patterns || []).filter(item => item.timeframe === timeframe
+          && item.pattern_type === patternType && !ended.has(item.state));
+        const triggered = matches.find(item => relevant.includes(item.pattern_id));
+        const primary = matches.filter(item => !item.parent_id && !item.execution_suppressed);
+        return triggered || primary.sort((a, b) =>
+          (b.confirmation_date || b.formed_at || "").localeCompare(a.confirmation_date || a.formed_at || ""))[0] || null;
+        }).filter(Boolean);
+      })
+        .filter((item, index, all) => all.findIndex(other =>
+          (other.pattern_id || `${other.timeframe}:${other.pattern_type}`) ===
+          (item.pattern_id || `${item.timeframe}:${item.pattern_type}`)) === index);
+    }
     return ["1d", "1w"].flatMap(timeframe => {
       const matches = (row.patterns || []).filter(item => item.timeframe === timeframe && !ended.has(item.state));
       const triggered = matches.find(item => relevant.includes(item.pattern_id));
@@ -20,6 +39,19 @@
           (best.confirmation_date || best.formed_at || "") ? item : best, null);
       return triggered || latest ? [triggered || latest] : [];
     });
+  }
+
+  function breakoutStatus(pattern) {
+    const attempt = pattern?.breakout_attempt;
+    if (!attempt || !attempt.state || attempt.state === "none") return "";
+    const price = Number.isFinite(Number(attempt.required_close))
+      ? Number(attempt.required_close).toFixed(3) : "—";
+    if (attempt.state === "waiting_confirmation")
+      return `待确认 · 首次越界 ${attempt.started_at || "日期未记录"} · 冻结确认价 ${price}`;
+    if (attempt.state === "confirmed")
+      return `已确认 · ${attempt.confirmed_at || "日期未记录"} · 冻结确认价 ${price}`;
+    const labels = {cancelled:"尝试已取消", invalidated:"结构已失效", expired:"尝试已到期"};
+    return labels[attempt.state] || "";
   }
 
   function decodeMiniCandles(encoded) {
@@ -35,6 +67,6 @@
     } catch { return []; }
   }
 
-  root.CaisenScanResults = {buildQuery, historyPatterns, decodeMiniCandles};
+  root.CaisenScanResults = {buildQuery, historyPatterns, breakoutStatus, decodeMiniCandles};
   if (typeof module !== "undefined" && module.exports) module.exports = root.CaisenScanResults;
 })(typeof window === "undefined" ? globalThis : window);

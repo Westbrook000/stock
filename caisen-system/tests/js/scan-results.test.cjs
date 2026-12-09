@@ -35,6 +35,24 @@ test("history shows one representative per timeframe and keeps the actual signal
   assert.deepEqual(historyPatterns({...row, action:'WATCH', watch:[{pattern_id:'duplicate'}]}), [duplicate, weekly]);
 });
 
+test('scan representatives follow the selected shape and requested timeframe', () => {
+  const {historyPatterns} = require('../../caisen/static/scan-results.js');
+  const row = {patterns:[
+    {pattern_type:'w_bottom', timeframe:'1d', state:'confirmed', confirmation_date:'2026-12-01'},
+    {pattern_type:'bull_flag', timeframe:'1d', state:'forming', formed_at:'2026-12-02',
+      breakout_attempt:{state:'waiting_confirmation', started_at:'2026-12-08', required_close:10.5}},
+    {pattern_type:'triangle_top', timeframe:'1w', state:'forming', formed_at:'2026-11-01'},
+  ]};
+  assert.deepEqual(historyPatterns(row, {patternTypes:['bull_flag'], timeframes:['1d']}), [row.patterns[1]]);
+});
+
+test('scan status exposes frozen pending price and terminal attempt outcome', () => {
+  const {breakoutStatus} = require('../../caisen/static/scan-results.js');
+  assert.equal(breakoutStatus({breakout_attempt:{state:'waiting_confirmation',
+    started_at:'2026-12-08',required_close:10.5}}), '待确认 · 首次越界 2026-12-08 · 冻结确认价 10.500');
+  assert.equal(breakoutStatus({breakout_attempt:{state:'cancelled'}}), '尝试已取消');
+});
+
 test('compact candle coordinates decode in OHLC drawing order', () => {
   const encoded = Buffer.from([10, 25, 0, 255, 25, 20, 14, 30]).toString('base64');
   assert.deepEqual(scanResults.decodeMiniCandles(encoded), [

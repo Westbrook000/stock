@@ -408,6 +408,7 @@ def _analyze_scan_instrument(instrument, params, root=None):
             summary={"pattern_id":p.pattern_id,"pattern_type":p.pattern_type,
                      "direction":p.direction,"timeframe":p.timeframe,"state":p.state,
                      "formed_at":p.formed_at,"confirmation_date":p.confirmation_date,
+                     "evidence":p.evidence,
                      "parent_id":p.parent_id,"is_main_structure":is_main,
                      "selected_main":bool(is_main and next((item.get("value",{}).get("selected")
                                                             for item in p.evidence if item.get("code")=="main_selection"),False)),

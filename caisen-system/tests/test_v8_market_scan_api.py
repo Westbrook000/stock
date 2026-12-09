@@ -272,6 +272,10 @@ def test_api_bull_flag_v2_1d_and_1w_watch_locked_and_prior_high_cleared(scan_env
     assert items["000010"]["watch"][0]["pattern_type"] == "bull_flag"
 
     assert items["000011"]["action"] == "CONSIDER_BUY"
+    scanned_flag = next(pattern for pattern in items["000011"]["patterns"]
+                        if pattern["pattern_type"] == "bull_flag" and pattern["timeframe"] == "1d")
+    assert scanned_flag["breakout_attempt"]["state"] == "confirmed"
+    assert scanned_flag["breakout_attempt"]["required_close"] > 0
     assert "bull_flag_target_locked" in items["000011"]["reason_codes"]
     assert items["000011"]["selected_plan"]["measured_target_status"] == "pending_prior_high"
 

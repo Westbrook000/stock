@@ -21,6 +21,36 @@ def test_scan_storage_only_keeps_visible_patterns(monkeypatch, tmp_path):
     assert "evidence" not in pats and "pattern_id" not in pats
 
 
+def test_scan_summary_keeps_compact_breakout_lifecycle_for_each_shape_and_period():
+    from caisen.scan_summary import scan_summary
+
+    daily_flag = {"pattern_id": "flag-d", "pattern_type": "bull_flag", "timeframe": "1d",
+        "state": "forming", "formed_at": "2026-12-01", "evidence": [
+            {"code": "flag_lifecycle", "value": {"state": "waiting_confirmation",
+                "attempt_started_at": "2026-12-08", "frozen_boundary": 10.2,
+                "atr14_previous": 0.3, "required_close": 10.5,
+                "events": [{"kind": "attempt_started", "date": "2026-12-08",
+                    "boundary": 10.2, "required_close": 10.5},
+                    {"kind": "confirmed", "date": "2026-12-09", "close": 10.7}]}}]}
+    weekly_triangle = {"pattern_id": "triangle-w", "pattern_type": "triangle_top", "timeframe": "1w",
+        "state": "forming", "formed_at": "2026-11-01", "evidence": [
+            {"code": "triangle_breakout_attempt", "value": {"state": "waiting", "events": [
+                {"kind": "attempt_started", "date": "2026-12-07", "boundary": 20.0,
+                    "atr14_previous": 0.6, "required_close": 20.6}]}}]}
+    result = scan_summary({"patterns": [daily_flag, weekly_triangle]})
+
+    assert [(p["pattern_type"], p["timeframe"]) for p in result["patterns"]] == [
+        ("bull_flag", "1d"), ("triangle_top", "1w")]
+    flag = result["patterns"][0]["breakout_attempt"]
+    assert flag == {"state": "waiting_confirmation", "started_at": "2026-12-08",
+        "boundary": 10.2, "atr14_previous": 0.3, "required_close": 10.5,
+        "confirmed_at": "2026-12-09",
+        "events": [{"kind": "attempt_started", "date": "2026-12-08", "boundary": 10.2,
+            "required_close": 10.5}, {"kind": "confirmed", "date": "2026-12-09", "close": 10.7}]}
+    assert result["patterns"][1]["breakout_attempt"]["required_close"] == 20.6
+    assert "evidence" not in str(result)
+
+
 def test_offline_migration_preserves_rank_and_is_repeatable(tmp_path, monkeypatch):
     import json
     import sqlite3

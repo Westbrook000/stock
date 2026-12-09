@@ -33,3 +33,10 @@ third_party/day0_support_resistance/
 caisen/_accel_native.so
 .worktrees/
 reports/*.pptx
+
+# Caisen local-only research work, generated reports, and runtime state
+/reports/
+/research/
+/state/
+/.scratch/
+/docs/superpowers/

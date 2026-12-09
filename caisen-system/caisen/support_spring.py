@@ -589,10 +589,16 @@ class SupportSpringTracker:
                     cand["breakdown_start_date"] = current_date
                     cand["breakdown_min_low"] = low_curr
                     cand["breakdown_min_low_index"] = current_index
+                    cand["reclaim_start_index"] = None
+                    cand["reclaim_start_date"] = None
+                    cand["reclaim_atr_previous"] = None
+                    cand["reclaim_required_close"] = None
                 retained.append(cand)
                 continue
 
-            # phase == "breakdown"
+            # Breakdown and a buffered reclaim may span several bars. Keep the
+            # measured low current, but never move the confirmation price after
+            # the first close back above the floor.
             if low_curr < float(cand["breakdown_min_low"]):
                 cand["breakdown_min_low"] = low_curr
                 cand["breakdown_min_low_index"] = current_index
@@ -608,15 +614,27 @@ class SupportSpringTracker:
                 self._remember_consumed(cand, current_index, "reclaim_window_exceeded")
                 continue
 
-            prev_atr = (
-                float(atr_arr[current_index - 1])
-                if current_index > 0
-                and (current_index - 1) < len(atr_arr)
-                and math.isfinite(atr_arr[current_index - 1])
-                else 0.0
-            )
-            reclaim_buf = max(2.0 * self.tick_size, self.reclaim_buffer_atr * prev_atr)
-            if close_curr > floor + reclaim_buf:
+            if cand["phase"] == "reclaim_pending":
+                # A close strictly back below support cancels only this attempt;
+                # the still-live breakdown can make a fresh reclaim attempt.
+                if close_curr < floor:
+                    cand["phase"] = "breakdown"
+                    cand["reclaim_start_index"] = None
+                    cand["reclaim_start_date"] = None
+                    cand["reclaim_atr_previous"] = None
+                    cand["reclaim_required_close"] = None
+                    retained.append(cand)
+                    continue
+                prev_atr = float(cand["reclaim_atr_previous"] or 0.0)
+                reclaim_required_close = float(cand["reclaim_required_close"])
+                if close_curr <= reclaim_required_close:
+                    retained.append(cand)
+                    continue
+            else:
+                # Only a completed close above the floor starts an attempt.
+                if close_curr <= floor:
+                    retained.append(cand)
+                    continue
                 atr_at_low = (
                     float(atr_arr[min_low_idx])
                     if min_low_idx < len(atr_arr) and math.isfinite(atr_arr[min_low_idx])
@@ -633,50 +651,67 @@ class SupportSpringTracker:
                     retained.append(cand)
                     continue
 
-                last_touch_age = _days_between_str(
-                    cand["last_pivot"].date, cand["breakdown_start_date"]
+                prev_atr = (
+                    float(atr_arr[current_index - 1])
+                    if current_index > 0
+                    and (current_index - 1) < len(atr_arr)
+                    and math.isfinite(atr_arr[current_index - 1])
+                    else 0.0
                 )
-                if self.max_last_touch_age_days > 0 and last_touch_age > self.max_last_touch_age_days:
-                    self._remember_consumed(cand, current_index, "last_touch_too_old")
-                    continue
-                base_duration, dur_status = self._base_duration_status(
-                    cand, cand["breakdown_start_date"]
-                )
-                if dur_status == "too_long":
-                    self._remember_consumed(cand, current_index, "base_duration_exceeded")
-                    continue
-                if dur_status == "too_short":
+                reclaim_buf = max(2.0 * self.tick_size, self.reclaim_buffer_atr * prev_atr)
+                reclaim_required_close = float(floor + reclaim_buf)
+                cand["phase"] = "reclaim_pending"
+                cand["reclaim_start_index"] = int(current_index)
+                cand["reclaim_start_date"] = current_date
+                cand["reclaim_atr_previous"] = float(prev_atr)
+                cand["reclaim_required_close"] = reclaim_required_close
+                if close_curr <= reclaim_required_close:
                     retained.append(cand)
                     continue
 
-                low_pos_info = self._passes_low_position(
-                    session, floor, cand["first_pivot"].date, current_index
-                )
-                if not low_pos_info["passed"]:
-                    self._remember_consumed(cand, current_index, "low_position_failed")
-                    continue
-
-                emitted.append(
-                    (
-                        cand,
-                        {
-                            "floor": floor,
-                            "min_low": min_low,
-                            "min_low_idx": min_low_idx,
-                            "min_low_date": date_strings[min_low_idx],
-                            "depth_ratio": float(depth_ratio),
-                            "last_touch_age_days": int(last_touch_age),
-                            "base_duration_days": int(base_duration),
-                            "low_position": low_pos_info,
-                            "reclaim_buffer_atr": float(self.reclaim_buffer_atr),
-                            "reclaim_atr_previous": float(prev_atr),
-                            "reclaim_required_close": float(floor + reclaim_buf),
-                        },
-                    )
-                )
+            last_touch_age = _days_between_str(
+                cand["last_pivot"].date, cand["breakdown_start_date"]
+            )
+            if self.max_last_touch_age_days > 0 and last_touch_age > self.max_last_touch_age_days:
+                self._remember_consumed(cand, current_index, "last_touch_too_old")
+                continue
+            base_duration, dur_status = self._base_duration_status(
+                cand, cand["breakdown_start_date"]
+            )
+            if dur_status == "too_long":
+                self._remember_consumed(cand, current_index, "base_duration_exceeded")
+                continue
+            if dur_status == "too_short":
+                retained.append(cand)
                 continue
 
-            retained.append(cand)
+            low_pos_info = self._passes_low_position(
+                session, floor, cand["first_pivot"].date, current_index
+            )
+            if not low_pos_info["passed"]:
+                self._remember_consumed(cand, current_index, "low_position_failed")
+                continue
+
+            emitted.append(
+                (
+                    cand,
+                    {
+                        "floor": floor,
+                        "min_low": min_low,
+                        "min_low_idx": min_low_idx,
+                        "min_low_date": date_strings[min_low_idx],
+                        "depth_ratio": float(depth_ratio),
+                        "last_touch_age_days": int(last_touch_age),
+                        "base_duration_days": int(base_duration),
+                        "low_position": low_pos_info,
+                        "reclaim_buffer_atr": float(self.reclaim_buffer_atr),
+                        "reclaim_atr_previous": float(prev_atr),
+                        "reclaim_required_close": reclaim_required_close,
+                        "reclaim_attempt_date": cand["reclaim_start_date"],
+                    },
+                )
+            )
+            continue
 
         if not emitted:
             self.active_candidates = retained
@@ -756,7 +791,7 @@ class SupportSpringTracker:
 
         eligible: list[tuple[dict, dict]] = []
         for cand in self.active_candidates:
-            if cand.get("phase") != "breakdown":
+            if cand.get("phase") not in {"breakdown", "reclaim_pending"}:
                 continue
             if cand["first_pivot"].date < window_cutoff:
                 continue
@@ -828,14 +863,19 @@ class SupportSpringTracker:
             ),
         )
         floor = float(info["floor"])
-        prev_atr = (
-            float(atr_arr[current_index - 1])
-            if current_index > 0
-            and (current_index - 1) < len(atr_arr)
-            and math.isfinite(atr_arr[current_index - 1])
-            else 0.0
-        )
-        reclaim_buf = max(2.0 * self.tick_size, self.reclaim_buffer_atr * prev_atr)
+        if best_cand.get("phase") == "reclaim_pending":
+            prev_atr = float(best_cand["reclaim_atr_previous"] or 0.0)
+            reclaim_required_close = float(best_cand["reclaim_required_close"])
+        else:
+            prev_atr = (
+                float(atr_arr[current_index - 1])
+                if current_index > 0
+                and (current_index - 1) < len(atr_arr)
+                and math.isfinite(atr_arr[current_index - 1])
+                else 0.0
+            )
+            reclaim_buf = max(2.0 * self.tick_size, self.reclaim_buffer_atr * prev_atr)
+            reclaim_required_close = float(floor + reclaim_buf)
         base_id, key_points, support_floor_ev = self._build_key_points_and_floor(
             best_cand, floor, offset
         )
@@ -857,7 +897,9 @@ class SupportSpringTracker:
                     "last_touch_age_days": info["last_touch_age_days"],
                     "base_duration_days": int(info.get("base_duration_days", 0)),
                     "reclaim_buffer_atr": float(self.reclaim_buffer_atr),
-                    "reclaim_required_close": float(floor + reclaim_buf),
+                    "reclaim_atr_previous": float(prev_atr),
+                    "reclaim_required_close": reclaim_required_close,
+                    "reclaim_attempt_date": best_cand.get("reclaim_start_date"),
                 },
             },
             {"code": "low_position", "value": info["low_position"]},
@@ -921,6 +963,7 @@ class SupportSpringTracker:
                     "breakdown_min_low_date": info["min_low_date"],
                     "breakdown_depth_ratio": float(info["depth_ratio"]),
                     "min_breakdown_depth_ratio": float(self.min_breakdown_depth),
+                    "reclaim_attempt_date": info.get("reclaim_attempt_date"),
                     "reclaim_date": current_date,
                     "reclaim_close": float(session.close_values[current_index]),
                     "last_touch_age_days": info["last_touch_age_days"],

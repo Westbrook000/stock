@@ -425,6 +425,25 @@ def test_support_spring_weekly_parity_and_reclaim_window():
     assert springs_exp == []
 
 
+def test_support_spring_weekly_buffered_reclaim_confirms_after_waiting():
+    from dataclasses import replace
+    from caisen.daily_incremental import recognize_weekly_history
+
+    bars = _make_weekly_spring_bars(break_bar=34, reclaim_bar=37)
+    bars.loc[38, ["open", "high", "low", "close"]] = [10.2, 12.0, 10.1, 11.5]
+    cfg = replace(_core_spring_config(), support_spring_reclaim_buffer_atr=0.75)
+
+    with recognition_experiment(cfg):
+        history = recognize_weekly_history(bars.iloc[:39].copy(), "000001", "stock")
+
+    springs = [p for p in history["patterns"] if p.pattern_type == "support_spring"]
+    assert len(springs) == 1
+    assert springs[0].timeframe == "1w"
+    assert springs[0].confirmation_date == bars.loc[38, "date"]
+    reclaim = next(e["value"] for e in springs[0].evidence if e.get("code") == "spring_reclaim")
+    assert reclaim["reclaim_attempt_date"] == bars.loc[37, "date"]
+
+
 def test_support_spring_weekly_prefix_causality():
     from caisen.daily_incremental import recognize_weekly_history
 
@@ -527,6 +546,47 @@ def test_support_spring_reclaim_buffer_atr_blocks_weak_reclaim_and_confirms_stro
     assert len(pref_sigs) == 1
     assert pref_sigs[0]["signal_date"] == sigs_one[0]["signal_date"]
     assert pref_sigs[0]["pattern_ids"] == sigs_one[0]["pattern_ids"]
+
+
+def test_support_spring_reclaim_confirmation_uses_buffer_frozen_at_first_close_above_floor():
+    from dataclasses import replace
+
+    bars = _make_spring_bars(reclaim_close=10.05, reclaim_offset=3)
+    # The first close is above support but below the initial reclaim threshold.
+    # A later wide range raises ATR; the close then clears the original threshold
+    # but not a threshold recalculated from the later ATR.
+    bars.loc[48, ["open", "high", "low", "close"]] = [9.75, 11.00, 9.74, 10.05]
+    bars.loc[49, ["open", "high", "low", "close"]] = [10.05, 10.30, 9.95, 10.25]
+    bars.loc[50, ["open", "high", "low", "close"]] = [10.25, 10.30, 9.90, 10.25]
+    cfg = replace(_core_spring_config(), support_spring_reclaim_buffer_atr=0.75)
+
+    with recognition_experiment(cfg):
+        history = recognize_daily_history(bars.iloc[:51].copy(), "000001", "stock")
+
+    springs = [p for p in history["patterns"] if p.pattern_type == "support_spring"]
+    assert len(springs) == 1
+    assert springs[0].confirmed_at == 49
+    reclaim = next(e["value"] for e in springs[0].evidence if e.get("code") == "spring_reclaim")
+    assert reclaim["reclaim_required_close"] < 10.25
+
+
+def test_support_spring_reclaim_below_floor_cancels_attempt_and_allows_retry():
+    from dataclasses import replace
+
+    bars = _make_spring_bars(reclaim_close=10.05, reclaim_offset=3)
+    bars.loc[48, "close"] = 10.05  # first shallow reclaim starts waiting
+    bars.loc[49, ["open", "high", "low", "close"]] = [10.0, 10.05, 9.70, 9.75]
+    bars.loc[50, ["open", "high", "low", "close"]] = [9.75, 10.60, 9.70, 10.50]
+
+    cfg = replace(_core_spring_config(), support_spring_reclaim_buffer_atr=0.75)
+    with recognition_experiment(cfg):
+        history = recognize_daily_history(bars.iloc[:51].copy(), "000001", "stock")
+
+    springs = [p for p in history["patterns"] if p.pattern_type == "support_spring"]
+    assert len(springs) == 1
+    assert springs[0].confirmed_at == 50
+    reclaim = next(e["value"] for e in springs[0].evidence if e.get("code") == "spring_reclaim")
+    assert reclaim["reclaim_attempt_date"] == bars.loc[50, "date"]
 
 
 def test_support_spring_pos_only_rejects_dd_only_and_keeps_low_position():

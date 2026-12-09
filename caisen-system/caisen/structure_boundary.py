@@ -101,6 +101,83 @@ class FrozenBoundary:
         return self.slope * index + self.intercept
 
 
+@dataclass
+class FrozenConfirmationAttempt:
+    """One close-breakout attempt tied to a known boundary version."""
+    candidate_id: str
+    slope: float
+    intercept: float
+    start_index: int
+    start_date: str
+    boundary_at_start: float
+    atr_reference: float
+    required_close: float
+    state: str = 'waiting'
+    events: List[dict] = field(default_factory=list)
+    last_index: int = -1
+
+    def value_at(self, index: int) -> float:
+        return self.slope * index + self.intercept
+
+
+def start_confirmation_attempt(candidate_id, slope, intercept, index, date,
+                               previous_close, previous_boundary, close,
+                               previous_atr, tick_size, buffer_multiple=1.0,
+                               minimum_ticks=2.0):
+    """Start only on a fresh close cross and freeze its buffered price."""
+    import math
+    index = int(index)
+    if not (float(previous_close) <= float(previous_boundary)
+            and float(close) > float(slope) * index + float(intercept)):
+        return None, []
+    previous_atr = float(previous_atr)
+    if not math.isfinite(previous_atr) or previous_atr <= 0:
+        return None, []
+    boundary = float(slope) * index + float(intercept)
+    buffer = max(float(minimum_ticks) * float(tick_size),
+                 float(buffer_multiple) * previous_atr)
+    attempt = FrozenConfirmationAttempt(str(candidate_id), float(slope), float(intercept),
+        index, str(date), boundary, previous_atr, boundary + buffer, last_index=index)
+    event = {"kind": "attempt_started", "index": index, "date": str(date),
+        "candidate_id": str(candidate_id), "boundary": boundary,
+        "required_close": attempt.required_close, "atr14_previous": previous_atr,
+        "buffer": buffer}
+    attempt.events.append(event)
+    events = [event]
+    if float(close) > attempt.required_close:
+        attempt.state = 'confirmed'
+        confirmed = dict(event, kind="confirmed", close=float(close))
+        attempt.events.append(confirmed)
+        events.append(confirmed)
+    return attempt, events
+
+
+def advance_confirmation_attempt(attempt, index, date, close):
+    """Advance a pending attempt; equal thresholds wait, boundary losses cancel."""
+    if attempt.state != 'waiting':
+        return []
+    index = int(index)
+    if index <= attempt.last_index:
+        raise ValueError('bars must be appended in strictly increasing order')
+    attempt.last_index = index
+    boundary = attempt.value_at(index)
+    close = float(close)
+    if close < boundary:
+        attempt.state = 'cancelled'
+        kind = 'attempt_cancelled'
+    elif close > attempt.required_close:
+        attempt.state = 'confirmed'
+        kind = 'confirmed'
+    else:
+        return []
+    event = {"kind": kind, "index": index, "date": str(date),
+        "candidate_id": attempt.candidate_id, "close": close,
+        "boundary": boundary, "required_close": attempt.required_close,
+        "attempt_started_at": attempt.start_date}
+    attempt.events.append(event)
+    return [event]
+
+
 @dataclass(frozen=True)
 class PressureTouch:
     index: int

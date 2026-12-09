@@ -56,6 +56,7 @@ def _build_3touch_scenario(
     base_floor=10.0,
     pierce_index=None,
     post_breakout_hold=True,
+    weak_first_crossing=False,
 ):
     closes = [11.0] * num_days
     highs = {}
@@ -99,7 +100,7 @@ def _build_3touch_scenario(
         lows[mid_after] = trough_level + 0.3
 
     # Buffered breakout close above neck_level + 1 ATR
-    closes[breakout_index] = neck_level + 1.6
+    closes[breakout_index] = neck_level + (0.1 if weak_first_crossing else 1.6)
     highs[breakout_index] = neck_level + 1.8
     if post_breakout_hold:
         for i in range(breakout_index + 1, num_days):
@@ -143,6 +144,23 @@ def test_pure_neckline_emits_and_replays_cleanly():
     assert bt_res["accounting_checks"]["realized_pnl_matches_ending_equity"] is True
     assert bt_res["accounting_checks"]["cash_plus_position_equals_equity"] is True
     assert any("pure_neckline_bottom" in t["pattern_types"] for t in bt_res["trades"])
+
+
+def test_pure_neckline_waits_for_frozen_confirmation_after_first_close_cross():
+    frame = _build_3touch_scenario(weak_first_crossing=True)
+    config = resolve_named_experiment("pure_neckline_bottom_v1")
+    with recognition_experiment(config):
+        rec = recognize_daily_history(frame, "600999", "stock", recognizer="boundary_first")
+
+    pattern = next(pattern for signal in rec["signals"] for pattern in signal["patterns"]
+                   if pattern["pattern_type"] == "pure_neckline_bottom")
+    evidence = {item["code"]: item["value"] for item in pattern["evidence"]}
+    attempts = evidence["neckline_breakout_attempts"]
+    attempt = next(item for item in attempts if item["state"] == "confirmed")
+    assert attempt["started_index"] < pattern["confirmed_at"]
+    assert attempt["required_close"] == evidence["neckline_breakout"]["required_close"]
+    assert attempt["events"][-1]["kind"] == "confirmed"
+    assert attempt["events"][0]["kind"] == "attempt_started"
 
 
 def test_pure_neckline_rejects_fewer_than_three_touches():

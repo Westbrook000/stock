@@ -1693,13 +1693,9 @@ class PureNecklineTracker:
         atr_arr = session.atr_values
 
         prev_atr = atr_arr[current_index - 1]
-        prev2_atr = atr_arr[current_index - 2]
-        if (not np.isfinite(prev_atr) or prev_atr <= 0
-                or not np.isfinite(prev2_atr) or prev2_atr <= 0):
+        if not np.isfinite(prev_atr) or prev_atr <= 0:
             return []
 
-        prev_buffer = max(self.breakout_min_ticks * self.tick_size, self.breakout_buffer_atr * float(prev2_atr))
-        curr_buffer = max(self.breakout_min_ticks * self.tick_size, self.breakout_buffer_atr * float(prev_atr))
         close_prev = float(close_arr[current_index - 1])
         close_curr = float(close_arr[current_index])
 
@@ -1731,23 +1727,36 @@ class PureNecklineTracker:
                 continue
 
             prev_level = float(_at(line, current_index - 1))
-            if close_prev > prev_level + prev_buffer:
-                continue
-            required_close = level + curr_buffer
-            if close_curr <= required_close:
-                continue
+            attempt = candidate.get("_confirmation_attempt")
+            newly_confirmed = False
+            if attempt is None:
+                from .structure_boundary import start_confirmation_attempt
+                attempt, _ = start_confirmation_attempt(
+                    candidate["candidate_id"], float(line["slope"]), float(line["intercept"]),
+                    current_index, current_date, close_prev, prev_level, close_curr,
+                    prev_atr, self.tick_size, self.breakout_buffer_atr,
+                    float(self.breakout_min_ticks))
+                if attempt is None:
+                    continue
+                candidate["_confirmation_attempt"] = attempt
+                candidate["_confirmation_history"] = candidate.get("_confirmation_history", [])
+                candidate["_confirmation_history"].append(attempt)
+                newly_confirmed = attempt.state == "confirmed"
+            else:
+                from .structure_boundary import advance_confirmation_attempt
+                advance_confirmation_attempt(attempt, current_index, current_date, close_curr)
+                if attempt.state == "cancelled":
+                    del candidate["_confirmation_attempt"]
+                    continue
+                newly_confirmed = attempt.state == "confirmed"
+                if attempt.state != "confirmed":
+                    continue
 
-            boundary = FrozenBoundary("pure_neck", float(line["slope"]), float(line["intercept"]))
-            first_cross = first_buffered_crossing(
-                close_arr, atr_arr, boundary, candidate["frozen_index"] + 1, current_index,
-                self.tick_size, session.boundary_crossing_cache,
-                buffer_multiple=self.breakout_buffer_atr,
-                minimum_ticks=float(self.breakout_min_ticks),
-            )
-            if first_cross != current_index:
-                if first_cross is not None:
-                    self._remember_consumed(candidate, first_cross, atr_arr, "prior_buffered_crossing_consumed")
+            if attempt.state != "confirmed":
                 continue
+            if newly_confirmed:
+                self._remember_consumed(candidate, current_index, atr_arr, "buffered_breakout")
+            required_close = attempt.required_close
 
             if self.enforce_overall_maturity and current_date < candidate["maturity_date"]:
                 self._remember_consumed(
@@ -1804,7 +1813,9 @@ class PureNecklineTracker:
                 "start_level": start_level,
                 "decline": decline,
                 "required_close": required_close,
-                "prev_atr": float(prev_atr),
+                "prev_atr": float(attempt.atr_reference),
+                "attempt": attempt,
+                "attempt_history": candidate.get("_confirmation_history", []),
                 "range_low": range_low,
                 "range_high": range_high,
                 "pos_ratio": float(pos_ratio) if np.isfinite(pos_ratio) else None,
@@ -1824,7 +1835,6 @@ class PureNecklineTracker:
             return []
 
         best_candidate, info = min(emitted, key=lambda pair: pair[0]["score"])
-        self._remember_consumed(best_candidate, current_index, atr_arr, "buffered_breakout")
         pattern = self._build_pattern(session, best_candidate, current_index, info)
         self.confirmed_patterns.append(pattern)
         return [pattern]
@@ -1975,10 +1985,14 @@ class PureNecklineTracker:
             "date": current_date,
             "index": int(current_index),
             "close": close_curr,
-            "frozen_neckline": info["level"],
+            "frozen_neckline": info["attempt"].boundary_at_start,
+            "neckline_at_confirmation": info["level"],
             "required_close": info["required_close"],
             "atr14_previous": info["prev_atr"],
             "tolerance": float(info["required_close"] - info["level"]),
+            "attempt_started_at": info["attempt"].start_date,
+            "attempt_started_index": info["attempt"].start_index,
+            "attempt_boundary_at_start": info["attempt"].boundary_at_start,
         }
 
         pattern_id = f"{self.code}:pure_neckline_bottom:{first_p.index}-{last_p.index}:{current_index}"
@@ -1987,6 +2001,14 @@ class PureNecklineTracker:
             {"code": "neckline_selection", "value": neckline_selection},
             {"code": "neckline_tests", "value": tests},
             {"code": "neckline_breakout", "value": neckline_breakout},
+            {"code": "neckline_breakout_attempts", "value": [
+                {"candidate_id": attempt.candidate_id,
+                 "boundary_version": dict(line), "started_at": attempt.start_date,
+                 "started_index": attempt.start_index,
+                 "atr14_previous": attempt.atr_reference,
+                 "required_close": attempt.required_close, "state": attempt.state,
+                 "events": deepcopy(attempt.events)}
+                for attempt in info.get("attempt_history", [])]},
             {"code": "low_position", "value": low_position},
             {"code": "touch_distribution", "value": touch_distribution},
             {"code": "targets", "value": {"prices": targets, "available": bool(targets)}},
@@ -2250,6 +2272,17 @@ class PureNecklineTracker:
                 {"code": "targets", "value": {"prices": targets, "available": bool(targets)}},
                 {"code": "recognition_context", "value": deepcopy(self.recognition_context)},
             ]
+            attempt = candidate.get("_confirmation_attempt")
+            if attempt is not None and attempt.state == "waiting":
+                evidence.append({"code": "neckline_breakout_attempt", "value": {
+                    "candidate_id": attempt.candidate_id,
+                    "boundary_version": dict(line), "started_at": attempt.start_date,
+                    "started_index": attempt.start_index,
+                    "boundary_at_start": attempt.boundary_at_start,
+                    "atr14_previous": attempt.atr_reference,
+                    "required_close": attempt.required_close, "state": attempt.state,
+                    "events": deepcopy(attempt.events),
+                }})
             return [Pattern(
                 pattern_id=pattern_id,
                 code=self.code,

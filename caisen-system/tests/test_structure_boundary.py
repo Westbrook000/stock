@@ -29,6 +29,35 @@ def test_threshold_is_strict_and_events_cannot_be_replayed():
     assert [event.kind for event in instance.events] == ['weak_crossing', 'confirmed']
 
 
+def test_frozen_confirmation_attempt_keeps_price_until_cancel_or_confirm():
+    from caisen.structure_boundary import start_confirmation_attempt, advance_confirmation_attempt
+
+    # The attempt begins on an unbuffered close; the threshold does not move
+    # when ATR shrinks or the neckline projects lower.
+    attempt, events = start_confirmation_attempt(
+        'candidate-a', 0.0, 10.0, 2, '2025-01-02', 9.9, 10.0, 10.1, 1.0, 0.01, 1.0, 0.5
+    )
+    assert [event['kind'] for event in events] == ['attempt_started']
+    assert attempt.required_close == 11.0
+    assert advance_confirmation_attempt(attempt, 3, '2025-01-03', 10.2) == []
+    assert advance_confirmation_attempt(attempt, 4, '2025-01-04', 11.0) == []  # Equal threshold waits.
+    assert [event['kind'] for event in advance_confirmation_attempt(
+        attempt, 5, '2025-01-05', 11.01
+    )] == ['confirmed']
+
+
+def test_frozen_confirmation_attempt_cancels_below_boundary_then_retries():
+    from caisen.structure_boundary import start_confirmation_attempt, advance_confirmation_attempt
+
+    attempt, _ = start_confirmation_attempt(
+        'candidate-a', 0.0, 10.0, 2, '2025-01-02', 9.9, 10.0, 10.1, 1.0, .01, 1.0, .5
+    )
+    assert [event['kind'] for event in advance_confirmation_attempt(
+        attempt, 3, '2025-01-03', 9.9
+    )] == ['attempt_cancelled']
+    assert attempt.state == 'cancelled'
+
+
 def test_weak_crossing_records_event_without_confirmation():
     instance = JointPatternInstance('p', FrozenBoundary('b', 0, 10), ready_index=0, maturity_index=0)
     assert [e.kind for e in advance_instance(instance, 1, 10.5, 1, .01)] == ['weak_crossing']

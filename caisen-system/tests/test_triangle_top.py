@@ -412,6 +412,41 @@ def test_triangle_top_upward_consumed_boundary_phase_prevents_repeat_triggers():
     assert tri_sigs[0]["signal_date"] == str(bars.iloc[47]["date"])
 
 
+def test_triangle_top_fractional_apex_expires_waiting_attempt_before_geometry_retirement():
+    from types import SimpleNamespace
+    import numpy as np
+    from caisen.pole_patterns import ConvergingTriangleTop, PolePatternTracker
+    from caisen.structure_boundary import FrozenConfirmationAttempt
+
+    cfg = resolve_named_experiment("v8_triangle_top_only")
+    tracker = PolePatternTracker("000001", "stock", "1d", 0.01, cfg)
+    tri = ConvergingTriangleTop(
+        start_idx=0, start_date="2025-01-02", frozen_idx=0, frozen_date="2025-01-02",
+        wedge_bars=10, upper_slope=-0.1, upper_intercept=12.0,
+        lower_slope=0.02, lower_intercept=10.0, base_width=2.0,
+        gap_at_frozen=2.0, convergence_at_frozen=0.5, upper_decline_pct=0.1,
+        lower_rise_pct=0.02, lower_rise_share=0.2, second_half_amp_ratio=0.5,
+        max_wick_pierce_atr=0.0, upper_touches=(0, 1), lower_touches=(0, 1),
+        invalidation_low=9.0)
+    attempt = FrozenConfirmationAttempt(
+        "30:0", -0.1, 12.0, 15, "2025-01-23", 10.5, 0.1, 10.7,
+        events=[{"kind": "attempt_started", "index": 15, "date": "2025-01-23"}],
+        last_index=16)
+    tracker.active_triangle_peaks[30] = {
+        "triangle": tri, "rally": SimpleNamespace(er=0.8), "hi0_price": 12.4,
+        "confirmation_attempt": attempt,
+    }
+    dates = pd.bdate_range("2025-01-02", periods=18).strftime("%Y-%m-%d").tolist()
+    session = SimpleNamespace(date_strings=dates, coordinate_offset=0, atr_values=np.full(18, 0.1))
+    prices = np.full(18, 11.0)
+    tracker._step_triangle_top(session, 17, prices, prices, prices, prices, prices,
+                               np.full(18, 0.1))
+
+    assert attempt.state == "expired"
+    assert attempt.events[-1]["kind"] == "attempt_expired"
+    assert tracker.consumed_triangle_phases[-1]["reason"] == "triangle_attempt_expired"
+
+
 def test_triangle_top_main_sleeve_integration_plans_api_watch_and_backtest():
     from caisen.api import _STANDALONE_NEW_PATH_TYPES, _decision_patterns_by_timeframe, _supported_main_patterns
     from caisen.decision import synthesize_decision

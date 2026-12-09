@@ -587,6 +587,14 @@ def test_support_spring_reclaim_below_floor_cancels_attempt_and_allows_retry():
     assert springs[0].confirmed_at == 50
     reclaim = next(e["value"] for e in springs[0].evidence if e.get("code") == "spring_reclaim")
     assert reclaim["reclaim_attempt_date"] == bars.loc[50, "date"]
+    assert [event["kind"] for event in reclaim["attempt_events"]] == [
+        "attempt_started", "attempt_cancelled", "attempt_started", "confirmed"
+    ]
+    from caisen.paired_replay import _event_stats
+    stats, _ = _event_stats([], [springs[0].to_dict()])
+    assert stats["support_spring"]["attempt_started"] == 2
+    assert stats["support_spring"]["confirmed"] == 1
+    assert stats["support_spring"]["cancelled"] == 1
 
 
 def test_support_spring_pos_only_rejects_dd_only_and_keeps_low_position():

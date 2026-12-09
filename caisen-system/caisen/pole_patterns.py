@@ -1888,11 +1888,8 @@ class PolePatternTracker:
                               if abs(apex_denominator) > 1e-12 else math.inf)
                 expiry_index = min(int(math.ceil(apex_index)), tri.start_idx + self.tri_max_bars)
                 attempt = entry.get("confirmation_attempt")
-                # Geometry failure and expiry are terminal before any confirmation on this bar.
-                if gap_curr <= 0.0:
-                    entry["triangle"] = None
-                    entry["confirmation_attempt"] = None
-                    continue
+                # Expiry must win at the locked apex bar, including when a
+                # fractional apex makes the projected rails cross between bars.
                 if attempt is not None and current_index >= expiry_index:
                     attempt.state = "expired"
                     attempt.events.append({"kind": "attempt_expired", "index": current_index,
@@ -1903,6 +1900,11 @@ class PolePatternTracker:
                     )
                     self.consumed_triangle_peaks.add(hi0_idx)
                     self.active_triangle_peaks.pop(hi0_idx, None)
+                    continue
+                # With no waiting attempt, geometry failure retires the candidate.
+                if gap_curr <= 0.0:
+                    entry["triangle"] = None
+                    entry["confirmation_attempt"] = None
                     continue
 
                 confirmation_events = []

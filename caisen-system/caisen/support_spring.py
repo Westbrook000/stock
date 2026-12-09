@@ -148,6 +148,28 @@ class SupportSpringTracker:
         self.consumed_phases.append(phase)
         self._consumed_by_floor[self._floor_bin(phase["floor"])].append(phase)
 
+    @staticmethod
+    def _record_reclaim_event(candidate: dict, kind: str, index: int, date: str,
+                              *, close=None, reason=None):
+        events = candidate.setdefault("reclaim_attempt_events", [])
+        event = {
+            "kind": kind,
+            "index": int(index),
+            "date": str(date),
+            "attempt_started_index": candidate.get("reclaim_start_index"),
+            "attempt_started_at": candidate.get("reclaim_start_date"),
+            "boundary": float(candidate["floor"]),
+        }
+        if close is not None:
+            event["close"] = float(close)
+        if reason is not None:
+            event["reason"] = str(reason)
+        if kind == "attempt_started":
+            event["required_close"] = float(candidate["reclaim_required_close"])
+            event["atr14_previous"] = float(candidate["reclaim_atr_previous"] or 0.0)
+            event["buffer"] = float(candidate["reclaim_required_close"] - candidate["floor"])
+        events.append(event)
+
     def _sync_trees(self, session, current_index: int, low_arr: np.ndarray,
                     body_bot_arr: np.ndarray, high_arr: np.ndarray, atr_arr: np.ndarray):
         if self._trees_built_through >= current_index:
@@ -607,10 +629,16 @@ class SupportSpringTracker:
             min_low_idx = int(cand["breakdown_min_low_index"])
             depth_ratio = (floor - min_low) / floor if floor > 0 else 1.0
             if depth_ratio > self.max_breakdown_depth + 1e-12:
+                if cand.get("phase") == "reclaim_pending":
+                    self._record_reclaim_event(cand, "invalidated", current_index, current_date,
+                                               close=close_curr, reason="breakdown_depth_exceeded")
                 self._remember_consumed(cand, current_index, "breakdown_depth_exceeded")
                 continue
 
             if current_index - int(cand["breakdown_start_index"]) > self.reclaim_window_bars:
+                if cand.get("phase") == "reclaim_pending":
+                    self._record_reclaim_event(cand, "attempt_expired", current_index, current_date,
+                                               close=close_curr, reason="reclaim_window_exceeded")
                 self._remember_consumed(cand, current_index, "reclaim_window_exceeded")
                 continue
 
@@ -618,6 +646,8 @@ class SupportSpringTracker:
                 # A close strictly back below support cancels only this attempt;
                 # the still-live breakdown can make a fresh reclaim attempt.
                 if close_curr < floor:
+                    self._record_reclaim_event(cand, "attempt_cancelled", current_index, current_date,
+                                               close=close_curr, reason="close_below_floor")
                     cand["phase"] = "breakdown"
                     cand["reclaim_start_index"] = None
                     cand["reclaim_start_date"] = None
@@ -665,6 +695,8 @@ class SupportSpringTracker:
                 cand["reclaim_start_date"] = current_date
                 cand["reclaim_atr_previous"] = float(prev_atr)
                 cand["reclaim_required_close"] = reclaim_required_close
+                self._record_reclaim_event(cand, "attempt_started", current_index, current_date,
+                                           close=close_curr)
                 if close_curr <= reclaim_required_close:
                     retained.append(cand)
                     continue
@@ -708,6 +740,15 @@ class SupportSpringTracker:
                         "reclaim_atr_previous": float(prev_atr),
                         "reclaim_required_close": reclaim_required_close,
                         "reclaim_attempt_date": cand["reclaim_start_date"],
+                        "attempt_events": [
+                            *cand.get("reclaim_attempt_events", []),
+                            {"kind": "confirmed", "index": int(current_index),
+                             "date": current_date,
+                             "attempt_started_index": cand.get("reclaim_start_index"),
+                             "attempt_started_at": cand.get("reclaim_start_date"),
+                             "boundary": float(floor), "required_close": float(reclaim_required_close),
+                             "close": float(close_curr)},
+                        ],
                     },
                 )
             )
@@ -900,6 +941,7 @@ class SupportSpringTracker:
                     "reclaim_atr_previous": float(prev_atr),
                     "reclaim_required_close": reclaim_required_close,
                     "reclaim_attempt_date": best_cand.get("reclaim_start_date"),
+                    "attempt_events": deepcopy(best_cand.get("reclaim_attempt_events", [])),
                 },
             },
             {"code": "low_position", "value": info["low_position"]},
@@ -971,6 +1013,7 @@ class SupportSpringTracker:
                     "reclaim_buffer_atr": float(info.get("reclaim_buffer_atr", 0.0)),
                     "reclaim_atr_previous": float(info.get("reclaim_atr_previous", 0.0)),
                     "reclaim_required_close": float(info.get("reclaim_required_close", floor)),
+                    "attempt_events": deepcopy(info.get("attempt_events", [])),
                 },
             },
             {"code": "low_position", "value": info["low_position"]},

@@ -203,6 +203,65 @@ def test_bull_flag_v2_confirms_parallel_channel_breakout_and_emits_signal():
     assert pat["neckline"]["slope"] < 0
 
 
+def test_bull_flag_attempt_freezes_channel_and_confirmation_price_until_confirmed():
+    from caisen.daily_incremental import recognize_daily_history
+
+    config = resolve_named_experiment("v8_bull_flag_v2_only")
+    bars = _make_bull_flag_v2_bars(breakout_above_hi0=False, clear_hi0_offset=None)
+    # The close first crosses the channel, but stays below the one ATR confirmation
+    # threshold. A later bar remains above the channel and finally clears that frozen
+    # threshold.
+    for index, close in ((36, 11.50), (37, 11.52), (38, 11.66)):
+        bars.loc[index, "close"] = close
+        bars.loc[index, "open"] = close - 0.05
+        bars.loc[index, "high"] = close + 0.05
+        bars.loc[index, "low"] = close - 0.10
+
+    with recognition_experiment(config):
+        pending = recognize_daily_history(bars.iloc[:37].copy(), "000001", "stock")
+        result = recognize_daily_history(bars, "000001", "stock")
+
+    waiting = [pattern for pattern in pending["patterns"]
+               if pattern.pattern_type == "bull_flag" and pattern.state == "forming"]
+    assert waiting
+    waiting_evidence = {item["code"]: item["value"] for item in waiting[0].evidence}
+    assert waiting_evidence["flag_lifecycle"]["state"] == "waiting_confirmation"
+    assert waiting_evidence["flag_lifecycle"]["attempt_started_at"] == str(bars.iloc[36]["date"])
+    assert waiting_evidence["flag_lifecycle"]["required_close"] > waiting[0].neckline["slope"] * 36 + waiting[0].neckline["intercept"]
+
+    signal = next(s for s in result["signals"] if "bull_flag" in s["pattern_types"])
+    pattern = signal["patterns"][0]
+    evidence = {item["code"]: item["value"] for item in pattern["evidence"]}
+    geometry = evidence["flag_geometry"]
+    breakout = evidence["flag_breakout"]
+    lifecycle = evidence["flag_lifecycle"]
+
+    assert signal["signal_date"] == str(bars.iloc[38]["date"])
+    assert breakout["attempt_started_at"] == str(bars.iloc[36]["date"])
+    assert breakout["confirmation_index"] == 38
+    assert geometry["known_at"] == str(bars.iloc[35]["date"])
+    assert breakout["frozen_boundary"] == geometry["channel_upper_intercept"] + geometry["channel_slope"] * 36
+    assert breakout["required_close"] == breakout["frozen_boundary"] + breakout["atr14_previous"]
+    assert [event["kind"] for event in lifecycle["events"]] == ["attempt_started", "confirmed"]
+
+
+def test_bull_flag_structure_invalidation_precedes_pending_attempt_confirmation():
+    from caisen.daily_incremental import recognize_daily_history
+
+    bars = _make_bull_flag_v2_bars(breakout_above_hi0=False, clear_hi0_offset=None, total_days=38)
+    for index, close in ((36, 11.50), (37, 11.00)):
+        bars.loc[index, "close"] = close
+        bars.loc[index, "open"] = close - 0.05
+        bars.loc[index, "high"] = close + 0.05
+        bars.loc[index, "low"] = close - 0.10
+    bars = bars.iloc[:38].copy()
+
+    with recognition_experiment(resolve_named_experiment("v8_bull_flag_v2_only")):
+        result = recognize_daily_history(bars, "000001", "stock")
+
+    assert not [signal for signal in result["signals"] if "bull_flag" in signal["pattern_types"]]
+
+
 def test_bull_flag_v2_max_er_resists_long_flat_pre_base_dilution():
     from caisen.daily_incremental import recognize_daily_history
 

@@ -14,6 +14,7 @@ from .main_bottoms import MAIN_RULES
 from .patterns import _at, invalidation_atr_buffer
 from .pure_neckline import _clip_convex_polygon_halfplane, _solve_high_tip_polygon_qp
 from .schemas import Pattern
+from .structure_boundary import advance_confirmation_attempt, start_confirmation_attempt
 
 SOURCE_RULE_VERSION = str(MAIN_RULES.get("source_rule_version", "unknown"))
 _INV_PHI = (math.sqrt(5.0) - 1.0) / 2.0
@@ -1309,6 +1310,7 @@ class PolePatternTracker:
         required_close: Optional[float] = None,
         prior_atr: Optional[float] = None,
         upper_at_confirm: Optional[float] = None,
+        confirmation_attempt=None,
     ) -> Pattern:
         offset = int(session.coordinate_offset)
         slope = float(channel.slope)
@@ -1445,6 +1447,11 @@ class PolePatternTracker:
                     "flag_breakout_stage": "prior_high_cleared" if unlocked else "channel_breakout",
                     "target": first_target,
                     "prior_position_ratio": pole.prior_position_ratio,
+                    "attempt_started_at": (confirmation_attempt.start_date
+                                           if confirmation_attempt is not None else confirm_date),
+                    "confirmation_index": int(confirm_idx + offset),
+                    "boundary_version_id": (confirmation_attempt.candidate_id
+                                             if confirmation_attempt is not None else pattern_id),
                 },
             },
             {
@@ -1457,13 +1464,12 @@ class PolePatternTracker:
                     "confirmation_selected_at": confirm_date,
                     "target": first_target,
                     "anchors": anchors,
-                    "events": [
-                        {
-                            "date": confirm_date,
-                            "kind": "confirmed",
-                            "boundary": float(upper_at_confirm),
-                        }
-                    ],
+                    "events": ([dict(event, index=int(event["index"] + offset))
+                                for event in confirmation_attempt.events]
+                               if confirmation_attempt is not None else [
+                                   {"date": confirm_date, "kind": "confirmed",
+                                    "boundary": float(upper_at_confirm)}
+                               ]),
                 },
             },
             {"code": "recognition_context", "value": deepcopy(self.recognition_context)},
@@ -1513,7 +1519,6 @@ class PolePatternTracker:
             and float(atr_arr[current_index - 1]) > 0.0
         )
         prior_atr = float(atr_arr[current_index - 1]) if usable_atr else 0.0
-        min_buf = 2.0 * self.tick_size
         inv_buf = invalidation_atr_buffer(session.atr_values, current_index)
 
         # A close below a frozen consolidation floor ends that flag phase before breakout evaluation.
@@ -1523,13 +1528,8 @@ class PolePatternTracker:
                     and close_curr < channel.pullback_low - inv_buf):
                 self.active_peaks.pop(hi0_idx, None)
 
-        # 1. Check Buffered Breakout on frozen channels from t - 1.
+        # 1. Start or advance a close-cross attempt on a channel known before this bar.
         if usable_atr and math.isfinite(close_curr):
-            prev_atr = (
-                float(atr_arr[current_index - 2])
-                if current_index >= 2 and math.isfinite(atr_arr[current_index - 2])
-                else 0.0
-            )
             for hi0_idx, entry in list(self.active_peaks.items()):
                 channel: Optional[ParallelFlagChannel] = entry.get("channel")
                 pole: Optional[PriorThrust] = entry.get("pole")
@@ -1542,19 +1542,37 @@ class PolePatternTracker:
                     self.consumed_peak_indices.add(hi0_idx)
                     self.active_peaks.pop(hi0_idx, None)
                     continue
-                upper_at_curr = float(_at(upper_local, current_index))
-                required_curr = upper_at_curr + max(min_buf, prior_atr)
-                if current_index - 1 > channel.frozen_idx:
-                    prev_close = float(close_arr[current_index - 1])
-                    prev_req = float(_at(upper_local, current_index - 1)) + max(min_buf, prev_atr)
-                    if prev_close > prev_req:
-                        self._remember_consumed_flag_phase(
-                            upper_local, hi0_idx, channel.frozen_idx, prior_atr, "buffered_crossing_previously_consumed"
-                        )
-                        self.consumed_peak_indices.add(hi0_idx)
-                        self.active_peaks.pop(hi0_idx, None)
+                attempt = entry.get("confirmation_attempt")
+                if attempt is not None:
+                    advance_confirmation_attempt(attempt, current_index, date_strings[current_index], close_curr)
+                    if attempt.state == "cancelled":
+                        entry["confirmation_attempt"] = None
                         continue
-                if close_curr > required_curr:
+                    if attempt.state != "confirmed":
+                        continue
+                    upper_at_curr = attempt.boundary_at_start
+                    required_curr = attempt.required_close
+                else:
+                    if current_index <= channel.frozen_idx or current_index == 0:
+                        continue
+                    previous_close = float(close_arr[current_index - 1])
+                    previous_boundary = float(_at(upper_local, current_index - 1))
+                    offset = int(session.coordinate_offset)
+                    attempt, _ = start_confirmation_attempt(
+                        f"{self.code}:{self.timeframe}:bull_flag:{hi0_idx + offset}:{channel.frozen_idx + offset}",
+                        channel.slope, channel.upper_intercept, current_index,
+                        date_strings[current_index], previous_close, previous_boundary,
+                        close_curr, prior_atr, self.tick_size, buffer_multiple=1.0,
+                        minimum_ticks=2.0,
+                    )
+                    if attempt is None:
+                        continue
+                    entry["confirmation_attempt"] = attempt
+                    if attempt.state != "confirmed":
+                        continue
+                    upper_at_curr = attempt.boundary_at_start
+                    required_curr = attempt.required_close
+                if attempt.state == "confirmed":
                     score = (pole.er, -channel.width_ratio, hi0_idx)
                     confirmed_candidates.append(
                         (
@@ -1566,6 +1584,7 @@ class PolePatternTracker:
                                 "upper_local": upper_local,
                                 "upper_at_curr": upper_at_curr,
                                 "required_curr": required_curr,
+                                "attempt": attempt,
                             },
                         )
                     )
@@ -1584,11 +1603,13 @@ class PolePatternTracker:
                 confirmed_idx=current_index,
                 breakout_close=close_curr,
                 required_close=info["required_curr"],
-                prior_atr=prior_atr,
+                prior_atr=info["attempt"].atr_reference,
                 upper_at_confirm=info["upper_at_curr"],
+                confirmation_attempt=info["attempt"],
             )
             self._remember_consumed_flag_phase(
-                info["upper_local"], best_hi0, channel.frozen_idx, prior_atr, "confirmed"
+                info["upper_local"], best_hi0, channel.frozen_idx,
+                info["attempt"].atr_reference, "confirmed"
             )
             for _, hi0_idx, _ in confirmed_candidates:
                 self.consumed_peak_indices.add(hi0_idx)
@@ -1664,6 +1685,11 @@ class PolePatternTracker:
                 continue
             if (pole.hi0_price - low_curr) / pole.pole_height > self.max_retrace + 1e-12:
                 self.active_peaks.pop(hi0_idx, None)
+                continue
+
+            # The attempt's original channel is part of its evidence. Do not let
+            # a later fit or changing ATR rewrite that attempt while it waits.
+            if entry.get("confirmation_attempt") is not None:
                 continue
 
             if elapsed >= self.flag_min_bars:
@@ -2011,6 +2037,20 @@ class PolePatternTracker:
                     continue
                 pattern = self._build_flag_pattern(session, pole, channel, state="forming")
                 pattern.last_observed_date = session.date_strings[last_idx]
+                attempt = entry.get("confirmation_attempt")
+                if attempt is not None and attempt.state == "waiting":
+                    lifecycle = next(item["value"] for item in pattern.evidence
+                                     if item["code"] == "flag_lifecycle")
+                    lifecycle.update({
+                        "state": "waiting_confirmation",
+                        "attempt_started_at": attempt.start_date,
+                        "boundary_version_id": attempt.candidate_id,
+                        "frozen_boundary": attempt.boundary_at_start,
+                        "atr14_previous": attempt.atr_reference,
+                        "required_close": attempt.required_close,
+                        "events": [dict(event, index=int(event["index"] + session.coordinate_offset))
+                                   for event in attempt.events],
+                    })
                 flag_candidates.append(((pole.er, -channel.width_ratio, hi0_idx), pattern))
             if flag_candidates:
                 flag_candidates.sort(key=lambda item: item[0], reverse=True)

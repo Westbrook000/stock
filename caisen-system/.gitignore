@@ -1,7 +1,0 @@
-state/
-__pycache__/
-*.py[cod]
-*.pdf
-reports/*.pptx
-caisen/_accel_native.so
-.worktrees/

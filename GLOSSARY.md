@@ -91,3 +91,17 @@ _Avoid_: bull_pennant, bearish-only triangle top
 **Prior-High Confirmation**:
 An informational market-scan progress state indicating that a confirmed `bull_flag` has closed above its **Flagpole** peak (`hi0`), unlocking its measured target; it does not alter full-history backtest entry.
 _Avoid_: two-stage buy gate, delayed entry
+
+**Frozen Research Snapshot**:
+A versioned, content-checked copy of the fixed research universe, its historical OHLCV and instrument metadata at a named cutoff. The same snapshot can be replayed under different strategy rules.
+_Avoid_: live data, cutoff date alone
+
+**Scan Shape Scope**:
+The set of enabled shapes a market scan evaluates and uses to decide its results. A result filter selects rows from a completed scan.
+_Avoid_: result filter, all shapes by default regardless of selection
+
+## Proposed terminology
+
+**Frozen Confirmation Price**:
+The fixed price that a close must exceed to confirm a breakout or reclaim attempt. The first eligible close beyond the boundary fixes this price at that bar's boundary level plus its ATR buffer. Each new attempt establishes its own price.
+_Avoid_: frozen neckline, moving ATR threshold

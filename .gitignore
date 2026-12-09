@@ -29,3 +29,7 @@ nohup.out
 
 # Explicit upstream clone; source/patch provenance tracked separately
 third_party/day0_support_resistance/
+
+caisen/_accel_native.so
+.worktrees/
+reports/*.pptx

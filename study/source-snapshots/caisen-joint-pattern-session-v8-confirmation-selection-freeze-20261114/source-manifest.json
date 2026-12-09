@@ -1,0 +1,316 @@
+{
+  "engine_version": "caisen-joint-pattern-session-v8-confirmation-selection-freeze",
+  "snapshot_date": "2026-11-14",
+  "git_head": "f312e3da390068f873a8664c8f23280a4b2f175c",
+  "git_dirty_status": [
+    " M caisen-system/caisen/api.py",
+    " M caisen-system/caisen/daily_incremental.py",
+    " M caisen-system/caisen/daily_research.py",
+    " M caisen-system/caisen/decision.py",
+    " M caisen-system/caisen/fixed_backtest.py",
+    " M caisen-system/caisen/main_bottoms.py",
+    " M caisen-system/caisen/market.py",
+    " M caisen-system/caisen/migration.py",
+    " M caisen-system/caisen/research_config.py",
+    " M caisen-system/caisen/rules/patterns.v2.json",
+    " M caisen-system/caisen/static/pattern-chart.js",
+    " M caisen-system/caisen/store.py",
+    " M caisen-system/scripts/benchmark_current_rule_workers.py",
+    " M caisen-system/tests/test_daily_incremental.py",
+    "?? caisen-system/caisen/structure_boundary.py",
+    "?? caisen-system/scripts/run_e1_lifecycle_replay.py",
+    "?? caisen-system/tests/test_run_e1_lifecycle_replay.py",
+    "?? caisen-system/tests/test_structure_boundary.py"
+  ],
+  "runtime_versions": {
+    "python": "3.9.6 (default, Dec  2 2025, 07:27:58)  [Clang 17.0.0 (clang-1700.6.3.2)]",
+    "numpy": "1.23.4",
+    "pandas": "1.5.1",
+    "backtrader": "1.9.78.123",
+    "fastapi": "0.128.8",
+    "pydantic": "2.13.5",
+    "uvicorn": "0.39.0"
+  },
+  "renderer_excluded_pending_separate_archive": "scripts/render_e1_lifecycle_comparison.py",
+  "market_csv_files_copied_or_hashed": 0,
+  "copied_source_file_count": 46,
+  "copied_source_bytes": 1973891,
+  "files": [
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/__init__.py",
+      "snapshot_path": "caisen/__init__.py",
+      "sha256": "18ee6bdfed8e8638ec86d86fcc175b22898c5d913b034d26e3541df0f4a84283",
+      "size_bytes": 104
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/api.py",
+      "snapshot_path": "caisen/api.py",
+      "sha256": "b351454df9916cd31016a6b7572a7f1137fae787a00d256771a2a837dcaebd02",
+      "size_bytes": 55504
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/backtest.py",
+      "snapshot_path": "caisen/backtest.py",
+      "sha256": "ad093a55781956523c0e4a09db19915fed2c264ba3591369ef3516cd6f8b5eb9",
+      "size_bytes": 367
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/daily_incremental.py",
+      "snapshot_path": "caisen/daily_incremental.py",
+      "sha256": "268afba27b3a959a68e161988b0086b9a765e2c0db6600679da40d647e1e8c91",
+      "size_bytes": 127784
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/daily_research.py",
+      "snapshot_path": "caisen/daily_research.py",
+      "sha256": "2356db99d9f44009f5bf5671945fe29c8f66939c470798ce6e32787a081d9aad",
+      "size_bytes": 118792
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/data/xshg-official-closures.json",
+      "snapshot_path": "caisen/data/xshg-official-closures.json",
+      "sha256": "72d9e0336281b5d43b9b24ae207b5d6d1cb0e032a50501cab34dcd1460c8b09c",
+      "size_bytes": 2637
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/data_refresh.py",
+      "snapshot_path": "caisen/data_refresh.py",
+      "sha256": "e597022e3e6c7bf8a89383ddcc0e43a5fc6a6ba143a5c7749c10d6e759fbf753",
+      "size_bytes": 7268
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/decision.py",
+      "snapshot_path": "caisen/decision.py",
+      "sha256": "7092c8b594584be165a39962c07ade8009dc0fc8f0a1d9c469cdb5bd47280e45",
+      "size_bytes": 15210
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/fixed_backtest.py",
+      "snapshot_path": "caisen/fixed_backtest.py",
+      "sha256": "b646ad7f186a9d05670d4b39811a4b4357ba0d5375a73858c18fa9ee784e5352",
+      "size_bytes": 36162
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/fixed_batch.py",
+      "snapshot_path": "caisen/fixed_batch.py",
+      "sha256": "31ff4352710c5e271f9338d4ee8698e92dc402f188f983f226ba07f81d3be8f5",
+      "size_bytes": 5259
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/indicators.py",
+      "snapshot_path": "caisen/indicators.py",
+      "sha256": "ce9460e974763fd29f93e4be12539655782fa20bee064e79a6436ef141ef945a",
+      "size_bytes": 737
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/main_bottoms.py",
+      "snapshot_path": "caisen/main_bottoms.py",
+      "sha256": "61ab4b6ccb1a232d7f22d046f5b0eb925d56e5a80bf25400c7ef47ad0d5282bc",
+      "size_bytes": 160211
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/market.py",
+      "snapshot_path": "caisen/market.py",
+      "sha256": "5a91dff38ea6936d74693c0b668053f8a1563fd96a2fbd70ade1da8a524c3144",
+      "size_bytes": 30796
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/migration.py",
+      "snapshot_path": "caisen/migration.py",
+      "sha256": "a9a01709ebd18d24dfcf96af740df3817747fccf20405083b58bf4605cc7f684",
+      "size_bytes": 989
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/patterns.py",
+      "snapshot_path": "caisen/patterns.py",
+      "sha256": "1c710a648782719013b59040c9bb70d5ea53817c4cf5535a680cb1635ed9965a",
+      "size_bytes": 42582
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/pivots.py",
+      "snapshot_path": "caisen/pivots.py",
+      "sha256": "4acbd705cbc19c67867e346120d0758fd628b6e3238d5932ba4771d95bb5c61d",
+      "size_bytes": 1945
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/plans.py",
+      "snapshot_path": "caisen/plans.py",
+      "sha256": "60b81d08afd1c02f9f17471a4e3b1d4d2d7a1bf578fcafe97c7e5d0640120671",
+      "size_bytes": 3221
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/research_config.py",
+      "snapshot_path": "caisen/research_config.py",
+      "sha256": "86e8634a402974e87cf2147b3fa912e5d02000e6d53a885272151cb3acb9cf27",
+      "size_bytes": 3440
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/rules/__init__.py",
+      "snapshot_path": "caisen/rules/__init__.py",
+      "sha256": "a5fa2ba85780d8774c778c508c8438695275fc229e3652d2111d0a596d4acae6",
+      "size_bytes": 49
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/rules/catalog.py",
+      "snapshot_path": "caisen/rules/catalog.py",
+      "sha256": "e15e5ac33f786dd7a1375421a3a7fe823f6883c81697c7113e3dd5d2587440b1",
+      "size_bytes": 6485
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/rules/patterns.v1.json",
+      "snapshot_path": "caisen/rules/patterns.v1.json",
+      "sha256": "02ae0d924c894cee741ed35d21a13c2f77000f3164bfd8928210046e50468486",
+      "size_bytes": 15249
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/rules/patterns.v2.json",
+      "snapshot_path": "caisen/rules/patterns.v2.json",
+      "sha256": "d569240c6d934fac62b7e1758f4914e9a4ce17f6b32854e744c2da18266dff25",
+      "size_bytes": 24511
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/schemas.py",
+      "snapshot_path": "caisen/schemas.py",
+      "sha256": "7bd653df5aeb50a714d977b3691cd666a446bb89db1284a8e26e6d99670f6ef7",
+      "size_bytes": 1178
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/static/app.css",
+      "snapshot_path": "caisen/static/app.css",
+      "sha256": "5e32788d3a1261316db0b9910520dd202f02f04cbc917b654deab974de57f7a1",
+      "size_bytes": 9645
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/static/app.js",
+      "snapshot_path": "caisen/static/app.js",
+      "sha256": "b84e017b5e7a25ae3c58157637ecb792ef2eb14b6d5393d61c5ce18b36d931b5",
+      "size_bytes": 56372
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/static/fixed-backtest-report.js",
+      "snapshot_path": "caisen/static/fixed-backtest-report.js",
+      "sha256": "87add7e1779f0ea8cacc4f14fd08d4f0aab19e5913a16ce8ccffcffeb814f054",
+      "size_bytes": 7509
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/static/http-client.js",
+      "snapshot_path": "caisen/static/http-client.js",
+      "sha256": "412322dc87e5eba4ce34d9faed7d2f301bd184c3a75db83013a533075d1c0896",
+      "size_bytes": 969
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/static/index.html",
+      "snapshot_path": "caisen/static/index.html",
+      "sha256": "86a76fdef07ce3c1d219c7237982e5727da80d8a3fafb987d988d88835eadf69",
+      "size_bytes": 8617
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/static/pattern-chart.js",
+      "snapshot_path": "caisen/static/pattern-chart.js",
+      "sha256": "9cf174c4236f340f53f3f33752f055c4c9119c8ca7ce2413f12aaa9640266eb3",
+      "size_bytes": 12474
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/static/refresh_report.js",
+      "snapshot_path": "caisen/static/refresh_report.js",
+      "sha256": "674c6893fe6f22acaee4ead3ff9500968574ffe4ab092f608abf55a01ed75941",
+      "size_bytes": 3523
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/static/scan-filters.js",
+      "snapshot_path": "caisen/static/scan-filters.js",
+      "sha256": "c26b86d3422a67b90468d4a2d7b98ca5788f563269c82236115771e0b1eb036c",
+      "size_bytes": 863
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/static/vendor/echarts.min.js",
+      "snapshot_path": "caisen/static/vendor/echarts.min.js",
+      "sha256": "1156429a16a38cb8604dcc6518c19406d4226142d908f8edd2e3531443c54d19",
+      "size_bytes": 1024740
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/store.py",
+      "snapshot_path": "caisen/store.py",
+      "sha256": "0d810c5047eaf17c0678227ca0a88770c59ebb438bd0d6ecceeb03fe7cbf935c",
+      "size_bytes": 29554
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/structure_boundary.py",
+      "snapshot_path": "caisen/structure_boundary.py",
+      "sha256": "1d899714de31a02bcafa29d683cb0f96ad348438a10eec3cbc938db583a549ae",
+      "size_bytes": 32113
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/v16_baseline/BASELINE.md",
+      "snapshot_path": "caisen/v16_baseline/BASELINE.md",
+      "sha256": "fe0b870eaa9a22ff90108bfedd081a65c1e374544cc83a63ba492f6a4e213028",
+      "size_bytes": 412
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/v16_baseline/__init__.py",
+      "snapshot_path": "caisen/v16_baseline/__init__.py",
+      "sha256": "1e063ab9e1e8cb1a96db2ac274b0fddb399b36fd8c8b2a48f7a1768c3236fa34",
+      "size_bytes": 241
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/v16_baseline/indicators.py",
+      "snapshot_path": "caisen/v16_baseline/indicators.py",
+      "sha256": "ce9460e974763fd29f93e4be12539655782fa20bee064e79a6436ef141ef945a",
+      "size_bytes": 737
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/v16_baseline/patterns.py",
+      "snapshot_path": "caisen/v16_baseline/patterns.py",
+      "sha256": "e08b9f53496d2948392c963dcdf9fbd01bfbe804bb11d831d42c98bfc2c77b25",
+      "size_bytes": 42365
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/v16_baseline/pivots.py",
+      "snapshot_path": "caisen/v16_baseline/pivots.py",
+      "sha256": "4acbd705cbc19c67867e346120d0758fd628b6e3238d5932ba4771d95bb5c61d",
+      "size_bytes": 1945
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/v16_baseline/rules/catalog.py",
+      "snapshot_path": "caisen/v16_baseline/rules/catalog.py",
+      "sha256": "e15e5ac33f786dd7a1375421a3a7fe823f6883c81697c7113e3dd5d2587440b1",
+      "size_bytes": 6485
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/v16_baseline/rules/patterns.v2.json",
+      "snapshot_path": "caisen/v16_baseline/rules/patterns.v2.json",
+      "sha256": "955cb1053ae7a50b3059713b9fa5086789474839108c72c3ed5697e0b35ab2fd",
+      "size_bytes": 19911
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/caisen/v16_baseline/schemas.py",
+      "snapshot_path": "caisen/v16_baseline/schemas.py",
+      "sha256": "7fe4ff08a740a80e9a0627458d8d7b871698538a7433209e734e448f03aae544",
+      "size_bytes": 1178
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/config/instruments.json",
+      "snapshot_path": "config/instruments.json",
+      "sha256": "c2576bd950297a6f8af7289742e386058e5e6eb097464cdd16b3d738b59e01a7",
+      "size_bytes": 281
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/requirements.txt",
+      "snapshot_path": "requirements.txt",
+      "sha256": "81b3348ccc030684943eaa8e89c1da433c6f8668cd06ed6b61b68753c45f6320",
+      "size_bytes": 125
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/scripts/benchmark_current_rule_workers.py",
+      "snapshot_path": "scripts/benchmark_current_rule_workers.py",
+      "sha256": "c375261c8d2c8342ecd14e1395dafe3486782c70a76aeb0c6674adeed2acab39",
+      "size_bytes": 39200
+    },
+    {
+      "source_path": "/Users/sotawest/OpenCode/stock/caisen-system/scripts/run_e1_lifecycle_replay.py",
+      "snapshot_path": "scripts/run_e1_lifecycle_replay.py",
+      "sha256": "08d6ed1229723fd4131feaf0b413adc4ec3ad4f7026dbebf21a47fcc4113ea1e",
+      "size_bytes": 14152
+    }
+  ]
+}

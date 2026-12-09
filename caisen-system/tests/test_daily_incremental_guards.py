@@ -280,6 +280,7 @@ def test_same_day_independent_main_patterns_are_merged_into_one_signal(monkeypat
     assert len(emitted) == 1
     assert set(emitted[0]["pattern_ids"]) == {"same-day-w", "same-day-triangle"}
     assert set(emitted[0]["pattern_types"]) == {"w_bottom", "triangle_bottom"}
+    assert emitted[0]["primary_pattern_id"] == "same-day-w"
     assert emitted[0]["pattern"]["pattern_id"] == "same-day-w"
     selections = [next(item["value"] for item in pattern["evidence"]
                        if item["code"] == "main_selection") for pattern in emitted[0]["patterns"]]

@@ -114,6 +114,29 @@ def test_pattern_summary_confirmation_does_not_double_count_candidate_outcome():
     assert stats["mean_wait_bars"] == 1
 
 
+def test_pattern_confirmation_echoes_across_dates_are_deduplicated_by_boundary_version():
+    from caisen.paired_replay import _event_stats
+
+    pattern = _pattern("triangle", "triangle_bottom", [
+        {"kind": "attempt_started", "index": 4, "date": "2026-01-01",
+         "candidate_id": "attempt-1", "boundary_version_id": "line-v1"},
+        {"kind": "confirmed", "index": 5, "date": "2026-01-02",
+         "candidate_id": "attempt-1", "boundary_version_id": "line-v1"},
+        {"kind": "confirmed", "date": "2026-01-02", "boundary_version_id": "line-v1"},
+        {"kind": "confirmed", "date": "2026-01-03", "boundary_version_id": "line-v1"},
+        {"kind": "attempt_started", "index": 8, "date": "2026-01-05",
+         "candidate_id": "attempt-2", "boundary_version_id": "line-v2"},
+        {"kind": "confirmed", "index": 9, "date": "2026-01-06",
+         "candidate_id": "attempt-2", "boundary_version_id": "line-v2"},
+        {"kind": "confirmed", "date": "2026-01-06", "boundary_version_id": "line-v2"},
+    ])
+
+    stats, _ = _event_stats([], [pattern])
+
+    assert stats["triangle_bottom"]["attempt_started"] == 2
+    assert stats["triangle_bottom"]["confirmed"] == 2
+
+
 def test_research_account_persists_full_pattern_lifecycle_snapshots():
     from caisen.daily_research import _account_from_prepared
 

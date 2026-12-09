@@ -116,9 +116,15 @@ def _event_stats(signals, pattern_history=()):
             str(event.get("date") or "")[:10] for event in lifecycle
             if event.get("kind") == "confirmed" and event.get("candidate_id")
         }
+        candidate_confirmation_boundaries = {
+            event.get("boundary_version_id") for event in lifecycle
+            if event.get("kind") == "confirmed" and event.get("candidate_id")
+            and event.get("boundary_version_id")
+        }
         for event in lifecycle:
             if (event.get("kind") == "confirmed" and not event.get("candidate_id")
-                    and str(event.get("date") or "")[:10] in candidate_confirmation_dates):
+                    and (event.get("boundary_version_id") in candidate_confirmation_boundaries
+                         or str(event.get("date") or "")[:10] in candidate_confirmation_dates)):
                 continue
             category = _EVENT_KIND[event["kind"]]
             identity = (pattern_id, event.get("kind"), event.get("date"), event.get("index"),

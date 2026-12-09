@@ -24,6 +24,8 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--variant", choices=VARIANT_NAMES[1:], required=True)
     parser.add_argument("--workers", type=int, choices=(1, 2, 4, 6, 8, 10), default=10)
+    parser.add_argument("--symbol", action="append", default=[], metavar="KIND:CODE",
+                        help="optional account filter for a quick runner check; repeat as needed")
     parser.add_argument("--near-parallel", action="store_true",
                         help="enable the 80–100%% terminal-width bull-flag geometry")
     args = parser.parse_args()
@@ -38,10 +40,17 @@ def main():
         raise SystemExit("frozen_confirmation must keep near-parallel flag geometry disabled")
     if args.variant == "frozen_confirmation_flag" and not args.near_parallel:
         raise SystemExit("frozen_confirmation_flag requires --near-parallel")
+    symbols = []
+    for item in args.symbol:
+        kind, separator, code = item.partition(":")
+        if not separator or kind not in {"stock", "etf"} or not code:
+            raise SystemExit("--symbol must use stock:CODE or etf:CODE")
+        symbols.append((kind, code))
 
     result = run_daily_research(
         snapshot_root / "universe.json", args.output,
         date_to=manifest["date_to"], root=snapshot_root,
+        symbols=symbols or None,
         workers=args.workers, execution_mode="spawn", recognizer="boundary_first",
         recognition_config=config, include_pattern_history=True)
     print(json.dumps({"status": result.get("status"),

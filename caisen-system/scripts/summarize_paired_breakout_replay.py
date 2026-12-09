@@ -13,7 +13,8 @@ from pathlib import Path, PurePosixPath
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from caisen.paired_replay import VARIANT_NAMES, summarize_paired_replay  # noqa: E402
+from caisen.paired_replay import (VARIANT_NAMES, compact_pattern_history,
+                                  summarize_paired_replay)  # noqa: E402
 
 
 def _canonical_sha256(value):
@@ -85,12 +86,42 @@ def _load_variant(name, report_dir, snapshot_root, snapshot_manifest, snapshot_h
         relative = "data/%s/%s.csv" % ("stocks" if row["kind"] == "stock" else "etfs", row["code"])
         stat = (snapshot_root / relative).stat()
         expected_revision = "mtime_ns:%d,size:%d" % (stat.st_mtime_ns, stat.st_size)
-        if (account.get("provenance", {}).get("data_revision") != expected_revision
-                or account.get("provenance", {}).get("used_last_date") != cutoff
-                or int(account.get("provenance", {}).get("normalized_rows", 0)) <= 0):
+        provenance = account.get("provenance", {})
+        last_date = provenance.get("used_last_date")
+        if (provenance.get("data_revision") != expected_revision
+                or not last_date or str(last_date)[:10] > cutoff
+                or int(provenance.get("normalized_rows", 0)) <= 0):
             raise ValueError("%s data version or cutoff mismatch for %s:%s" %
                              (name, row["kind"], row["code"]))
-        accounts.append(account)
+        compact_signals = []
+        for signal in account.get("signals", ()) or ():
+            patterns = []
+            for pattern in signal.get("patterns", ()) or ():
+                compact = compact_pattern_history(pattern)
+                if compact is not None:
+                    patterns.append(compact)
+            single = signal.get("pattern")
+            if isinstance(single, dict) and single.get("pattern_id") and not any(
+                    pattern["pattern_id"] == str(single["pattern_id"]) for pattern in patterns):
+                compact = compact_pattern_history(single)
+                if compact is not None:
+                    patterns.append(compact)
+            compact_signals.append({"code": str(account["code"]),
+                                    "signal_date": signal.get("signal_date"),
+                                    "primary_pattern_id": signal.get("primary_pattern_id"),
+                                    "pattern_ids": list(signal.get("pattern_ids", ()) or ()),
+                                    "patterns": patterns})
+        accounts.append({"code": str(account["code"]),
+                         "starting_cash": float(account.get("starting_cash", 100000.0)),
+                         "signals": compact_signals,
+                         "patterns": [compact for pattern in account.get("patterns", ()) or ()
+                                      if (compact := compact_pattern_history(pattern)) is not None],
+                         "trades": [{key: trade.get(key) for key in
+                                     ("pnl", "pattern_ids", "pattern_types")}
+                                    for trade in account.get("trades", ()) or ()],
+                         "daily_equity": [{key: point[key] for key in ("date", "equity")
+                                           if key in point}
+                                          for point in account.get("daily_equity", ()) or ()]})
 
     trading = manifest.get("trading_rules") or {}
     execution_fields = ("initial_cash_per_symbol", "lot_size", "stop_fraction", "commission",
@@ -103,6 +134,8 @@ def _load_variant(name, report_dir, snapshot_root, snapshot_manifest, snapshot_h
                          "data_cutoff": cutoff,
                          "execution_fingerprint": _canonical_sha256(execution_identity)},
             "accounts": accounts,
+            "event_history_available": bool((manifest.get("parameters") or {}).get(
+                "include_pattern_history", False)),
             "timings": summary.get("timings") or {},
             "run_id": manifest.get("run_id"),
             "engine_version": manifest.get("engine_version"),
@@ -133,15 +166,20 @@ def _render_markdown(report, runs):
                       fmt(metrics["net_pnl"]), fmt(metrics["profit_factor"]),
                       fmt(metrics["maximum_drawdown"]), summary["same_day_conflict_count"],
                       fmt(runtime)))
-    lines.extend(["", "## 按形态的确认事件", "",
+    lines.extend(["", "## 按形态的确认事件", ""])
+    if any(not report["variants"][name]["event_history_available"] for name in VARIANT_NAMES):
+        lines.extend(["V8 原始账户未保存待确认尝试历史；该口径的确认数由已发出的确认信号计数，尝试、取消、失效和到期记为未记录。", ""])
+    lines.extend([
                   "| 口径 | 形态 | 发出信号 | 启动尝试 | 确认 | 取消 | 结构失效 | 到期 | 平均等待 K 线 |",
                   "|---|---|---:|---:|---:|---:|---:|---:|---:|"])
     for name in VARIANT_NAMES:
         for pattern_type, counts in sorted(report["variants"][name]["pattern_events"].items()):
-            lines.append("| %s | %s | %d | %d | %d | %d | %d | %d | %s |" %
-                         (name, pattern_type, counts["signal_count"], counts["attempt_started"],
-                          counts["confirmed"], counts["cancelled"], counts["invalidated"],
-                          counts["expired"], fmt(counts["mean_wait_bars"])))
+            count = lambda value: "—" if value is None else str(value)
+            lines.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s |" %
+                         (name, pattern_type, count(counts["signal_count"]),
+                          count(counts["attempt_started"]), count(counts["confirmed"]),
+                          count(counts["cancelled"]), count(counts["invalidated"]),
+                          count(counts["expired"]), fmt(counts["mean_wait_bars"])))
     lines.extend(["", "## 同日冲突", "",
                   "保留冲突的每个形态快照与被选主形态 ID；完整 JSON 中含各项明细。", "",
                   "## 因果检查", "",

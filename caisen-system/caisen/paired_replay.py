@@ -107,7 +107,19 @@ def _event_stats(signals, pattern_history=()):
         pattern_type = str(pattern.get("pattern_type") or "unknown")
         item = stats[pattern_type]
         started_indices = []
-        for event in _events(pattern.get("evidence", ())):
+        lifecycle = list(_events(pattern.get("evidence", ())))
+        # Some recognizers emit the candidate-level confirmation and a
+        # pattern-level confirmation summary for the same event. Count the
+        # candidate event as the attempt outcome; the summary is not another
+        # breakout confirmation.
+        candidate_confirmation_dates = {
+            str(event.get("date") or "")[:10] for event in lifecycle
+            if event.get("kind") == "confirmed" and event.get("candidate_id")
+        }
+        for event in lifecycle:
+            if (event.get("kind") == "confirmed" and not event.get("candidate_id")
+                    and str(event.get("date") or "")[:10] in candidate_confirmation_dates):
+                continue
             category = _EVENT_KIND[event["kind"]]
             identity = (pattern_id, event.get("kind"), event.get("date"), event.get("index"),
                         event.get("candidate_id"), event.get("attempt_started_at"))
@@ -215,9 +227,16 @@ def _summarize_variant(run):
     patterns = [pattern for account in accounts for pattern in account.get("patterns", ()) or ()]
     pattern_events, conflicts = _event_stats(signals, patterns)
     violations = _causality_violations(signals)
+    event_history_available = bool(run.get("event_history_available", True))
+    if not event_history_available:
+        for item in pattern_events.values():
+            item["confirmed"] = item["signal_count"]
+            for field in ("attempt_started", "cancelled", "invalidated", "expired", "mean_wait_bars"):
+                item[field] = None
     return {"account_count": len(accounts), "signal_count": len(signals),
             "pattern_events": pattern_events,
             "same_day_conflict_count": len(conflicts),
+            "event_history_available": event_history_available,
             "causality_violation_count": len(violations),
             "causality_violations": violations,
             "trade_metrics": _trade_metrics(accounts)}, conflicts

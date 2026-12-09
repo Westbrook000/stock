@@ -91,6 +91,29 @@ def test_attempt_lifecycle_statistics_include_non_signal_patterns():
     assert stats["expired"] == 1
 
 
+def test_pattern_summary_confirmation_does_not_double_count_candidate_outcome():
+    from caisen.paired_replay import summarize_paired_replay
+
+    pattern = _pattern("flag", "bull_flag", [
+        {"kind": "attempt_started", "index": 4, "date": "2026-01-01",
+         "candidate_id": "flag-candidate"},
+        {"kind": "confirmed", "index": 5, "date": "2026-01-02",
+         "candidate_id": "flag-candidate"},
+        {"kind": "confirmed", "date": "2026-01-02", "reason": None},
+    ])
+    account = _account("AAA")
+    account["patterns"] = [pattern]
+    runs = {name: _variant([account])
+            for name in ("production_v8", "frozen_confirmation", "frozen_confirmation_flag")}
+
+    report = summarize_paired_replay(runs)
+
+    stats = report["variants"]["frozen_confirmation_flag"]["pattern_events"]["bull_flag"]
+    assert stats["attempt_started"] == 1
+    assert stats["confirmed"] == 1
+    assert stats["mean_wait_bars"] == 1
+
+
 def test_research_account_persists_full_pattern_lifecycle_snapshots():
     from caisen.daily_research import _account_from_prepared
 
@@ -167,4 +190,23 @@ def test_backtest_uses_primary_pattern_target_and_retains_all_same_day_evidence(
     assert target["price"] == 13.0
     assert target["source_pattern_id"] == "selected-w"
     assert {pattern["pattern_id"] for pattern in signal["patterns"]} == {"selected-w", "secondary-flag"}
+
+
+def test_missing_legacy_lifecycle_history_is_reported_as_unavailable():
+    from caisen.paired_replay import summarize_paired_replay
+
+    pattern = _pattern("w1", "w_bottom", [])
+    pattern.update(state="confirmed", confirmation_date="2026-01-02")
+    signal = _signal("AAA", "2026-01-02", [pattern], "w1")
+    runs = {name: _variant([_account("AAA", signals=[signal])])
+            for name in ("production_v8", "frozen_confirmation", "frozen_confirmation_flag")}
+    runs["production_v8"]["event_history_available"] = False
+
+    report = summarize_paired_replay(runs)
+
+    counts = report["variants"]["production_v8"]["pattern_events"]["w_bottom"]
+    assert counts["confirmed"] == 1
+    assert counts["attempt_started"] is None
+    assert counts["cancelled"] is None
+    assert report["variants"]["production_v8"]["event_history_available"] is False
 

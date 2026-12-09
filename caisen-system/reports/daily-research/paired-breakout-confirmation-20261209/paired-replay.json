@@ -1,0 +1,3429 @@
+{
+  "research_only": true,
+  "paired_account_count": 1000,
+  "paired_identity": {
+    "data_fingerprint": "f12ad7f9c4f91ba42e00d421287c541696a09656f7d019663b05b744c8353488",
+    "universe_fingerprint": "6831ad66cc3349175a855697bc24cb5b101cfd032378cd81bbc0d6494515aac7",
+    "data_cutoff": "2026-12-07",
+    "execution_fingerprint": "d54aec9971bed164ac76826389511a47c5248cc231182d015a03e8da697991f4"
+  },
+  "variants": {
+    "production_v8": {
+      "account_count": 1000,
+      "signal_count": 22852,
+      "pattern_events": {
+        "bull_flag": {
+          "signal_count": 5969,
+          "attempt_started": null,
+          "confirmed": 5969,
+          "cancelled": null,
+          "invalidated": null,
+          "expired": null,
+          "mean_wait_bars": null
+        },
+        "pure_neckline_bottom": {
+          "signal_count": 9239,
+          "attempt_started": null,
+          "confirmed": 9239,
+          "cancelled": null,
+          "invalidated": null,
+          "expired": null,
+          "mean_wait_bars": null
+        },
+        "support_spring": {
+          "signal_count": 6644,
+          "attempt_started": null,
+          "confirmed": 6644,
+          "cancelled": null,
+          "invalidated": null,
+          "expired": null,
+          "mean_wait_bars": null
+        },
+        "triangle_bottom": {
+          "signal_count": 734,
+          "attempt_started": null,
+          "confirmed": 734,
+          "cancelled": null,
+          "invalidated": null,
+          "expired": null,
+          "mean_wait_bars": null
+        },
+        "triangle_top": {
+          "signal_count": 548,
+          "attempt_started": null,
+          "confirmed": 548,
+          "cancelled": null,
+          "invalidated": null,
+          "expired": null,
+          "mean_wait_bars": null
+        }
+      },
+      "same_day_conflict_count": 282,
+      "event_history_available": false,
+      "causality_violation_count": 0,
+      "causality_violations": [],
+      "trade_metrics": {
+        "trade_count": 16622,
+        "win_rate": 0.3770304415834436,
+        "net_pnl": 40023739.835262105,
+        "profit_factor": 1.414724520447448,
+        "maximum_drawdown": 0.03743538846517201
+      }
+    },
+    "frozen_confirmation": {
+      "account_count": 1000,
+      "signal_count": 25450,
+      "pattern_events": {
+        "bull_flag": {
+          "signal_count": 6849,
+          "attempt_started": 6982,
+          "confirmed": 6981,
+          "cancelled": 0,
+          "invalidated": 3638,
+          "expired": 0,
+          "mean_wait_bars": 1.6530583011029938
+        },
+        "pure_neckline_bottom": {
+          "signal_count": 11141,
+          "attempt_started": 16899,
+          "confirmed": 25459,
+          "cancelled": 5758,
+          "invalidated": 5853,
+          "expired": 0,
+          "mean_wait_bars": 1.774069471566365
+        },
+        "support_spring": {
+          "signal_count": 6688,
+          "attempt_started": 0,
+          "confirmed": 0,
+          "cancelled": 0,
+          "invalidated": 5333,
+          "expired": 0,
+          "mean_wait_bars": null
+        },
+        "triangle_bottom": {
+          "signal_count": 735,
+          "attempt_started": 833,
+          "confirmed": 2309,
+          "cancelled": 0,
+          "invalidated": 10788,
+          "expired": 0,
+          "mean_wait_bars": 1.1260504201680672
+        },
+        "triangle_top": {
+          "signal_count": 299,
+          "attempt_started": 299,
+          "confirmed": 299,
+          "cancelled": 0,
+          "invalidated": 0,
+          "expired": 0,
+          "mean_wait_bars": 0.0
+        }
+      },
+      "same_day_conflict_count": 262,
+      "event_history_available": true,
+      "causality_violation_count": 0,
+      "causality_violations": [],
+      "trade_metrics": {
+        "trade_count": 17177,
+        "win_rate": 0.3757932118530593,
+        "net_pnl": 39971343.51060054,
+        "profit_factor": 1.398879128241073,
+        "maximum_drawdown": 0.04501843781544611
+      }
+    },
+    "frozen_confirmation_flag": {
+      "account_count": 1000,
+      "signal_count": 20278,
+      "pattern_events": {
+        "bull_flag": {
+          "signal_count": 1655,
+          "attempt_started": 1689,
+          "confirmed": 1689,
+          "cancelled": 0,
+          "invalidated": 850,
+          "expired": 0,
+          "mean_wait_bars": 1.6832445233866193
+        },
+        "pure_neckline_bottom": {
+          "signal_count": 11141,
+          "attempt_started": 16899,
+          "confirmed": 25459,
+          "cancelled": 5758,
+          "invalidated": 5853,
+          "expired": 0,
+          "mean_wait_bars": 1.774069471566365
+        },
+        "support_spring": {
+          "signal_count": 6688,
+          "attempt_started": 0,
+          "confirmed": 0,
+          "cancelled": 0,
+          "invalidated": 5333,
+          "expired": 0,
+          "mean_wait_bars": null
+        },
+        "triangle_bottom": {
+          "signal_count": 735,
+          "attempt_started": 833,
+          "confirmed": 2309,
+          "cancelled": 0,
+          "invalidated": 10788,
+          "expired": 0,
+          "mean_wait_bars": 1.1260504201680672
+        },
+        "triangle_top": {
+          "signal_count": 299,
+          "attempt_started": 299,
+          "confirmed": 299,
+          "cancelled": 0,
+          "invalidated": 0,
+          "expired": 0,
+          "mean_wait_bars": 0.0
+        }
+      },
+      "same_day_conflict_count": 240,
+      "event_history_available": true,
+      "causality_violation_count": 0,
+      "causality_violations": [],
+      "trade_metrics": {
+        "trade_count": 12885,
+        "win_rate": 0.36686069072565,
+        "net_pnl": 35102863.81851393,
+        "profit_factor": 1.4737853561192538,
+        "maximum_drawdown": 0.03422701443302224
+      }
+    }
+  },
+  "conflicts": [
+    {
+      "code": "000008",
+      "signal_date": "2005-01-11",
+      "pattern_ids": [
+        "000008:pure_neckline_bottom:2635-3054:3069",
+        "000008:4443ed7e9a4ad186"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "000008:pure_neckline_bottom:2635-3054:3069"
+    },
+    {
+      "code": "000039",
+      "signal_date": "2016-11-14",
+      "pattern_ids": [
+        "000039:pure_neckline_bottom:5174-5331:5376",
+        "000039:a64e0375ea060dc6"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "000039:pure_neckline_bottom:5174-5331:5376"
+    },
+    {
+      "code": "000533",
+      "signal_date": "2003-12-09",
+      "pattern_ids": [
+        "000533:pure_neckline_bottom:1996-2358:2390",
+        "000533:1581c82a42645f99"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "000533:pure_neckline_bottom:1996-2358:2390"
+    },
+    {
+      "code": "000538",
+      "signal_date": "2024-09-30",
+      "pattern_ids": [
+        "000538:pure_neckline_bottom:6690-7219:7236",
+        "000538:db8c9f4999b6eed4"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "000538:pure_neckline_bottom:6690-7219:7236"
+    },
+    {
+      "code": "000561",
+      "signal_date": "2014-07-02",
+      "pattern_ids": [
+        "000561:pure_neckline_bottom:3518-4132:4183",
+        "000561:79ee034cdf7cb587"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "000561:pure_neckline_bottom:3518-4132:4183"
+    },
+    {
+      "code": "000573",
+      "signal_date": "2022-01-24",
+      "pattern_ids": [
+        "000573:pure_neckline_bottom:5713-6596:6603",
+        "000573:69962d699a9cc41f"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "000573:pure_neckline_bottom:5713-6596:6603"
+    },
+    {
+      "code": "000596",
+      "signal_date": "2002-06-24",
+      "pattern_ids": [
+        "000596:pure_neckline_bottom:1201-1334:1368",
+        "000596:support_spring:1318:low-1328:low"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "support_spring"
+      ],
+      "selected_pattern_id": "000596:pure_neckline_bottom:1201-1334:1368"
+    },
+    {
+      "code": "000599",
+      "signal_date": "2018-03-02",
+      "pattern_ids": [
+        "000599:pure_neckline_bottom:4995-5193:5213",
+        "000599:support_spring:5162:low-5186:low"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "support_spring"
+      ],
+      "selected_pattern_id": "000599:pure_neckline_bottom:4995-5193:5213"
+    },
+    {
+      "code": "000599",
+      "signal_date": "2025-10-24",
+      "pattern_ids": [
+        "000599:pure_neckline_bottom:6830-7028:7060",
+        "000599:827a841451668a89"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "000599:pure_neckline_bottom:6830-7028:7060"
+    },
+    {
+      "code": "000635",
+      "signal_date": "2013-02-20",
+      "pattern_ids": [
+        "000635:pure_neckline_bottom:3685-3822:3839",
+        "000635-1d-triangle_top-2012-12-13-2013-01-21-2013-02-19"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_top"
+      ],
+      "selected_pattern_id": "000635:pure_neckline_bottom:3685-3822:3839"
+    },
+    {
+      "code": "000637",
+      "signal_date": "2017-02-10",
+      "pattern_ids": [
+        "000637:pure_neckline_bottom:4433-4802:4817",
+        "000637:ac720be15748dc1e"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "000637:pure_neckline_bottom:4433-4802:4817"
+    },
+    {
+      "code": "000682",
+      "signal_date": "2006-05-18",
+      "pattern_ids": [
+        "000682:pure_neckline_bottom:1975-2202:2223",
+        "000682:78f5591db711c033"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "000682:pure_neckline_bottom:1975-2202:2223"
+    },
+    {
+      "code": "000702",
+      "signal_date": "2006-05-22",
+      "pattern_ids": [
+        "000702:pure_neckline_bottom:1810-2158:2178",
+        "000702:4610c4c12b4afbcd"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "000702:pure_neckline_bottom:1810-2158:2178"
+    },
+    {
+      "code": "000702",
+      "signal_date": "2020-12-07",
+      "pattern_ids": [
+        "000702:pure_neckline_bottom:5310-5696:5699",
+        "000702:c17d6c4b6ad189be"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "000702:pure_neckline_bottom:5310-5696:5699"
+    },
+    {
+      "code": "000710",
+      "signal_date": "2023-04-13",
+      "pattern_ids": [
+        "000710:pure_neckline_bottom:5663-5888:5899",
+        "000710:7d01dd0361123700"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "000710:pure_neckline_bottom:5663-5888:5899"
+    },
+    {
+      "code": "000727",
+      "signal_date": "2023-07-17",
+      "pattern_ids": [
+        "000727:pure_neckline_bottom:5781-6108:6124",
+        "000727:support_spring:6030:low-6041:low"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "support_spring"
+      ],
+      "selected_pattern_id": "000727:pure_neckline_bottom:5781-6108:6124"
+    },
+    {
+      "code": "000731",
+      "signal_date": "2011-10-24",
+      "pattern_ids": [
+        "000731:pure_neckline_bottom:2937-3334:3368",
+        "000731:ca831b8613faca3a"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "000731:pure_neckline_bottom:2937-3334:3368"
+    },
+    {
+      "code": "000731",
+      "signal_date": "2011-10-28",
+      "pattern_ids": [
+        "000731:pure_neckline_bottom:3011-3365:3372",
+        "000731:77afacb5bb3b559e"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "000731:pure_neckline_bottom:3011-3365:3372"
+    },
+    {
+      "code": "000751",
+      "signal_date": "2016-11-11",
+      "pattern_ids": [
+        "000751:pure_neckline_bottom:3967-4147:4189",
+        "000751:c294033002b6a480"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "000751:pure_neckline_bottom:3967-4147:4189"
+    },
+    {
+      "code": "000826",
+      "signal_date": "2016-08-23",
+      "pattern_ids": [
+        "000826:pure_neckline_bottom:4046-4155:4175",
+        "000826:9ab2ad6874294ecf"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "000826:pure_neckline_bottom:4046-4155:4175"
+    },
+    {
+      "code": "000882",
+      "signal_date": "2014-01-22",
+      "pattern_ids": [
+        "000882:pure_neckline_bottom:3169-3662:3679",
+        "000882:support_spring:3603:low-3628:low"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "support_spring"
+      ],
+      "selected_pattern_id": "000882:pure_neckline_bottom:3169-3662:3679"
+    },
+    {
+      "code": "000883",
+      "signal_date": "2024-01-03",
+      "pattern_ids": [
+        "000883:pure_neckline_bottom:5269-5848:5933",
+        "000883:support_spring:5846:low-5857:low"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "support_spring"
+      ],
+      "selected_pattern_id": "000883:pure_neckline_bottom:5269-5848:5933"
+    },
+    {
+      "code": "000886",
+      "signal_date": "2013-08-29",
+      "pattern_ids": [
+        "000886:pure_neckline_bottom:3208-3653:3687",
+        "000886:cd19b2951bc0c12e"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "000886:pure_neckline_bottom:3208-3653:3687"
+    },
+    {
+      "code": "000910",
+      "signal_date": "2014-04-18",
+      "pattern_ids": [
+        "000910:pure_neckline_bottom:2895-3466:3506",
+        "000910:67e1cea000802e05"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "000910:pure_neckline_bottom:2895-3466:3506"
+    },
+    {
+      "code": "000912",
+      "signal_date": "2021-07-16",
+      "pattern_ids": [
+        "000912:pure_neckline_bottom:4379-4843:4869",
+        "000912:6fbe319c0fb08985"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "000912:pure_neckline_bottom:4379-4843:4869"
+    },
+    {
+      "code": "000930",
+      "signal_date": "2026-01-22",
+      "pattern_ids": [
+        "000930:pure_neckline_bottom:5918-6125:6212",
+        "000930:7d2edabf18323bcd"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "000930:pure_neckline_bottom:5918-6125:6212"
+    },
+    {
+      "code": "000949",
+      "signal_date": "2014-07-23",
+      "pattern_ids": [
+        "000949:pure_neckline_bottom:3066-3464:3471",
+        "000949:090d1c46b6e82799"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "000949:pure_neckline_bottom:3066-3464:3471"
+    },
+    {
+      "code": "000955",
+      "signal_date": "2014-04-29",
+      "pattern_ids": [
+        "000955:pure_neckline_bottom:2637-3346:3359",
+        "000955:84eacb69de3966cf"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "000955:pure_neckline_bottom:2637-3346:3359"
+    },
+    {
+      "code": "000957",
+      "signal_date": "2006-05-22",
+      "pattern_ids": [
+        "000957:pure_neckline_bottom:1173-1450:1482",
+        "000957:support_spring:1431:low-1441:low-1453:low"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "support_spring"
+      ],
+      "selected_pattern_id": "000957:pure_neckline_bottom:1173-1450:1482"
+    },
+    {
+      "code": "000965",
+      "signal_date": "2002-06-24",
+      "pattern_ids": [
+        "000965:pure_neckline_bottom:342-497:525",
+        "000965:support_spring:459:low-489:low"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "support_spring"
+      ],
+      "selected_pattern_id": "000965:pure_neckline_bottom:342-497:525"
+    },
+    {
+      "code": "000977",
+      "signal_date": "2006-05-15",
+      "pattern_ids": [
+        "000977:pure_neckline_bottom:1139-1372:1389",
+        "000977:32c60e2bb7c3417d"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "000977:pure_neckline_bottom:1139-1372:1389"
+    },
+    {
+      "code": "001208",
+      "signal_date": "2024-09-30",
+      "pattern_ids": [
+        "001208:pure_neckline_bottom:267-769:794",
+        "001208-1d-triangle_top-2024-07-18-2024-08-01-2024-09-27"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_top"
+      ],
+      "selected_pattern_id": "001208:pure_neckline_bottom:267-769:794"
+    },
+    {
+      "code": "001268",
+      "signal_date": "2025-03-07",
+      "pattern_ids": [
+        "001268:pure_neckline_bottom:402-629:650",
+        "001268:4d1541225d47941a"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "001268:pure_neckline_bottom:402-629:650"
+    },
+    {
+      "code": "001313",
+      "signal_date": "2026-05-08",
+      "pattern_ids": [
+        "001313:pure_neckline_bottom:754-925:1022",
+        "001313:68011133d11c234e"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "001313:pure_neckline_bottom:754-925:1022"
+    },
+    {
+      "code": "002004",
+      "signal_date": "2020-04-16",
+      "pattern_ids": [
+        "002004:pure_neckline_bottom:3076-3561:3616",
+        "002004:ea166dbf046cd090"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002004:pure_neckline_bottom:3076-3561:3616"
+    },
+    {
+      "code": "002035",
+      "signal_date": "2016-07-12",
+      "pattern_ids": [
+        "002035-1d-triangle_top-2016-05-19-2016-06-21-2016-07-11",
+        "002035-1d-bull_flag-2016-05-19-2016-06-21-2016-06-29"
+      ],
+      "pattern_types": [
+        "triangle_top",
+        "bull_flag"
+      ],
+      "selected_pattern_id": "002035-1d-triangle_top-2016-05-19-2016-06-21-2016-07-11"
+    },
+    {
+      "code": "002035",
+      "signal_date": "2023-03-03",
+      "pattern_ids": [
+        "002035:pure_neckline_bottom:4049-4383:4396",
+        "002035:69c69660e39a51f0"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002035:pure_neckline_bottom:4049-4383:4396"
+    },
+    {
+      "code": "002059",
+      "signal_date": "2021-12-22",
+      "pattern_ids": [
+        "002059:pure_neckline_bottom:2727-3311:3377",
+        "002059:3a2bb752e8a95a08"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002059:pure_neckline_bottom:2727-3311:3377"
+    },
+    {
+      "code": "002096",
+      "signal_date": "2025-06-13",
+      "pattern_ids": [
+        "002096:pure_neckline_bottom:4136-4389:4394",
+        "002096:89e5364fbc8521e2"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002096:pure_neckline_bottom:4136-4389:4394"
+    },
+    {
+      "code": "002097",
+      "signal_date": "2014-08-13",
+      "pattern_ids": [
+        "002097:pure_neckline_bottom:1180-1812:1828",
+        "002097:edcd00502c392634"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002097:pure_neckline_bottom:1180-1812:1828"
+    },
+    {
+      "code": "002100",
+      "signal_date": "2026-04-15",
+      "pattern_ids": [
+        "002100:pure_neckline_bottom:3637-4462:4483",
+        "002100:7320747f01ae3d02"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002100:pure_neckline_bottom:3637-4462:4483"
+    },
+    {
+      "code": "002162",
+      "signal_date": "2024-01-10",
+      "pattern_ids": [
+        "002162:pure_neckline_bottom:3620-3821:3826",
+        "002162:51276661bf5533b8"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002162:pure_neckline_bottom:3620-3821:3826"
+    },
+    {
+      "code": "002174",
+      "signal_date": "2024-11-06",
+      "pattern_ids": [
+        "002174:pure_neckline_bottom:3676-3871:3877",
+        "002174-1d-triangle_top-2024-09-13-2024-10-08-2024-11-05"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_top"
+      ],
+      "selected_pattern_id": "002174:pure_neckline_bottom:3676-3871:3877"
+    },
+    {
+      "code": "002182",
+      "signal_date": "2019-02-18",
+      "pattern_ids": [
+        "002182:pure_neckline_bottom:2487-2695:2709",
+        "002182:96b017f1f773bea1"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002182:pure_neckline_bottom:2487-2695:2709"
+    },
+    {
+      "code": "002215",
+      "signal_date": "2018-08-20",
+      "pattern_ids": [
+        "002215:pure_neckline_bottom:2158-2459:2479",
+        "002215:28961ad5ad05f259"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002215:pure_neckline_bottom:2158-2459:2479"
+    },
+    {
+      "code": "002215",
+      "signal_date": "2022-04-20",
+      "pattern_ids": [
+        "002215:pure_neckline_bottom:2663-3329:3367",
+        "002215:6e3344d05ed2088d"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002215:pure_neckline_bottom:2663-3329:3367"
+    },
+    {
+      "code": "002218",
+      "signal_date": "2017-09-13",
+      "pattern_ids": [
+        "002218:pure_neckline_bottom:1762-2244:2298",
+        "002218:1f2d5629af33d69c"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002218:pure_neckline_bottom:1762-2244:2298"
+    },
+    {
+      "code": "002225",
+      "signal_date": "2014-04-18",
+      "pattern_ids": [
+        "002225:pure_neckline_bottom:1027-1360:1391",
+        "002225-1d-triangle_top-2014-01-20-2014-02-28-2014-04-17"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_top"
+      ],
+      "selected_pattern_id": "002225:pure_neckline_bottom:1027-1360:1391"
+    },
+    {
+      "code": "002225",
+      "signal_date": "2014-07-14",
+      "pattern_ids": [
+        "002225:pure_neckline_bottom:1183-1392:1410",
+        "002225:support_spring:1353:low-1372:low"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "support_spring"
+      ],
+      "selected_pattern_id": "002225:pure_neckline_bottom:1183-1392:1410"
+    },
+    {
+      "code": "002225",
+      "signal_date": "2019-02-25",
+      "pattern_ids": [
+        "002225:pure_neckline_bottom:2185-2490:2509",
+        "002225:fdf640c4a6829f90"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002225:pure_neckline_bottom:2185-2490:2509"
+    },
+    {
+      "code": "002225",
+      "signal_date": "2020-04-01",
+      "pattern_ids": [
+        "002225:pure_neckline_bottom:2611-2742:2768",
+        "002225-1d-triangle_top-2020-02-04-2020-03-11-2020-03-31"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_top"
+      ],
+      "selected_pattern_id": "002225:pure_neckline_bottom:2611-2742:2768"
+    },
+    {
+      "code": "002232",
+      "signal_date": "2017-05-24",
+      "pattern_ids": [
+        "002232:pure_neckline_bottom:1890-2151:2174",
+        "002232:e083402f819d4152"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002232:pure_neckline_bottom:1890-2151:2174"
+    },
+    {
+      "code": "002234",
+      "signal_date": "2022-04-06",
+      "pattern_ids": [
+        "002234:pure_neckline_bottom:2969-3334:3355",
+        "002234:5e25d841549ca10a"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002234:pure_neckline_bottom:2969-3334:3355"
+    },
+    {
+      "code": "002244",
+      "signal_date": "2020-07-01",
+      "pattern_ids": [
+        "002244:pure_neckline_bottom:2389-2839:2918",
+        "002244:6c5a258fefef6f34"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002244:pure_neckline_bottom:2389-2839:2918"
+    },
+    {
+      "code": "002269",
+      "signal_date": "2019-04-09",
+      "pattern_ids": [
+        "002269-1d-triangle_top-2019-01-31-2019-03-12-2019-04-08",
+        "002269-1d-bull_flag-2019-02-01-2019-03-15-2019-04-08"
+      ],
+      "pattern_types": [
+        "triangle_top",
+        "bull_flag"
+      ],
+      "selected_pattern_id": "002269-1d-triangle_top-2019-01-31-2019-03-12-2019-04-08"
+    },
+    {
+      "code": "002287",
+      "signal_date": "2020-07-27",
+      "pattern_ids": [
+        "002287:pure_neckline_bottom:2108-2630:2639",
+        "002287:80ed557de1db2f4f"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002287:pure_neckline_bottom:2108-2630:2639"
+    },
+    {
+      "code": "002287",
+      "signal_date": "2023-09-18",
+      "pattern_ids": [
+        "002287:pure_neckline_bottom:2912-3398:3405",
+        "002287:3932f47fe6cc45a5"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002287:pure_neckline_bottom:2912-3398:3405"
+    },
+    {
+      "code": "002302",
+      "signal_date": "2017-01-10",
+      "pattern_ids": [
+        "002302:pure_neckline_bottom:1365-1559:1640",
+        "002302:support_spring:1537:low-1562:low"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "support_spring"
+      ],
+      "selected_pattern_id": "002302:pure_neckline_bottom:1365-1559:1640"
+    },
+    {
+      "code": "002323",
+      "signal_date": "2021-08-25",
+      "pattern_ids": [
+        "002323:pure_neckline_bottom:2148-2351:2382",
+        "002323:f1f993d9738c05bf"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002323:pure_neckline_bottom:2148-2351:2382"
+    },
+    {
+      "code": "002346",
+      "signal_date": "2013-01-11",
+      "pattern_ids": [
+        "002346:support_spring:583:low-620:low",
+        "002346-1d-bull_flag-2012-11-28-2012-12-25-2013-01-09"
+      ],
+      "pattern_types": [
+        "support_spring",
+        "bull_flag"
+      ],
+      "selected_pattern_id": "002346:support_spring:583:low-620:low"
+    },
+    {
+      "code": "002370",
+      "signal_date": "2022-01-06",
+      "pattern_ids": [
+        "002370:pure_neckline_bottom:2329-2734:2741",
+        "002370:fd95a177dda7a86a"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002370:pure_neckline_bottom:2329-2734:2741"
+    },
+    {
+      "code": "002406",
+      "signal_date": "2023-09-20",
+      "pattern_ids": [
+        "002406:pure_neckline_bottom:2463-3209:3215",
+        "002406:43eab3ec053037a4"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002406:pure_neckline_bottom:2463-3209:3215"
+    },
+    {
+      "code": "002416",
+      "signal_date": "2019-10-28",
+      "pattern_ids": [
+        "002416:pure_neckline_bottom:1759-2189:2210",
+        "002416:cb1f6df610e1ef69"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002416:pure_neckline_bottom:1759-2189:2210"
+    },
+    {
+      "code": "002423",
+      "signal_date": "2024-09-24",
+      "pattern_ids": [
+        "002423:pure_neckline_bottom:2967-3289:3304",
+        "002423:65270ab41a03061a"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002423:pure_neckline_bottom:2967-3289:3304"
+    },
+    {
+      "code": "002423",
+      "signal_date": "2024-09-25",
+      "pattern_ids": [
+        "002423:pure_neckline_bottom:2971-3270:3305",
+        "002423:2be566abc85d0502"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002423:pure_neckline_bottom:2971-3270:3305"
+    },
+    {
+      "code": "002443",
+      "signal_date": "2023-10-25",
+      "pattern_ids": [
+        "002443:pure_neckline_bottom:2655-2973:2976",
+        "002443:f0511addab434e19"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002443:pure_neckline_bottom:2655-2973:2976"
+    },
+    {
+      "code": "002481",
+      "signal_date": "2016-11-14",
+      "pattern_ids": [
+        "002481:pure_neckline_bottom:1177-1340:1354",
+        "002481:442b018e2c3de52a"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002481:pure_neckline_bottom:1177-1340:1354"
+    },
+    {
+      "code": "002481",
+      "signal_date": "2016-12-08",
+      "pattern_ids": [
+        "002481:pure_neckline_bottom:1177-1347:1372",
+        "002481:3fda52b58a9c8099"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002481:pure_neckline_bottom:1177-1347:1372"
+    },
+    {
+      "code": "002481",
+      "signal_date": "2025-10-22",
+      "pattern_ids": [
+        "002481:pure_neckline_bottom:3324-3499:3524",
+        "002481:a0a68b6cd5746bd7"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002481:pure_neckline_bottom:3324-3499:3524"
+    },
+    {
+      "code": "002521",
+      "signal_date": "2012-12-25",
+      "pattern_ids": [
+        "002521:pure_neckline_bottom:243-411:495",
+        "002521:1d955433b2a3979c"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002521:pure_neckline_bottom:243-411:495"
+    },
+    {
+      "code": "002521",
+      "signal_date": "2021-02-26",
+      "pattern_ids": [
+        "002521:pure_neckline_bottom:1808-2451:2471",
+        "002521:49c2c798663ca87d"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002521:pure_neckline_bottom:1808-2451:2471"
+    },
+    {
+      "code": "002540",
+      "signal_date": "2021-11-05",
+      "pattern_ids": [
+        "002540:pure_neckline_bottom:2197-2597:2608",
+        "002540:6cea708f28e12f36"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002540:pure_neckline_bottom:2197-2597:2608"
+    },
+    {
+      "code": "002558",
+      "signal_date": "2013-11-11",
+      "pattern_ids": [
+        "002558:pure_neckline_bottom:28-646:650",
+        "002558:ed980de173cd8a4e"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002558:pure_neckline_bottom:28-646:650"
+    },
+    {
+      "code": "002566",
+      "signal_date": "2016-08-30",
+      "pattern_ids": [
+        "002566:pure_neckline_bottom:1102-1224:1260",
+        "002566:0574c65a75d3d689"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002566:pure_neckline_bottom:1102-1224:1260"
+    },
+    {
+      "code": "002566",
+      "signal_date": "2021-05-06",
+      "pattern_ids": [
+        "002566:pure_neckline_bottom:1511-2367:2395",
+        "002566:dca86c6d99c960eb"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002566:pure_neckline_bottom:1511-2367:2395"
+    },
+    {
+      "code": "002640",
+      "signal_date": "2022-10-20",
+      "pattern_ids": [
+        "002640:pure_neckline_bottom:2257-2448:2462",
+        "002640:72fdf2b445e2eeda"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002640:pure_neckline_bottom:2257-2448:2462"
+    },
+    {
+      "code": "002661",
+      "signal_date": "2024-09-30",
+      "pattern_ids": [
+        "002661:pure_neckline_bottom:2816-2960:2978",
+        "002661:0105be6265f9ff8f"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002661:pure_neckline_bottom:2816-2960:2978"
+    },
+    {
+      "code": "002701",
+      "signal_date": "2022-11-07",
+      "pattern_ids": [
+        "002701:pure_neckline_bottom:2212-2340:2370",
+        "002701:55082c0f8ad18c4f"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002701:pure_neckline_bottom:2212-2340:2370"
+    },
+    {
+      "code": "002709",
+      "signal_date": "2019-12-16",
+      "pattern_ids": [
+        "002709:pure_neckline_bottom:1256-1382:1410",
+        "002709:5f309f1faf217395"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002709:pure_neckline_bottom:1256-1382:1410"
+    },
+    {
+      "code": "002712",
+      "signal_date": "2020-08-03",
+      "pattern_ids": [
+        "002712:pure_neckline_bottom:1067-1375:1392",
+        "002712:76c21aa3c7957d0d"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002712:pure_neckline_bottom:1067-1375:1392"
+    },
+    {
+      "code": "002815",
+      "signal_date": "2018-08-27",
+      "pattern_ids": [
+        "002815:pure_neckline_bottom:51-437:461",
+        "002815:be5e3d673396691f"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002815:pure_neckline_bottom:51-437:461"
+    },
+    {
+      "code": "002828",
+      "signal_date": "2022-02-08",
+      "pattern_ids": [
+        "002828:pure_neckline_bottom:688-1234:1252",
+        "002828:9b6880e202048f8a"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002828:pure_neckline_bottom:688-1234:1252"
+    },
+    {
+      "code": "002828",
+      "signal_date": "2026-01-26",
+      "pattern_ids": [
+        "002828:pure_neckline_bottom:2062-2203:2211",
+        "002828:6c94a182b2fdd0e0"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002828:pure_neckline_bottom:2062-2203:2211"
+    },
+    {
+      "code": "002875",
+      "signal_date": "2022-11-25",
+      "pattern_ids": [
+        "002875:pure_neckline_bottom:795-1333:1336",
+        "002875:c53ee6ae52c4e9cd"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002875:pure_neckline_bottom:795-1333:1336"
+    },
+    {
+      "code": "002887",
+      "signal_date": "2023-07-19",
+      "pattern_ids": [
+        "002887:pure_neckline_bottom:1238-1423:1449",
+        "002887:4fd81187e2e6a45e"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002887:pure_neckline_bottom:1238-1423:1449"
+    },
+    {
+      "code": "002911",
+      "signal_date": "2021-09-07",
+      "pattern_ids": [
+        "002911:pure_neckline_bottom:51-909:924",
+        "002911:c9d8453286b24d91"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002911:pure_neckline_bottom:51-909:924"
+    },
+    {
+      "code": "002926",
+      "signal_date": "2023-08-01",
+      "pattern_ids": [
+        "002926:pure_neckline_bottom:882-1272:1330",
+        "002926:01fda343d590dfaf"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002926:pure_neckline_bottom:882-1272:1330"
+    },
+    {
+      "code": "002926",
+      "signal_date": "2025-07-02",
+      "pattern_ids": [
+        "002926:pure_neckline_bottom:595-1759:1793",
+        "002926:9aabc63952bacbf1"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "002926:pure_neckline_bottom:595-1759:1793"
+    },
+    {
+      "code": "600016",
+      "signal_date": "2002-06-24",
+      "pattern_ids": [
+        "600016:pure_neckline_bottom:102-298:348",
+        "600016:support_spring:260:low-271:low"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "support_spring"
+      ],
+      "selected_pattern_id": "600016:pure_neckline_bottom:102-298:348"
+    },
+    {
+      "code": "600016",
+      "signal_date": "2011-10-28",
+      "pattern_ids": [
+        "600016:pure_neckline_bottom:2111-2544:2566",
+        "600016:c0662a2e42a93142"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600016:pure_neckline_bottom:2111-2544:2566"
+    },
+    {
+      "code": "600052",
+      "signal_date": "2023-11-22",
+      "pattern_ids": [
+        "600052:pure_neckline_bottom:5926-6051:6124",
+        "600052:9435cbf6f322feac"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600052:pure_neckline_bottom:5926-6051:6124"
+    },
+    {
+      "code": "600053",
+      "signal_date": "1998-06-01",
+      "pattern_ids": [
+        "600053:pure_neckline_bottom:95-235:269",
+        "600053:1c322a1747db5736"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600053:pure_neckline_bottom:95-235:269"
+    },
+    {
+      "code": "600058",
+      "signal_date": "1998-06-01",
+      "pattern_ids": [
+        "600058:pure_neckline_bottom:18-170:243",
+        "600058:6c287b22e3dc60ff"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600058:pure_neckline_bottom:18-170:243"
+    },
+    {
+      "code": "600058",
+      "signal_date": "2004-04-07",
+      "pattern_ids": [
+        "600058:pure_neckline_bottom:988-1593:1637",
+        "600058:6b4cce10efc9c072"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600058:pure_neckline_bottom:988-1593:1637"
+    },
+    {
+      "code": "600094",
+      "signal_date": "2022-03-21",
+      "pattern_ids": [
+        "600094:pure_neckline_bottom:4727-5015:5022",
+        "600094:2af577ca356d21ad"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600094:pure_neckline_bottom:4727-5015:5022"
+    },
+    {
+      "code": "600115",
+      "signal_date": "2006-05-16",
+      "pattern_ids": [
+        "600115:pure_neckline_bottom:1864-2021:2037",
+        "600115:support_spring:1982:low-2011:low"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "support_spring"
+      ],
+      "selected_pattern_id": "600115:pure_neckline_bottom:1864-2021:2037"
+    },
+    {
+      "code": "600115",
+      "signal_date": "2017-11-22",
+      "pattern_ids": [
+        "600115:pure_neckline_bottom:4167-4641:4656",
+        "600115:f565b463f5267bd3"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600115:pure_neckline_bottom:4167-4641:4656"
+    },
+    {
+      "code": "600115",
+      "signal_date": "2022-11-30",
+      "pattern_ids": [
+        "600115:pure_neckline_bottom:5700-5836:5876",
+        "600115:02d9a47fb8b1b595"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600115:pure_neckline_bottom:5700-5836:5876"
+    },
+    {
+      "code": "600117",
+      "signal_date": "2017-07-26",
+      "pattern_ids": [
+        "600117:pure_neckline_bottom:4168-4588:4666",
+        "600117:5060f103adfdf8db"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600117:pure_neckline_bottom:4168-4588:4666"
+    },
+    {
+      "code": "600137",
+      "signal_date": "2023-02-28",
+      "pattern_ids": [
+        "600137:pure_neckline_bottom:4633-5795:5838",
+        "600137:37ad9589df92b718"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600137:pure_neckline_bottom:4633-5795:5838"
+    },
+    {
+      "code": "600137",
+      "signal_date": "2023-06-26",
+      "pattern_ids": [
+        "600137:pure_neckline_bottom:5472-5904:5916",
+        "600137:dd53f4a77302e465"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600137:pure_neckline_bottom:5472-5904:5916"
+    },
+    {
+      "code": "600157",
+      "signal_date": "2026-02-27",
+      "pattern_ids": [
+        "600157:pure_neckline_bottom:5890-6160:6175",
+        "600157:42fd746c19b138d3"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600157:pure_neckline_bottom:5890-6160:6175"
+    },
+    {
+      "code": "600159",
+      "signal_date": "2021-09-23",
+      "pattern_ids": [
+        "600159:pure_neckline_bottom:4675-5483:5537",
+        "600159:7d392d2ee3252059"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600159:pure_neckline_bottom:4675-5483:5537"
+    },
+    {
+      "code": "600159",
+      "signal_date": "2021-12-16",
+      "pattern_ids": [
+        "600159:pure_neckline_bottom:4675-5544:5592",
+        "600159:dc0f121316796b79"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600159:pure_neckline_bottom:4675-5544:5592"
+    },
+    {
+      "code": "600172",
+      "signal_date": "2014-08-18",
+      "pattern_ids": [
+        "600172:pure_neckline_bottom:3031-3723:3735",
+        "600172:5d5d9ea7a8759e6d"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600172:pure_neckline_bottom:3031-3723:3735"
+    },
+    {
+      "code": "600185",
+      "signal_date": "2006-01-13",
+      "pattern_ids": [
+        "600185:pure_neckline_bottom:1384-1547:1571",
+        "600185:8c7317f0a860b48a"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600185:pure_neckline_bottom:1384-1547:1571"
+    },
+    {
+      "code": "600191",
+      "signal_date": "2014-09-10",
+      "pattern_ids": [
+        "600191:pure_neckline_bottom:3010-3670:3684",
+        "600191:a82d0446aab2327c"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600191:pure_neckline_bottom:3010-3670:3684"
+    },
+    {
+      "code": "600232",
+      "signal_date": "2006-05-10",
+      "pattern_ids": [
+        "600232:pure_neckline_bottom:1205-1378:1394",
+        "600232:b778bf0bf6323a8f"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600232:pure_neckline_bottom:1205-1378:1394"
+    },
+    {
+      "code": "600234",
+      "signal_date": "2012-09-24",
+      "pattern_ids": [
+        "600234:pure_neckline_bottom:2666-2815:2857",
+        "600234:664d31ee002093a9"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600234:pure_neckline_bottom:2666-2815:2857"
+    },
+    {
+      "code": "600249",
+      "signal_date": "2023-11-23",
+      "pattern_ids": [
+        "600249:pure_neckline_bottom:4350-4721:4763",
+        "600249:db2a6977141c805c"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600249:pure_neckline_bottom:4350-4721:4763"
+    },
+    {
+      "code": "600252",
+      "signal_date": "2002-06-24",
+      "pattern_ids": [
+        "600252:pure_neckline_bottom:121-351:364",
+        "600252:support_spring:295:low-311:low-322:low-338:low-352:low"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "support_spring"
+      ],
+      "selected_pattern_id": "600252:pure_neckline_bottom:121-351:364"
+    },
+    {
+      "code": "600256",
+      "signal_date": "2017-12-04",
+      "pattern_ids": [
+        "600256:pure_neckline_bottom:3691-4129:4148",
+        "600256:02d046d3fcd8ae65"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600256:pure_neckline_bottom:3691-4129:4148"
+    },
+    {
+      "code": "600257",
+      "signal_date": "2006-05-10",
+      "pattern_ids": [
+        "600257:pure_neckline_bottom:946-1372:1378",
+        "600257:96584052196fc3ea"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600257:pure_neckline_bottom:946-1372:1378"
+    },
+    {
+      "code": "600284",
+      "signal_date": "2006-03-31",
+      "pattern_ids": [
+        "600284:pure_neckline_bottom:188-438:462",
+        "600284:c4b8fe17a47d0533"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600284:pure_neckline_bottom:188-438:462"
+    },
+    {
+      "code": "600318",
+      "signal_date": "2002-06-24",
+      "pattern_ids": [
+        "600318:pure_neckline_bottom:152-326:356",
+        "600318:support_spring:283:low-304:low"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "support_spring"
+      ],
+      "selected_pattern_id": "600318:pure_neckline_bottom:152-326:356"
+    },
+    {
+      "code": "600326",
+      "signal_date": "2024-03-20",
+      "pattern_ids": [
+        "600326-1d-triangle_top-2024-02-07-2024-03-04-2024-03-19",
+        "600326-1d-bull_flag-2024-02-07-2024-03-04-2024-03-18"
+      ],
+      "pattern_types": [
+        "triangle_top",
+        "bull_flag"
+      ],
+      "selected_pattern_id": "600326-1d-triangle_top-2024-02-07-2024-03-04-2024-03-19"
+    },
+    {
+      "code": "600333",
+      "signal_date": "2010-11-05",
+      "pattern_ids": [
+        "600333-1d-triangle_top-2010-09-21-2010-10-15-2010-11-04",
+        "600333-1d-bull_flag-2010-09-21-2010-10-25-2010-11-02"
+      ],
+      "pattern_types": [
+        "triangle_top",
+        "bull_flag"
+      ],
+      "selected_pattern_id": "600333-1d-triangle_top-2010-09-21-2010-10-15-2010-11-04"
+    },
+    {
+      "code": "600333",
+      "signal_date": "2019-10-14",
+      "pattern_ids": [
+        "600333:pure_neckline_bottom:4055-4455:4469",
+        "600333:33ac622023bf2bff"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600333:pure_neckline_bottom:4055-4455:4469"
+    },
+    {
+      "code": "600338",
+      "signal_date": "2016-05-03",
+      "pattern_ids": [
+        "600338-1d-triangle_top-2016-03-24-2016-04-15-2016-04-29",
+        "600338-1d-bull_flag-2016-03-24-2016-04-21-2016-04-28"
+      ],
+      "pattern_types": [
+        "triangle_top",
+        "bull_flag"
+      ],
+      "selected_pattern_id": "600338-1d-triangle_top-2016-03-24-2016-04-15-2016-04-29"
+    },
+    {
+      "code": "600339",
+      "signal_date": "2026-01-28",
+      "pattern_ids": [
+        "600339:pure_neckline_bottom:5205-5810:5863",
+        "600339:d62febc62245dd2e"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600339:pure_neckline_bottom:5205-5810:5863"
+    },
+    {
+      "code": "600343",
+      "signal_date": "2021-12-29",
+      "pattern_ids": [
+        "600343:pure_neckline_bottom:3470-4431:4481",
+        "600343:3939d26c853d51de"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600343:pure_neckline_bottom:3470-4431:4481"
+    },
+    {
+      "code": "600346",
+      "signal_date": "2025-07-22",
+      "pattern_ids": [
+        "600346:pure_neckline_bottom:4703-5402:5447",
+        "600346:6f2bb611202a2728"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600346:pure_neckline_bottom:4703-5402:5447"
+    },
+    {
+      "code": "600359",
+      "signal_date": "2003-04-14",
+      "pattern_ids": [
+        "600359:pure_neckline_bottom:703-940:944",
+        "600359:support_spring:913:low-924:low"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "support_spring"
+      ],
+      "selected_pattern_id": "600359:pure_neckline_bottom:703-940:944"
+    },
+    {
+      "code": "600359",
+      "signal_date": "2014-08-12",
+      "pattern_ids": [
+        "600359:pure_neckline_bottom:3361-3532:3549",
+        "600359:832ddd520eb948b8"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600359:pure_neckline_bottom:3361-3532:3549"
+    },
+    {
+      "code": "600361",
+      "signal_date": "2014-07-23",
+      "pattern_ids": [
+        "600361:pure_neckline_bottom:2790-2943:2976",
+        "600361:52dd849556081737"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600361:pure_neckline_bottom:2790-2943:2976"
+    },
+    {
+      "code": "600361",
+      "signal_date": "2026-01-21",
+      "pattern_ids": [
+        "600361:pure_neckline_bottom:4956-5731:5761",
+        "600361:f25dfc7bbcbfc7d2"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600361:pure_neckline_bottom:4956-5731:5761"
+    },
+    {
+      "code": "600362",
+      "signal_date": "2019-12-09",
+      "pattern_ids": [
+        "600362:pure_neckline_bottom:3822-4244:4267",
+        "600362:support_spring:4140:low-4165:low-4184:low-4198:low"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "support_spring"
+      ],
+      "selected_pattern_id": "600362:pure_neckline_bottom:3822-4244:4267"
+    },
+    {
+      "code": "600369",
+      "signal_date": "2023-07-28",
+      "pattern_ids": [
+        "600369:pure_neckline_bottom:4650-4929:4985",
+        "600369:254ba86e836a3dc9"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600369:pure_neckline_bottom:4650-4929:4985"
+    },
+    {
+      "code": "600369",
+      "signal_date": "2024-09-26",
+      "pattern_ids": [
+        "600369:pure_neckline_bottom:5074-5229:5268",
+        "600369:ca437d82f733538d"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600369:pure_neckline_bottom:5074-5229:5268"
+    },
+    {
+      "code": "600398",
+      "signal_date": "2002-04-01",
+      "pattern_ids": [
+        "600398-1d-triangle_top-2002-01-28-2002-03-04-2002-03-29",
+        "600398-1d-bull_flag-2002-01-28-2002-03-13-2002-03-29"
+      ],
+      "pattern_types": [
+        "triangle_top",
+        "bull_flag"
+      ],
+      "selected_pattern_id": "600398-1d-triangle_top-2002-01-28-2002-03-04-2002-03-29"
+    },
+    {
+      "code": "600398",
+      "signal_date": "2006-12-11",
+      "pattern_ids": [
+        "600398:pure_neckline_bottom:593-1366:1390",
+        "600398:873b9fb48aa36ffa"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600398:pure_neckline_bottom:593-1366:1390"
+    },
+    {
+      "code": "600398",
+      "signal_date": "2011-03-08",
+      "pattern_ids": [
+        "600398-1d-triangle_top-2011-01-20-2011-02-16-2011-03-07",
+        "600398-1d-bull_flag-2011-01-24-2011-02-18-2011-02-25"
+      ],
+      "pattern_types": [
+        "triangle_top",
+        "bull_flag"
+      ],
+      "selected_pattern_id": "600398-1d-triangle_top-2011-01-20-2011-02-16-2011-03-07"
+    },
+    {
+      "code": "600400",
+      "signal_date": "2002-06-24",
+      "pattern_ids": [
+        "600400:pure_neckline_bottom:176-329:339",
+        "600400:support_spring:272:low-288:low-299:low-314:low"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "support_spring"
+      ],
+      "selected_pattern_id": "600400:pure_neckline_bottom:176-329:339"
+    },
+    {
+      "code": "600416",
+      "signal_date": "2020-02-19",
+      "pattern_ids": [
+        "600416:pure_neckline_bottom:3925-4131:4144",
+        "600416:e221a73082416121"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600416:pure_neckline_bottom:3925-4131:4144"
+    },
+    {
+      "code": "600449",
+      "signal_date": "2014-07-28",
+      "pattern_ids": [
+        "600449:pure_neckline_bottom:2191-2491:2532",
+        "600449:06b3c500b9266354"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600449:pure_neckline_bottom:2191-2491:2532"
+    },
+    {
+      "code": "600501",
+      "signal_date": "2017-01-03",
+      "pattern_ids": [
+        "600501:pure_neckline_bottom:3475-3683:3707",
+        "600501:98d92ce4be190802"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600501:pure_neckline_bottom:3475-3683:3707"
+    },
+    {
+      "code": "600505",
+      "signal_date": "2013-08-16",
+      "pattern_ids": [
+        "600505:pure_neckline_bottom:2349-2597:2617",
+        "600505-1d-triangle_top-2013-06-24-2013-07-19-2013-08-15"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_top"
+      ],
+      "selected_pattern_id": "600505:pure_neckline_bottom:2349-2597:2617"
+    },
+    {
+      "code": "600512",
+      "signal_date": "2020-02-27",
+      "pattern_ids": [
+        "600512:pure_neckline_bottom:3585-4022:4043",
+        "600512:7609c94a67538afa"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600512:pure_neckline_bottom:3585-4022:4043"
+    },
+    {
+      "code": "600512",
+      "signal_date": "2023-05-05",
+      "pattern_ids": [
+        "600512:pure_neckline_bottom:4665-4805:4816",
+        "600512:8a9ebb10e1e48189"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600512:pure_neckline_bottom:4665-4805:4816"
+    },
+    {
+      "code": "600521",
+      "signal_date": "2023-01-10",
+      "pattern_ids": [
+        "600521:pure_neckline_bottom:4270-4746:4761",
+        "600521:b68fa0662d4935ef"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600521:pure_neckline_bottom:4270-4746:4761"
+    },
+    {
+      "code": "600545",
+      "signal_date": "2022-03-16",
+      "pattern_ids": [
+        "600545:pure_neckline_bottom:4002-4259:4269",
+        "600545:5fb7d89ae338366e"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600545:pure_neckline_bottom:4002-4259:4269"
+    },
+    {
+      "code": "600560",
+      "signal_date": "2006-04-10",
+      "pattern_ids": [
+        "600560:pure_neckline_bottom:432-802:835",
+        "600560:8dd500d93d36a40d"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600560:pure_neckline_bottom:432-802:835"
+    },
+    {
+      "code": "600561",
+      "signal_date": "2021-08-23",
+      "pattern_ids": [
+        "600561:pure_neckline_bottom:4366-4489:4524",
+        "600561:74459b6c561e06d1"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600561:pure_neckline_bottom:4366-4489:4524"
+    },
+    {
+      "code": "600561",
+      "signal_date": "2023-07-18",
+      "pattern_ids": [
+        "600561:support_spring:4817:low-4862:low",
+        "600561-1d-bull_flag-2023-06-26-2023-07-10-2023-07-17"
+      ],
+      "pattern_types": [
+        "support_spring",
+        "bull_flag"
+      ],
+      "selected_pattern_id": "600561:support_spring:4817:low-4862:low"
+    },
+    {
+      "code": "600588",
+      "signal_date": "2002-11-28",
+      "pattern_ids": [
+        "600588:pure_neckline_bottom:125-344:369",
+        "600588:4b02cf652af9c550"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600588:pure_neckline_bottom:125-344:369"
+    },
+    {
+      "code": "600588",
+      "signal_date": "2005-09-05",
+      "pattern_ids": [
+        "600588:pure_neckline_bottom:521-1018:1032",
+        "600588-1d-triangle_top-2005-08-01-2005-08-16-2005-09-02"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_top"
+      ],
+      "selected_pattern_id": "600588:pure_neckline_bottom:521-1018:1032"
+    },
+    {
+      "code": "600590",
+      "signal_date": "2006-04-28",
+      "pattern_ids": [
+        "600590:pure_neckline_bottom:464-891:900",
+        "600590:f57fb77144209094"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600590:pure_neckline_bottom:464-891:900"
+    },
+    {
+      "code": "600590",
+      "signal_date": "2014-07-30",
+      "pattern_ids": [
+        "600590:pure_neckline_bottom:2220-2801:2851",
+        "600590:843fea97416c0644"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600590:pure_neckline_bottom:2220-2801:2851"
+    },
+    {
+      "code": "600644",
+      "signal_date": "2020-12-25",
+      "pattern_ids": [
+        "600644:pure_neckline_bottom:6213-6550:6618",
+        "600644:031377e44823d69c"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600644:pure_neckline_bottom:6213-6550:6618"
+    },
+    {
+      "code": "600661",
+      "signal_date": "2016-10-24",
+      "pattern_ids": [
+        "600661:pure_neckline_bottom:5320-5496:5499",
+        "600661:b1b416859eee6fe0"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600661:pure_neckline_bottom:5320-5496:5499"
+    },
+    {
+      "code": "600668",
+      "signal_date": "2025-04-22",
+      "pattern_ids": [
+        "600668:pure_neckline_bottom:7174-7643:7657",
+        "600668:962569ea65e4b308"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600668:pure_neckline_bottom:7174-7643:7657"
+    },
+    {
+      "code": "600678",
+      "signal_date": "2006-05-15",
+      "pattern_ids": [
+        "600678:pure_neckline_bottom:2762-3023:3036",
+        "600678:cfbb5eda7306d178"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600678:pure_neckline_bottom:2762-3023:3036"
+    },
+    {
+      "code": "600688",
+      "signal_date": "1999-06-10",
+      "pattern_ids": [
+        "600688:pure_neckline_bottom:1134-1357:1370",
+        "600688:bb287c514619ab79"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600688:pure_neckline_bottom:1134-1357:1370"
+    },
+    {
+      "code": "600713",
+      "signal_date": "2025-12-26",
+      "pattern_ids": [
+        "600713:pure_neckline_bottom:6421-7050:7062",
+        "600713:fe3628ec42b4aea0"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600713:pure_neckline_bottom:6421-7050:7062"
+    },
+    {
+      "code": "600717",
+      "signal_date": "2023-04-12",
+      "pattern_ids": [
+        "600717:pure_neckline_bottom:5447-6407:6423",
+        "600717:708ea2033ee8f961"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600717:pure_neckline_bottom:5447-6407:6423"
+    },
+    {
+      "code": "600743",
+      "signal_date": "2000-03-02",
+      "pattern_ids": [
+        "600743:pure_neckline_bottom:465-823:835",
+        "600743:d827d2e62fb0b9fe"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600743:pure_neckline_bottom:465-823:835"
+    },
+    {
+      "code": "600749",
+      "signal_date": "1999-04-02",
+      "pattern_ids": [
+        "600749-1d-triangle_top-1999-02-08-1999-03-15-1999-04-01",
+        "600749-1d-bull_flag-1999-02-08-1999-03-22-1999-04-01"
+      ],
+      "pattern_types": [
+        "triangle_top",
+        "bull_flag"
+      ],
+      "selected_pattern_id": "600749-1d-triangle_top-1999-02-08-1999-03-15-1999-04-01"
+    },
+    {
+      "code": "600749",
+      "signal_date": "2014-02-17",
+      "pattern_ids": [
+        "600749:pure_neckline_bottom:3894-4086:4138",
+        "600749:75ad2fbe59d340af"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600749:pure_neckline_bottom:3894-4086:4138"
+    },
+    {
+      "code": "600755",
+      "signal_date": "2001-03-05",
+      "pattern_ids": [
+        "600755:pure_neckline_bottom:471-1027:1058",
+        "600755:65b2a0937ad2bb53"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600755:pure_neckline_bottom:471-1027:1058"
+    },
+    {
+      "code": "600755",
+      "signal_date": "2002-06-24",
+      "pattern_ids": [
+        "600755:pure_neckline_bottom:1195-1351:1367",
+        "600755:support_spring:1292:low-1312:low-1340:low"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "support_spring"
+      ],
+      "selected_pattern_id": "600755:pure_neckline_bottom:1195-1351:1367"
+    },
+    {
+      "code": "600755",
+      "signal_date": "2005-12-27",
+      "pattern_ids": [
+        "600755:pure_neckline_bottom:1818-2164:2217",
+        "600755-1d-triangle_top-2005-07-18-2005-09-29-2005-12-26"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_top"
+      ],
+      "selected_pattern_id": "600755:pure_neckline_bottom:1818-2164:2217"
+    },
+    {
+      "code": "600755",
+      "signal_date": "2017-07-24",
+      "pattern_ids": [
+        "600755:pure_neckline_bottom:4761-4916:4971",
+        "600755:62ebeef010981a04"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600755:pure_neckline_bottom:4761-4916:4971"
+    },
+    {
+      "code": "600782",
+      "signal_date": "2006-04-14",
+      "pattern_ids": [
+        "600782:pure_neckline_bottom:1774-2190:2209",
+        "600782:support_spring:2162:low-2174:low"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "support_spring"
+      ],
+      "selected_pattern_id": "600782:pure_neckline_bottom:1774-2190:2209"
+    },
+    {
+      "code": "600782",
+      "signal_date": "2006-05-12",
+      "pattern_ids": [
+        "600782:pure_neckline_bottom:1777-2210:2223",
+        "600782:fe49e6cd40f6ff25"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600782:pure_neckline_bottom:1777-2210:2223"
+    },
+    {
+      "code": "600794",
+      "signal_date": "2023-11-29",
+      "pattern_ids": [
+        "600794:pure_neckline_bottom:5145-6164:6218",
+        "600794:d7d85b368386fe31"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600794:pure_neckline_bottom:5145-6164:6218"
+    },
+    {
+      "code": "600802",
+      "signal_date": "2019-02-25",
+      "pattern_ids": [
+        "600802:pure_neckline_bottom:5611-6033:6053",
+        "600802:dcf9c5721c7377cf"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600802:pure_neckline_bottom:5611-6033:6053"
+    },
+    {
+      "code": "600803",
+      "signal_date": "2017-04-05",
+      "pattern_ids": [
+        "600803:pure_neckline_bottom:4989-5381:5401",
+        "600803:440f09f44433b9ef"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600803:pure_neckline_bottom:4989-5381:5401"
+    },
+    {
+      "code": "600809",
+      "signal_date": "1999-04-05",
+      "pattern_ids": [
+        "600809:pure_neckline_bottom:1091-1266:1283",
+        "600809-1d-triangle_top-1999-02-08-1999-03-11-1999-04-02"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_top"
+      ],
+      "selected_pattern_id": "600809:pure_neckline_bottom:1091-1266:1283"
+    },
+    {
+      "code": "600820",
+      "signal_date": "2022-05-10",
+      "pattern_ids": [
+        "600820:pure_neckline_bottom:5622-6715:6733",
+        "600820:e170d596a90cd052"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600820:pure_neckline_bottom:5622-6715:6733"
+    },
+    {
+      "code": "600821",
+      "signal_date": "2023-01-05",
+      "pattern_ids": [
+        "600821:pure_neckline_bottom:6655-6865:6900",
+        "600821:57f67d7db6bb5e10"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600821:pure_neckline_bottom:6655-6865:6900"
+    },
+    {
+      "code": "600824",
+      "signal_date": "2016-12-15",
+      "pattern_ids": [
+        "600824:pure_neckline_bottom:5284-5501:5505",
+        "600824:f14586e1201b84d6"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600824:pure_neckline_bottom:5284-5501:5505"
+    },
+    {
+      "code": "600834",
+      "signal_date": "2014-08-14",
+      "pattern_ids": [
+        "600834:pure_neckline_bottom:4172-4906:4932",
+        "600834:b58948d97d13b75f"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600834:pure_neckline_bottom:4172-4906:4932"
+    },
+    {
+      "code": "600843",
+      "signal_date": "2023-06-12",
+      "pattern_ids": [
+        "600843:pure_neckline_bottom:6666-6839:6898",
+        "600843:f9e923ebbefd0b2b"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600843:pure_neckline_bottom:6666-6839:6898"
+    },
+    {
+      "code": "600864",
+      "signal_date": "2023-05-15",
+      "pattern_ids": [
+        "600864:pure_neckline_bottom:6478-6693:6742",
+        "600864:0aa7ac727c91bedc"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600864:pure_neckline_bottom:6478-6693:6742"
+    },
+    {
+      "code": "600865",
+      "signal_date": "2020-06-01",
+      "pattern_ids": [
+        "600865:pure_neckline_bottom:5515-6078:6120",
+        "600865:4d9544d72f403cee"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600865:pure_neckline_bottom:5515-6078:6120"
+    },
+    {
+      "code": "600865",
+      "signal_date": "2021-05-21",
+      "pattern_ids": [
+        "600865:pure_neckline_bottom:6147-6349:6355",
+        "600865:412258fd14cb2e8a"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600865:pure_neckline_bottom:6147-6349:6355"
+    },
+    {
+      "code": "600871",
+      "signal_date": "2003-12-11",
+      "pattern_ids": [
+        "600871:pure_neckline_bottom:1775-2052:2087",
+        "600871:e7e06a6a7ce24a1a"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600871:pure_neckline_bottom:1775-2052:2087"
+    },
+    {
+      "code": "600871",
+      "signal_date": "2021-09-03",
+      "pattern_ids": [
+        "600871:pure_neckline_bottom:5637-6132:6173",
+        "600871:ebe4bbb0b5ac063b"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600871:pure_neckline_bottom:5637-6132:6173"
+    },
+    {
+      "code": "600871",
+      "signal_date": "2024-09-30",
+      "pattern_ids": [
+        "600871:pure_neckline_bottom:6181-6886:6916",
+        "600871:cf9767d9330e42a3"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600871:pure_neckline_bottom:6181-6886:6916"
+    },
+    {
+      "code": "600871",
+      "signal_date": "2025-10-21",
+      "pattern_ids": [
+        "600871:pure_neckline_bottom:6191-7152:7169",
+        "600871:55dc857840cbd7e1"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600871:pure_neckline_bottom:6191-7152:7169"
+    },
+    {
+      "code": "600889",
+      "signal_date": "2006-05-19",
+      "pattern_ids": [
+        "600889:pure_neckline_bottom:2298-2425:2445",
+        "600889:bccc3c4d32a9b670"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600889:pure_neckline_bottom:2298-2425:2445"
+    },
+    {
+      "code": "600889",
+      "signal_date": "2014-06-16",
+      "pattern_ids": [
+        "600889:pure_neckline_bottom:3737-4311:4337",
+        "600889:05257cb01c07c96a"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600889:pure_neckline_bottom:3737-4311:4337"
+    },
+    {
+      "code": "600965",
+      "signal_date": "2006-05-10",
+      "pattern_ids": [
+        "600965:pure_neckline_bottom:299-423:435",
+        "600965:b76e9c7eb57b199b"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600965:pure_neckline_bottom:299-423:435"
+    },
+    {
+      "code": "600969",
+      "signal_date": "2022-04-13",
+      "pattern_ids": [
+        "600969:pure_neckline_bottom:3247-4301:4328",
+        "600969:94ace7dbbf0dd633"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600969:pure_neckline_bottom:3247-4301:4328"
+    },
+    {
+      "code": "600969",
+      "signal_date": "2025-04-18",
+      "pattern_ids": [
+        "600969:pure_neckline_bottom:4844-5043:5059",
+        "600969:bb8f178db1bba784"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600969:pure_neckline_bottom:4844-5043:5059"
+    },
+    {
+      "code": "600983",
+      "signal_date": "2013-11-14",
+      "pattern_ids": [
+        "600983-1d-triangle_top-2013-09-26-2013-10-22-2013-11-13",
+        "600983-1d-bull_flag-2013-09-26-2013-10-31-2013-11-11"
+      ],
+      "pattern_types": [
+        "triangle_top",
+        "bull_flag"
+      ],
+      "selected_pattern_id": "600983-1d-triangle_top-2013-09-26-2013-10-22-2013-11-13"
+    },
+    {
+      "code": "600986",
+      "signal_date": "2006-04-11",
+      "pattern_ids": [
+        "600986:pure_neckline_bottom:213-431:451",
+        "600986:e05f1a5f8a5bdabe"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600986:pure_neckline_bottom:213-431:451"
+    },
+    {
+      "code": "600999",
+      "signal_date": "2013-12-05",
+      "pattern_ids": [
+        "600999:pure_neckline_bottom:777-922:974",
+        "600999:106711d8c75efa91"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "600999:pure_neckline_bottom:777-922:974"
+    },
+    {
+      "code": "601021",
+      "signal_date": "2019-03-06",
+      "pattern_ids": [
+        "601021:pure_neckline_bottom:296-920:979",
+        "601021:026b6dc58bbbe24a"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "601021:pure_neckline_bottom:296-920:979"
+    },
+    {
+      "code": "601113",
+      "signal_date": "2022-03-21",
+      "pattern_ids": [
+        "601113:pure_neckline_bottom:2363-2537:2551",
+        "601113:5894804946d79882"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "601113:pure_neckline_bottom:2363-2537:2551"
+    },
+    {
+      "code": "601113",
+      "signal_date": "2025-12-02",
+      "pattern_ids": [
+        "601113:pure_neckline_bottom:3262-3438:3448",
+        "601113:9648c96729050446"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "601113:pure_neckline_bottom:3262-3438:3448"
+    },
+    {
+      "code": "601139",
+      "signal_date": "2012-04-25",
+      "pattern_ids": [
+        "601139:pure_neckline_bottom:336-525:551",
+        "601139:a74b6ca2492c52c5"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "601139:pure_neckline_bottom:336-525:551"
+    },
+    {
+      "code": "601368",
+      "signal_date": "2022-02-10",
+      "pattern_ids": [
+        "601368:pure_neckline_bottom:720-1595:1614",
+        "601368:0042c26c48625d89"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "601368:pure_neckline_bottom:720-1595:1614"
+    },
+    {
+      "code": "601368",
+      "signal_date": "2025-10-29",
+      "pattern_ids": [
+        "601368:pure_neckline_bottom:1709-2472:2515",
+        "601368:98959082c133f499"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "601368:pure_neckline_bottom:1709-2472:2515"
+    },
+    {
+      "code": "601588",
+      "signal_date": "2021-12-21",
+      "pattern_ids": [
+        "601588:pure_neckline_bottom:3343-3612:3670",
+        "601588:a42eacdf28af449c"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "601588:pure_neckline_bottom:3343-3612:3670"
+    },
+    {
+      "code": "601628",
+      "signal_date": "2012-07-19",
+      "pattern_ids": [
+        "601628:pure_neckline_bottom:1048-1284:1336",
+        "601628:3005621529a8a578"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "601628:pure_neckline_bottom:1048-1284:1336"
+    },
+    {
+      "code": "601628",
+      "signal_date": "2017-10-30",
+      "pattern_ids": [
+        "601628:pure_neckline_bottom:2066-2548:2618",
+        "601628:b49fcfe09dc4eb21"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "601628:pure_neckline_bottom:2066-2548:2618"
+    },
+    {
+      "code": "601636",
+      "signal_date": "2014-02-28",
+      "pattern_ids": [
+        "601636:pure_neckline_bottom:202-565:603",
+        "601636:63daaf386c6fa6c0"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "601636:pure_neckline_bottom:202-565:603"
+    },
+    {
+      "code": "601827",
+      "signal_date": "2023-10-30",
+      "pattern_ids": [
+        "601827:pure_neckline_bottom:387-802:824",
+        "601827:support_spring:781:low-794:low"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "support_spring"
+      ],
+      "selected_pattern_id": "601827:pure_neckline_bottom:387-802:824"
+    },
+    {
+      "code": "603002",
+      "signal_date": "2017-11-24",
+      "pattern_ids": [
+        "603002:pure_neckline_bottom:850-1313:1329",
+        "603002:57ec0f0e44fa9dca"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "603002:pure_neckline_bottom:850-1313:1329"
+    },
+    {
+      "code": "603002",
+      "signal_date": "2023-07-14",
+      "pattern_ids": [
+        "603002:pure_neckline_bottom:2304-2620:2686",
+        "603002:f355519f291e4a7a"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "603002:pure_neckline_bottom:2304-2620:2686"
+    },
+    {
+      "code": "603015",
+      "signal_date": "2026-01-08",
+      "pattern_ids": [
+        "603015:pure_neckline_bottom:2441-2613:2630",
+        "603015:3fe891fc3cbd4ed8"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "603015:pure_neckline_bottom:2441-2613:2630"
+    },
+    {
+      "code": "603041",
+      "signal_date": "2025-07-18",
+      "pattern_ids": [
+        "603041:pure_neckline_bottom:1728-1987:2016",
+        "603041:19fa7571c3b4b67e"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "603041:pure_neckline_bottom:1728-1987:2016"
+    },
+    {
+      "code": "603099",
+      "signal_date": "2023-06-01",
+      "pattern_ids": [
+        "603099:pure_neckline_bottom:1737-2112:2133",
+        "603099:adb43e4d380ffc65"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "603099:pure_neckline_bottom:1737-2112:2133"
+    },
+    {
+      "code": "603102",
+      "signal_date": "2023-08-09",
+      "pattern_ids": [
+        "603102:pure_neckline_bottom:103-333:372",
+        "603102:dd50fb37b646f32f"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "603102:pure_neckline_bottom:103-333:372"
+    },
+    {
+      "code": "603102",
+      "signal_date": "2025-05-16",
+      "pattern_ids": [
+        "603102:pure_neckline_bottom:103-776:797",
+        "603102-1d-triangle_top-2025-03-07-2025-04-14-2025-05-15"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_top"
+      ],
+      "selected_pattern_id": "603102:pure_neckline_bottom:103-776:797"
+    },
+    {
+      "code": "603111",
+      "signal_date": "2020-02-07",
+      "pattern_ids": [
+        "603111:pure_neckline_bottom:931-1145:1151",
+        "603111:7a15a9ec111c1b98"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "603111:pure_neckline_bottom:931-1145:1151"
+    },
+    {
+      "code": "603277",
+      "signal_date": "2020-06-03",
+      "pattern_ids": [
+        "603277:pure_neckline_bottom:193-570:661",
+        "603277:1d19b5aa952bfb7d"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "603277:pure_neckline_bottom:193-570:661"
+    },
+    {
+      "code": "603289",
+      "signal_date": "2022-07-19",
+      "pattern_ids": [
+        "603289:pure_neckline_bottom:674-1132:1146",
+        "603289:b780dd011eaf0dbc"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "603289:pure_neckline_bottom:674-1132:1146"
+    },
+    {
+      "code": "603290",
+      "signal_date": "2026-05-13",
+      "pattern_ids": [
+        "603290:pure_neckline_bottom:1135-1455:1520",
+        "603290:c02c68fcd2b8ef60"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "603290:pure_neckline_bottom:1135-1455:1520"
+    },
+    {
+      "code": "603336",
+      "signal_date": "2023-08-07",
+      "pattern_ids": [
+        "603336:pure_neckline_bottom:1244-1579:1617",
+        "603336:1f04e22f596a2f2c"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "603336:pure_neckline_bottom:1244-1579:1617"
+    },
+    {
+      "code": "603366",
+      "signal_date": "2019-12-30",
+      "pattern_ids": [
+        "603366:pure_neckline_bottom:1477-1822:1853",
+        "603366:579d2e9715b568a3"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "603366:pure_neckline_bottom:1477-1822:1853"
+    },
+    {
+      "code": "603558",
+      "signal_date": "2021-06-30",
+      "pattern_ids": [
+        "603558:pure_neckline_bottom:1320-1444:1461",
+        "603558:support_spring:1377:low-1418:low"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "support_spring"
+      ],
+      "selected_pattern_id": "603558:pure_neckline_bottom:1320-1444:1461"
+    },
+    {
+      "code": "603606",
+      "signal_date": "2017-02-16",
+      "pattern_ids": [
+        "603606:pure_neckline_bottom:289-540:562",
+        "603606:a4aed52066523dea"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "603606:pure_neckline_bottom:289-540:562"
+    },
+    {
+      "code": "603630",
+      "signal_date": "2023-05-04",
+      "pattern_ids": [
+        "603630:pure_neckline_bottom:1185-1468:1493",
+        "603630:support_spring:1406:low-1427:low"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "support_spring"
+      ],
+      "selected_pattern_id": "603630:pure_neckline_bottom:1185-1468:1493"
+    },
+    {
+      "code": "603755",
+      "signal_date": "2022-12-05",
+      "pattern_ids": [
+        "603755:pure_neckline_bottom:605-777:792",
+        "603755:4e4eb012bb848722"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "603755:pure_neckline_bottom:605-777:792"
+    },
+    {
+      "code": "603801",
+      "signal_date": "2022-11-15",
+      "pattern_ids": [
+        "603801:pure_neckline_bottom:1102-1269:1307",
+        "603801:9f08f014c77bb9d0"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "603801:pure_neckline_bottom:1102-1269:1307"
+    },
+    {
+      "code": "603839",
+      "signal_date": "2024-11-18",
+      "pattern_ids": [
+        "603839:pure_neckline_bottom:1683-1828:1885",
+        "603839:9b3d0c74dd302e35"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "603839:pure_neckline_bottom:1683-1828:1885"
+    },
+    {
+      "code": "603848",
+      "signal_date": "2021-08-23",
+      "pattern_ids": [
+        "603848:pure_neckline_bottom:695-879:906",
+        "603848:f952ed85c86c50cf"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "603848:pure_neckline_bottom:695-879:906"
+    },
+    {
+      "code": "603880",
+      "signal_date": "2026-03-11",
+      "pattern_ids": [
+        "603880:pure_neckline_bottom:1847-1977:1987",
+        "603880:dbf87b377a5b2e56"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "603880:pure_neckline_bottom:1847-1977:1987"
+    },
+    {
+      "code": "603890",
+      "signal_date": "2020-02-24",
+      "pattern_ids": [
+        "603890:pure_neckline_bottom:142-515:532",
+        "603890:d08373fcce85b1ee"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "603890:pure_neckline_bottom:142-515:532"
+    },
+    {
+      "code": "603900",
+      "signal_date": "2022-03-07",
+      "pattern_ids": [
+        "603900:pure_neckline_bottom:598-1248:1282",
+        "603900:e6e609befa8e8603"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "603900:pure_neckline_bottom:598-1248:1282"
+    },
+    {
+      "code": "603919",
+      "signal_date": "2026-02-03",
+      "pattern_ids": [
+        "603919:pure_neckline_bottom:2081-2328:2383",
+        "603919:2f021272e1a45ec6"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "603919:pure_neckline_bottom:2081-2328:2383"
+    },
+    {
+      "code": "603936",
+      "signal_date": "2019-07-24",
+      "pattern_ids": [
+        "603936:pure_neckline_bottom:516-746:785",
+        "603936:5fb48455308d9ce5"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "603936:pure_neckline_bottom:516-746:785"
+    },
+    {
+      "code": "603936",
+      "signal_date": "2019-07-25",
+      "pattern_ids": [
+        "603936:pure_neckline_bottom:506-766:786",
+        "603936:df79a7365d167261"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "603936:pure_neckline_bottom:506-766:786"
+    },
+    {
+      "code": "603936",
+      "signal_date": "2021-08-09",
+      "pattern_ids": [
+        "603936:pure_neckline_bottom:925-1273:1282",
+        "603936:bf9cbb84e2d2bbfe"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "603936:pure_neckline_bottom:925-1273:1282"
+    },
+    {
+      "code": "605155",
+      "signal_date": "2024-01-17",
+      "pattern_ids": [
+        "605155:pure_neckline_bottom:124-701:739",
+        "605155:f583009447040d21"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "605155:pure_neckline_bottom:124-701:739"
+    },
+    {
+      "code": "605366",
+      "signal_date": "2026-02-06",
+      "pattern_ids": [
+        "605366:pure_neckline_bottom:1191-1325:1332",
+        "605366:1b824f9f0c0814b0"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "605366:pure_neckline_bottom:1191-1325:1332"
+    },
+    {
+      "code": "605368",
+      "signal_date": "2023-04-19",
+      "pattern_ids": [
+        "605368:pure_neckline_bottom:169-443:535",
+        "605368:4269da3b398080df"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "605368:pure_neckline_bottom:169-443:535"
+    },
+    {
+      "code": "688108",
+      "signal_date": "2023-04-28",
+      "pattern_ids": [
+        "688108:pure_neckline_bottom:441-840:850",
+        "688108:2b0c06c9ec2e69e1"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "688108:pure_neckline_bottom:441-840:850"
+    },
+    {
+      "code": "688182",
+      "signal_date": "2023-02-03",
+      "pattern_ids": [
+        "688182:pure_neckline_bottom:85-243:294",
+        "688182:57fc06739ed2daaa"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "688182:pure_neckline_bottom:85-243:294"
+    },
+    {
+      "code": "688358",
+      "signal_date": "2026-01-12",
+      "pattern_ids": [
+        "688358:pure_neckline_bottom:1262-1433:1481",
+        "688358:4a0e678acefd11f7"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "688358:pure_neckline_bottom:1262-1433:1481"
+    },
+    {
+      "code": "688361",
+      "signal_date": "2024-09-30",
+      "pattern_ids": [
+        "688361:pure_neckline_bottom:162-299:333",
+        "688361:1c6e1aa5f2e2be58"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "688361:pure_neckline_bottom:162-299:333"
+    },
+    {
+      "code": "688576",
+      "signal_date": "2026-01-21",
+      "pattern_ids": [
+        "688576:pure_neckline_bottom:73-627:638",
+        "688576:978899a96c84cc69"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "688576:pure_neckline_bottom:73-627:638"
+    },
+    {
+      "code": "688639",
+      "signal_date": "2026-01-13",
+      "pattern_ids": [
+        "688639:pure_neckline_bottom:849-1105:1146",
+        "688639:557ddafb9667632c"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "688639:pure_neckline_bottom:849-1105:1146"
+    },
+    {
+      "code": "688981",
+      "signal_date": "2024-09-27",
+      "pattern_ids": [
+        "688981:pure_neckline_bottom:671-994:1021",
+        "688981:support_spring:972:low-985:low"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "support_spring"
+      ],
+      "selected_pattern_id": "688981:pure_neckline_bottom:671-994:1021"
+    },
+    {
+      "code": "159778",
+      "signal_date": "2024-09-27",
+      "pattern_ids": [
+        "159778:pure_neckline_bottom:370-588:636",
+        "159778:support_spring:528:low-579:low-595:low"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "support_spring"
+      ],
+      "selected_pattern_id": "159778:pure_neckline_bottom:370-588:636"
+    },
+    {
+      "code": "510500",
+      "signal_date": "2020-02-20",
+      "pattern_ids": [
+        "510500:pure_neckline_bottom:654-1669:1684",
+        "510500:8fcde7876f38b7a6"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "510500:pure_neckline_bottom:654-1669:1684"
+    },
+    {
+      "code": "516060",
+      "signal_date": "2025-05-29",
+      "pattern_ids": [
+        "516060:pure_neckline_bottom:674-991:1029",
+        "516060:edf7b0981c348875"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_bottom"
+      ],
+      "selected_pattern_id": "516060:pure_neckline_bottom:674-991:1029"
+    },
+    {
+      "code": "516790",
+      "signal_date": "2023-01-13",
+      "pattern_ids": [
+        "516790:pure_neckline_bottom:2-315:338",
+        "516790-1d-triangle_top-2022-09-26-2022-10-20-2023-01-12"
+      ],
+      "pattern_types": [
+        "pure_neckline_bottom",
+        "triangle_top"
+      ],
+      "selected_pattern_id": "516790:pure_neckline_bottom:2-315:338"
+    }
+  ],
+  "input_snapshot_id": "caisen-full1000-20261207-v1",
+  "input_snapshot_manifest_sha256": "f12ad7f9c4f91ba42e00d421287c541696a09656f7d019663b05b744c8353488",
+  "variant_metadata": {
+    "production_v8": {
+      "run_id": "0ceb7dc06748414ea554368d016dd30e",
+      "engine_version": "caisen-joint-pattern-session-v11-flag-consolidation-invalidation",
+      "source_rule_version": "caisen-main-bottoms-v17-relative-neckline-height-100",
+      "recognition_rules": {
+        "neckline_selection_rule_version": "joint_structure_boundary_v4_relative_height",
+        "main_pattern_rule_version": "caisen-v27-relative-neckline-height",
+        "consumed_boundary_phase_rule": "same_structure_equivalent_frozen_neckline_v1",
+        "candidate_reversal_atr_multiple": 2.0,
+        "candidate_reversal_scope": "causal_pressure_point_confirmation_only",
+        "minimum_independent_neckline_groups": 2,
+        "breakout_close_buffer_previous_atr_multiple": 1.0,
+        "breakout_minimum_buffer_ticks": 2,
+        "recognition_experiment": null
+      },
+      "trading_rules": {
+        "initial_cash_per_symbol": 100000.0,
+        "lot_size": 100,
+        "stop_fraction": 0.08,
+        "target_fraction": null,
+        "target_method": "signal_pattern_first_measured_target",
+        "target_unlock_rule": "bull_flag_close_above_frozen_first_wave_high",
+        "commission": 0.0,
+        "slippage": 0.0,
+        "max_hold_sessions": null,
+        "end_of_period_close": true
+      },
+      "timings": {
+        "load_seconds": 80.41354690300028,
+        "recognition_seconds": 6536.478099600003,
+        "backtrader_seconds": 1022.8235019089999,
+        "total_seconds": 863.112158792,
+        "write_seconds": 1.820513042000016
+      }
+    },
+    "frozen_confirmation": {
+      "run_id": "f2e186c36dae4a27ab8aff681582e18b",
+      "engine_version": "caisen-joint-pattern-session-v11-flag-consolidation-invalidation",
+      "source_rule_version": "caisen-main-bottoms-v17-relative-neckline-height-100",
+      "recognition_rules": {
+        "neckline_selection_rule_version": "joint_structure_boundary_v4_relative_height",
+        "main_pattern_rule_version": "caisen-v27-relative-neckline-height",
+        "consumed_boundary_phase_rule": "same_structure_equivalent_frozen_neckline_v1",
+        "candidate_reversal_atr_multiple": 2.0,
+        "candidate_reversal_scope": "causal_pressure_point_confirmation_only",
+        "minimum_independent_neckline_groups": 2,
+        "breakout_close_buffer_previous_atr_multiple": 1.0,
+        "breakout_minimum_buffer_ticks": 2,
+        "recognition_experiment": null
+      },
+      "trading_rules": {
+        "initial_cash_per_symbol": 100000.0,
+        "lot_size": 100,
+        "stop_fraction": 0.08,
+        "target_fraction": null,
+        "target_method": "signal_pattern_first_measured_target",
+        "target_unlock_rule": "bull_flag_close_above_frozen_first_wave_high",
+        "commission": 0.0,
+        "slippage": 0.0,
+        "max_hold_sessions": null,
+        "end_of_period_close": true
+      },
+      "timings": {
+        "load_seconds": 11.305861657999484,
+        "recognition_seconds": 4548.45171832101,
+        "backtrader_seconds": 745.7638511279986,
+        "total_seconds": 552.2571601669999,
+        "write_seconds": 0.4237436249999291
+      }
+    },
+    "frozen_confirmation_flag": {
+      "run_id": "8194bc8c25bc4ab8b4decc3c4054467c",
+      "engine_version": "caisen-joint-pattern-session-v11-flag-consolidation-invalidation",
+      "source_rule_version": "caisen-main-bottoms-v17-relative-neckline-height-100",
+      "recognition_rules": {
+        "neckline_selection_rule_version": "joint_structure_boundary_v4_relative_height",
+        "main_pattern_rule_version": "caisen-v27-relative-neckline-height",
+        "consumed_boundary_phase_rule": "same_structure_equivalent_frozen_neckline_v1",
+        "candidate_reversal_atr_multiple": 2.0,
+        "candidate_reversal_scope": "causal_pressure_point_confirmation_only",
+        "minimum_independent_neckline_groups": 2,
+        "breakout_close_buffer_previous_atr_multiple": 1.0,
+        "breakout_minimum_buffer_ticks": 2,
+        "recognition_experiment": null
+      },
+      "trading_rules": {
+        "initial_cash_per_symbol": 100000.0,
+        "lot_size": 100,
+        "stop_fraction": 0.08,
+        "target_fraction": null,
+        "target_method": "signal_pattern_first_measured_target",
+        "target_unlock_rule": "bull_flag_close_above_frozen_first_wave_high",
+        "commission": 0.0,
+        "slippage": 0.0,
+        "max_hold_sessions": null,
+        "end_of_period_close": true
+      },
+      "timings": {
+        "load_seconds": 12.081727193999388,
+        "recognition_seconds": 4529.599922812984,
+        "backtrader_seconds": 735.3103852749985,
+        "total_seconds": 547.561604667,
+        "write_seconds": 0.39344145799998387
+      }
+    }
+  }
+}

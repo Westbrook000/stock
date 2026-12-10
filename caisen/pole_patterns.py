@@ -1437,12 +1437,11 @@ class PolePatternTracker:
         confirm_idx = int(confirmed_idx)
         confirm_date = session.date_strings[confirm_idx]
         close_val = float(breakout_close)
-        # The measured flag objective is available as soon as the frozen channel
-        # confirmation occurs; clearing the pole high remains reference context.
-        unlocked = True
         prior_high_cleared = close_val > float(pole.hi0_price)
-        first_target = float(channel.pullback_low + pole.pole_height)
-        targets = [first_target]
+        unlocked = prior_high_cleared
+        first_target = (float(channel.pullback_low + pole.pole_height)
+                        if unlocked else None)
+        targets = [first_target] if first_target is not None else []
         evidence = [
             {"code": "flag_geometry", "value": geometry},
             {
@@ -1459,7 +1458,7 @@ class PolePatternTracker:
                     "measured_target_locked": not unlocked,
                     "flag_breakout_stage": "prior_high_cleared" if prior_high_cleared else "channel_breakout",
                     "target": first_target,
-                    "target_unlocked_date": confirm_date,
+                    "target_unlocked_date": confirm_date if unlocked else None,
                     "prior_position_ratio": pole.prior_position_ratio,
                     "attempt_started_at": (confirmation_attempt.start_date
                                            if confirmation_attempt is not None else confirm_date),
@@ -1701,13 +1700,10 @@ class PolePatternTracker:
                 self.active_peaks.pop(hi0_idx, None)
                 continue
 
-            # The attempt's original channel is part of its evidence. Do not let
-            # a later fit or changing ATR rewrite that attempt while it waits.
-            if entry.get("confirmation_attempt") is not None:
-                continue
-
-            if elapsed >= self.flag_min_bars:
-                prev_channel: Optional[ParallelFlagChannel] = entry.get("channel")
+            # The first valid fit defines this flag's channel for its lifetime.
+            # New bars may establish an initial fit while none exists, but do
+            # not refit an already fitted channel.
+            if elapsed >= self.flag_min_bars and channel is None:
                 fitted = fit_parallel_flag_channel(
                     pole,
                     current_index,
@@ -1728,11 +1724,6 @@ class PolePatternTracker:
                 )
                 if fitted is not None:
                     entry["channel"] = fitted
-                elif prev_channel is not None:
-                    upper_prev = prev_channel.slope * current_index + prev_channel.upper_intercept
-                    # Keep the frozen channel only when bar `current_index` closed inside the breakout buffer zone.
-                    if close_curr <= upper_prev + 1e-12:
-                        entry["channel"] = None
 
         # 3. Register current bar as a new candidate peak if it is >= previous bar's high.
         if current_index >= self.pole_min_bars and math.isfinite(high_curr) and high_curr > 0.0:

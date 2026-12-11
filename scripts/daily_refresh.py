@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 SYSTEM_ROOT = Path(__file__).resolve().parents[1]
-REPO_ROOT = SYSTEM_ROOT.parent
+REPO_ROOT = SYSTEM_ROOT
 sys.path.insert(0, str(SYSTEM_ROOT))
 
 from caisen.data_refresh import refresh_one  # noqa: E402

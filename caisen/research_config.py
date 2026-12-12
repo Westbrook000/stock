@@ -93,6 +93,8 @@ class RecognitionExperimentConfig:
     bull_flag_v2_max_retrace: float = 0.50
     bull_flag_v2_max_channel_width_ratio: float = 0.35
     bull_flag_v2_max_wick_pierce_atr: float = 0.50
+    bull_flag_max_touch_fit: bool = False
+    bull_flag_refit_before_attempt: bool = False
     triangle_top_mode: bool = False
     triangle_top_rally_min_bars: int = 10
     triangle_top_rally_max_bars: int = 60
@@ -109,6 +111,7 @@ class RecognitionExperimentConfig:
     triangle_top_max_convergence: float = 0.75
     triangle_top_max_second_half_amp_ratio: float = 0.65
     triangle_top_max_wick_pierce_atr: float = 0.50
+    triangle_top_max_touch_fit: bool = False
 
     def __post_init__(self):
         if not self.experiment_id:
@@ -188,6 +191,14 @@ class RecognitionExperimentConfig:
             raise ValueError("pure_neckline_max_cumulative_rise must be >= 0.0")
         if float(self.bull_flag_min_impulse_ratio) < 0.0:
             raise ValueError("bull_flag_min_impulse_ratio must be >= 0.0")
+        if not isinstance(self.bull_flag_max_touch_fit, bool):
+            raise TypeError("bull_flag_max_touch_fit must be bool")
+        if not isinstance(self.bull_flag_refit_before_attempt, bool):
+            raise TypeError("bull_flag_refit_before_attempt must be bool")
+        if self.bull_flag_refit_before_attempt and not self.bull_flag_max_touch_fit:
+            raise ValueError("bull_flag_refit_before_attempt requires bull_flag_max_touch_fit")
+        if not isinstance(self.triangle_top_max_touch_fit, bool):
+            raise TypeError("triangle_top_max_touch_fit must be bool")
         if not isinstance(self.support_spring_mode, bool):
             raise TypeError("support_spring_mode must be bool")
         if self.support_spring_min_touches < 2:
@@ -273,7 +284,7 @@ class RecognitionExperimentConfig:
             raise ValueError("triangle_top_max_wick_pierce_atr must be >= 0.0")
 
     def _triangle_top_cache_tuple(self):
-        return (
+        result = (
             "triangle_top_mode",
             int(self.triangle_top_rally_min_bars),
             int(self.triangle_top_rally_max_bars),
@@ -291,9 +302,12 @@ class RecognitionExperimentConfig:
             float(self.triangle_top_max_second_half_amp_ratio),
             float(self.triangle_top_max_wick_pierce_atr),
         )
+        if self.triangle_top_max_touch_fit:
+            result += ("max_touch_rails_v1",)
+        return result
 
     def _bull_flag_v2_cache_tuple(self):
-        return (
+        result = (
             "bull_flag_v2_mode",
             "strict_prior_high_confirmation_v1",
             int(self.bull_flag_v2_pole_min_bars),
@@ -308,6 +322,13 @@ class RecognitionExperimentConfig:
             float(self.bull_flag_v2_max_channel_width_ratio),
             float(self.bull_flag_v2_max_wick_pierce_atr),
         )
+        if self.bull_flag_max_touch_fit or self.bull_flag_refit_before_attempt:
+            result += (
+                "max_touch_rails_v1",
+                bool(self.bull_flag_max_touch_fit),
+                bool(self.bull_flag_refit_before_attempt),
+            )
+        return result
 
     def cache_key(self):
         base = (
@@ -769,6 +790,70 @@ def production_default_recognition_config() -> RecognitionExperimentConfig:
     return pure_neckline_bottom_v8_pole_patterns_experiment()
 
 
+def pole_rails_main_experiment() -> RecognitionExperimentConfig:
+    """Full main portfolio with the existing flag and triangle rail rules."""
+    return replace(production_default_recognition_config(), experiment_id="pole_rails_main")
+
+
+def pole_rails_flag_fit_experiment() -> RecognitionExperimentConfig:
+    """Full portfolio with max-touch flag fitting and first-fit locking."""
+    return replace(
+        pole_rails_main_experiment(),
+        experiment_id="pole_rails_flag_fit",
+        bull_flag_max_touch_fit=True,
+    )
+
+
+def pole_rails_triangle_fit_experiment() -> RecognitionExperimentConfig:
+    """Full portfolio with anchored max-touch triangle fitting and main refitting."""
+    return replace(
+        pole_rails_main_experiment(),
+        experiment_id="pole_rails_triangle_fit",
+        triangle_top_max_touch_fit=True,
+    )
+
+
+def pole_rails_flag_refit_experiment() -> RecognitionExperimentConfig:
+    """Full portfolio with max-touch flag fitting and pre-attempt refitting."""
+    return replace(
+        pole_rails_flag_fit_experiment(),
+        experiment_id="pole_rails_flag_refit",
+        bull_flag_refit_before_attempt=True,
+    )
+
+
+def pole_rails_both_experiment() -> RecognitionExperimentConfig:
+    """Full portfolio with max-touch fitting for both shapes and flag refitting."""
+    return replace(
+        pole_rails_flag_refit_experiment(),
+        experiment_id="pole_rails_both",
+        triangle_top_max_touch_fit=True,
+    )
+
+
+def pole_pattern_experiment_for_shape(
+    config: RecognitionExperimentConfig,
+    pattern_type: str,
+) -> RecognitionExperimentConfig:
+    """Return the same research rules with only one pole pattern enabled."""
+    if not isinstance(config, RecognitionExperimentConfig):
+        raise TypeError("config must be RecognitionExperimentConfig")
+    if pattern_type not in {"bull_flag", "triangle_top"}:
+        raise ValueError(f"unsupported pole pattern: {pattern_type}")
+    feature_enabled = (
+        config.bull_flag_v2_mode if pattern_type == "bull_flag" else config.triangle_top_mode
+    )
+    if not feature_enabled:
+        raise ValueError(f"experiment {config.experiment_id} does not enable {pattern_type}")
+    return replace(
+        config,
+        experiment_id=f"{config.experiment_id}_{pattern_type}_only",
+        admission_types=frozenset({pattern_type}),
+        bull_flag_v2_mode=pattern_type == "bull_flag",
+        triangle_top_mode=pattern_type == "triangle_top",
+    )
+
+
 PRODUCTION_SCAN_PATTERN_TYPES = (
     "pure_neckline_bottom", "support_spring", "bull_flag", "triangle_bottom", "triangle_top",
 )
@@ -827,6 +912,16 @@ def resolve_named_experiment(name: Optional[str]) -> Optional[RecognitionExperim
         return v8_pole_patterns_only_experiment()
     if normalized in {"pure_neckline_bottom_v8_pole_patterns", "v8"}:
         return pure_neckline_bottom_v8_pole_patterns_experiment()
+    if normalized == "pole_rails_main":
+        return pole_rails_main_experiment()
+    if normalized == "pole_rails_flag_fit":
+        return pole_rails_flag_fit_experiment()
+    if normalized == "pole_rails_triangle_fit":
+        return pole_rails_triangle_fit_experiment()
+    if normalized == "pole_rails_flag_refit":
+        return pole_rails_flag_refit_experiment()
+    if normalized == "pole_rails_both":
+        return pole_rails_both_experiment()
     raise ValueError(f"unknown recognition experiment: {name}")
 
 
@@ -933,6 +1028,11 @@ def recognition_context_snapshot():
             "max_channel_width_ratio": float(config.bull_flag_v2_max_channel_width_ratio),
             "max_wick_pierce_atr": float(config.bull_flag_v2_max_wick_pierce_atr),
         }
+        if config.bull_flag_max_touch_fit or config.bull_flag_refit_before_attempt:
+            payload["bull_flag_v2_params"]["max_touch_fit"] = bool(config.bull_flag_max_touch_fit)
+            payload["bull_flag_v2_params"]["refit_before_attempt"] = bool(
+                config.bull_flag_refit_before_attempt
+            )
     if config.triangle_top_mode:
         payload["triangle_top_mode"] = True
         payload["triangle_top_params"] = {
@@ -952,6 +1052,8 @@ def recognition_context_snapshot():
             "max_second_half_amp_ratio": float(config.triangle_top_max_second_half_amp_ratio),
             "max_wick_pierce_atr": float(config.triangle_top_max_wick_pierce_atr),
         }
+        if config.triangle_top_max_touch_fit:
+            payload["triangle_top_params"]["max_touch_fit"] = True
     return {"recognition_experiment": payload}
 
 

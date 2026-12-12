@@ -27,6 +27,7 @@ from caisen.daily_research import (  # noqa: E402
 from caisen.market import discover_instruments  # noqa: E402
 from caisen.research_snapshot import default_snapshot_root  # noqa: E402
 from caisen.research_config import (  # noqa: E402
+    pole_pattern_experiment_for_shape,
     production_default_recognition_config,
     resolve_named_experiment,
 )
@@ -48,6 +49,8 @@ def main():
     parser.add_argument("--snapshot-reference", type=Path,
                         help="frozen v8/2ATR 3-account reference for 600108/159718/516630")
     parser.add_argument("--universe", type=Path, default=UNIVERSE_PATH)
+    parser.add_argument("--symbols-from", type=Path,
+                        help="optional universe JSON used to select a frozen snapshot subset")
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--snapshot-root", type=Path, help="directory containing the frozen research snapshot")
     source.add_argument("--live-data", action="store_true", help="read the current local CSVs for exploratory runs")
@@ -65,6 +68,8 @@ def main():
                         help="fail on any missing/invalid cache entry without running recognition")
     parser.add_argument("--experiment", default=None,
                         help="optional named recognition experiment profile (e.g. pure_neckline_bottom_v1)")
+    parser.add_argument("--shape-only", choices=("bull_flag", "triangle_top"),
+                        help="limit a pole-pattern experiment to one standalone shape")
     parser.add_argument("--neckline-max-annual-decline", type=float,
                         help="V8 research only: override the annual decline fraction (for example 0.15)")
     args = parser.parse_args()
@@ -101,6 +106,35 @@ def main():
         if args.experiment is None
         else resolve_named_experiment(args.experiment)
     )
+    symbols = None
+    if args.symbols_from is not None:
+        try:
+            symbol_universe = json.loads(args.symbols_from.read_text(encoding="utf-8"))
+            if not isinstance(symbol_universe, dict):
+                raise ValueError("expected an object with stocks and etfs lists")
+            for key in ("stocks", "etfs"):
+                values = symbol_universe.get(key)
+                if (not isinstance(values, list)
+                        or any(not isinstance(code, str) or len(code) != 6 or not code.isdigit()
+                               for code in values)
+                        or len(values) != len(set(values))):
+                    raise ValueError(f"{key} must be a unique list of six-digit symbols")
+            symbols = [
+                (kind, str(code))
+                for kind, key in (("stock", "stocks"), ("etf", "etfs"))
+                for code in symbol_universe[key]
+            ]
+        except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+            parser.error(f"invalid --symbols-from universe JSON: {exc}")
+    if args.shape_only is not None:
+        if recognition_config is None:
+            parser.error("--shape-only requires a named recognition experiment")
+        try:
+            recognition_config = pole_pattern_experiment_for_shape(
+                recognition_config, args.shape_only
+            )
+        except ValueError as exc:
+            parser.error(str(exc))
     if args.neckline_max_annual_decline is not None:
         limit = args.neckline_max_annual_decline
         if (not 0 <= limit <= 0.25 or recognition_config is None
@@ -116,7 +150,8 @@ def main():
                                  recognition_config=recognition_config,
                                  require_signal_cache=args.require_signal_cache,
                                  fallback_workers="auto", snapshot_root=(None if args.live_data else
-                                     args.snapshot_root or default_snapshot_root()))
+                                     args.snapshot_root or default_snapshot_root()),
+                                 symbols=symbols)
     print(json.dumps({"status": payload["status"], "summary": payload["summary"],
                       "artifacts": payload["artifacts"], "timings": payload["timings"],
                       "effective_configuration": {

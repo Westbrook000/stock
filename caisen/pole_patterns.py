@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from copy import deepcopy
 from dataclasses import dataclass
+from itertools import combinations
 import math
 from typing import Optional
 
@@ -19,6 +20,7 @@ from .structure_boundary import advance_confirmation_attempt, start_confirmation
 SOURCE_RULE_VERSION = str(MAIN_RULES.get("source_rule_version", "unknown"))
 _INV_PHI = (math.sqrt(5.0) - 1.0) / 2.0
 _INV_PHI2 = 1.0 - _INV_PHI
+_MAX_TOUCH_RAIL_CANDIDATES = 32
 
 
 @dataclass(frozen=True)
@@ -57,6 +59,10 @@ class ParallelFlagChannel:
     pullback_low_date: str
     retrace_ratio: float
     max_wick_pierce_atr: float
+    upper_touches: tuple[int, ...] = ()
+    lower_touches: tuple[int, ...] = ()
+    upper_touch_error: float = 0.0
+    lower_touch_error: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -83,6 +89,8 @@ class ConvergingTriangleTop:
     upper_touches: tuple[int, ...]
     lower_touches: tuple[int, ...]
     invalidation_low: float
+    upper_touch_error: float = 0.0
+    lower_touch_error: float = 0.0
 
 
 def compute_prior_position_ratio(
@@ -251,6 +259,193 @@ def check_dual_track_rail_coverage(
     return True, float(max_ratio)
 
 
+def _confirmed_rail_pivots(
+    start_idx: int,
+    end_idx: int,
+    high_arr: np.ndarray,
+    low_arr: np.ndarray,
+    *,
+    is_upper: bool,
+    required_anchor: Optional[int] = None,
+) -> list[int]:
+    pivots = [int(required_anchor)] if required_anchor is not None else []
+    for idx in range(int(start_idx), int(end_idx)):
+        if is_upper:
+            is_pivot = (
+                float(high_arr[idx]) >= float(high_arr[idx - 1]) - 1e-12
+                and float(high_arr[idx]) >= float(high_arr[idx + 1]) - 1e-12
+            )
+        else:
+            is_pivot = (
+                float(low_arr[idx]) <= float(low_arr[idx - 1]) + 1e-12
+                and float(low_arr[idx]) <= float(low_arr[idx + 1]) + 1e-12
+            )
+        if is_pivot and idx not in pivots:
+            pivots.append(idx)
+    return sorted(pivots)
+
+
+def _score_fixed_rail_touches(
+    slope: float,
+    intercept: float,
+    pivots: list[int],
+    body_arr: np.ndarray,
+    extreme_arr: np.ndarray,
+    atr_arr: np.ndarray,
+    *,
+    is_upper: bool,
+    tick_size: float,
+) -> tuple[int, ...]:
+    """Return every causally confirmed pivot contact in its ATR contact corridor."""
+    min_buf = 2.0 * max(float(tick_size), 1e-6)
+    hits: list[int] = []
+    for idx in pivots:
+        atr_val = float(atr_arr[idx]) if idx < len(atr_arr) else 0.0
+        tolerance = max(min_buf, 0.5 * atr_val) if math.isfinite(atr_val) and atr_val > 0 else min_buf
+        body = float(body_arr[idx])
+        extreme = float(extreme_arr[idx])
+        value = float(slope) * idx + float(intercept)
+        if is_upper:
+            lo = max(body, extreme - tolerance)
+            hi = extreme
+        else:
+            lo = extreme
+            hi = min(body, extreme + tolerance)
+        if lo - 1e-12 <= value <= hi + 1e-12:
+            hits.append(int(idx))
+
+    if not hits:
+        return ()
+    # Keep every eligible contact here. Spacing and departure are pair-dependent
+    # and must be solved together after the other rail has fixed channel width.
+    return tuple(hits)
+
+
+def _rail_touch_error(
+    slope: float,
+    intercept: float,
+    touches: tuple[int, ...],
+    extremes: np.ndarray,
+    atr_arr: np.ndarray,
+    tick_size: float,
+) -> float:
+    errors = _rail_touch_errors_by_index(slope, intercept, touches, extremes, atr_arr, tick_size)
+    return float(np.mean(list(errors.values()))) if errors else math.inf
+
+
+def _rail_touch_errors_by_index(
+    slope: float,
+    intercept: float,
+    touches: tuple[int, ...] | list[int],
+    extremes: np.ndarray,
+    atr_arr: np.ndarray,
+    tick_size: float,
+) -> dict[int, float]:
+    min_buf = 2.0 * max(float(tick_size), 1e-6)
+    errors = {}
+    for idx in touches:
+        atr_val = float(atr_arr[idx]) if idx < len(atr_arr) else 0.0
+        tolerance = max(min_buf, 0.5 * atr_val) if math.isfinite(atr_val) and atr_val > 0 else min_buf
+        errors[int(idx)] = ((float(slope) * idx + float(intercept) - float(extremes[idx])) / tolerance) ** 2
+    return errors
+
+
+def _rail_touches_have_departure(
+    touches: tuple[int, ...],
+    upper_slope: float,
+    upper_intercept: float,
+    lower_slope: float,
+    lower_intercept: float,
+    high_arr: np.ndarray,
+    low_arr: np.ndarray,
+    *,
+    is_upper: bool,
+    min_departure_ratio: float,
+    touch_gap_bars: int,
+) -> bool:
+    selected = _best_independent_touch_sequence(
+        touches,
+        upper_slope,
+        upper_intercept,
+        lower_slope,
+        lower_intercept,
+        high_arr,
+        low_arr,
+        is_upper=is_upper,
+        min_departure_ratio=min_departure_ratio,
+        touch_gap_bars=touch_gap_bars,
+        required_first=touches[0] if is_upper and touches else None,
+    )
+    return selected == tuple(touches)
+
+
+def _best_independent_touch_sequence(
+    touches: tuple[int, ...] | list[int],
+    upper_slope: float,
+    upper_intercept: float,
+    lower_slope: float,
+    lower_intercept: float,
+    high_arr: np.ndarray,
+    low_arr: np.ndarray,
+    *,
+    is_upper: bool,
+    min_departure_ratio: float,
+    touch_gap_bars: int,
+    required_first: Optional[int] = None,
+    per_touch_errors: Optional[dict[int, float]] = None,
+) -> tuple[int, ...]:
+    """Choose the largest valid touch subset, then minimize its normalized touch error."""
+    indices = sorted(set(int(index) for index in touches))
+    errors = per_touch_errors or {}
+
+    def _path_rank(path: tuple[int, ...]):
+        return (-len(path), sum(float(errors.get(index, 0.0)) for index in path), path)
+
+    if required_first is not None:
+        if required_first not in indices:
+            return ()
+        indices = [index for index in indices if index >= required_first]
+        paths: dict[int, tuple[int, ...]] = {int(required_first): (int(required_first),)}
+    else:
+        paths = {index: (index,) for index in indices}
+
+    def _edge_is_valid(left: int, right: int) -> bool:
+        if right - left < int(touch_gap_bars):
+            return False
+        width_left = (upper_slope - lower_slope) * left + upper_intercept - lower_intercept
+        width_right = (upper_slope - lower_slope) * right + upper_intercept - lower_intercept
+        local_width = 0.5 * (width_left + width_right)
+        if local_width <= 0.0:
+            return False
+        if is_upper:
+            departure = min(
+                upper_slope * left + upper_intercept,
+                upper_slope * right + upper_intercept,
+            ) - float(np.min(low_arr[left + 1 : right]))
+        else:
+            departure = float(np.max(high_arr[left + 1 : right])) - max(
+                lower_slope * left + lower_intercept,
+                lower_slope * right + lower_intercept,
+            )
+        return departure >= float(min_departure_ratio) * local_width - 1e-12
+
+    for right in indices:
+        if right == required_first:
+            continue
+        best_path = paths.get(right)
+        for left in indices:
+            if left >= right or left not in paths or not _edge_is_valid(left, right):
+                continue
+            candidate = paths[left] + (right,)
+            if best_path is None or _path_rank(candidate) < _path_rank(best_path):
+                best_path = candidate
+        if best_path is not None:
+            paths[right] = best_path
+    if not paths:
+        return ()
+    return min(paths.values(), key=_path_rank)
+
+
 def fit_parallel_flag_channel(
     pole: PriorThrust,
     frozen_idx: int,
@@ -392,6 +587,450 @@ def fit_parallel_flag_channel(
         retrace_ratio=float(retrace_ratio),
         max_wick_pierce_atr=float(max(upper_pierce, lower_pierce)),
     )
+
+
+def _parallel_lower_touch_candidates(
+    slope: float,
+    upper_intercept: float,
+    pivot_indices: list[int],
+    low_arr: np.ndarray,
+    body_bot_arr: np.ndarray,
+    corridor_lo: np.ndarray,
+    corridor_hi: np.ndarray,
+    tolerances: np.ndarray,
+    coverage_ceil: np.ndarray,
+    high_arr: np.ndarray,
+    upper_touch_indices: tuple[int, ...],
+    *,
+    cov_start: int,
+    cov_end: int,
+    min_touches: int,
+    touch_gap_bars: int,
+    min_departure_ratio: float,
+    max_candidates: int = _MAX_TOUCH_RAIL_CANDIDATES,
+) -> list[tuple[float, tuple[int, ...], float]]:
+    """Find intercepts with the most independent lower touches at a fixed parallel slope."""
+    if len(pivot_indices) < min_touches or cov_end < cov_start:
+        return []
+    cov_xs = np.arange(cov_start, cov_end + 1, dtype=float)
+    cov_bounds = coverage_ceil[cov_start : cov_end + 1] - float(slope) * cov_xs
+    if not np.all(np.isfinite(cov_bounds)):
+        return []
+    intercept_max = float(np.min(cov_bounds))
+
+    intervals: list[tuple[int, float, float]] = []
+    for idx in pivot_indices:
+        lo = float(corridor_lo[idx]) - float(slope) * float(idx)
+        hi = min(
+            float(corridor_hi[idx]) - float(slope) * float(idx),
+            intercept_max,
+        )
+        if math.isfinite(lo) and math.isfinite(hi) and lo <= hi + 1e-12:
+            intervals.append((int(idx), lo, hi))
+    if len(intervals) < min_touches:
+        return []
+
+    breakpoints = {value for _, lo, hi in intervals for value in (lo, hi)}
+    ratio = float(min_departure_ratio)
+    for left, right in combinations(upper_touch_indices, 2):
+        if right - left < int(touch_gap_bars):
+            continue
+        departure = min(
+            float(slope) * left + float(upper_intercept),
+            float(slope) * right + float(upper_intercept),
+        ) - float(np.min(low_arr[left + 1 : right]))
+        breakpoints.add(float(upper_intercept) - departure / ratio if ratio > 0.0 else intercept_max)
+    if ratio < 1.0:
+        for left, right in combinations(pivot_indices, 2):
+            if right - left < int(touch_gap_bars):
+                continue
+            departure_without_intercept = float(np.max(high_arr[left + 1 : right])) - max(
+                float(slope) * left, float(slope) * right
+            )
+            breakpoints.add(
+                (departure_without_intercept - ratio * float(upper_intercept)) / (1.0 - ratio)
+            )
+    low_bound = min(lo for _, lo, _ in intervals)
+    breakpoints = sorted(
+        value for value in breakpoints
+        if math.isfinite(value) and low_bound - 1e-12 <= value <= intercept_max + 1e-12
+    )
+    if not breakpoints:
+        return []
+
+    def _independent_touches(intercept: float) -> tuple[int, ...]:
+        hits = [idx for idx, lo, hi in intervals if lo - 1e-12 <= intercept <= hi + 1e-12]
+        return _best_independent_touch_sequence(
+            hits,
+            slope,
+            upper_intercept,
+            slope,
+            intercept,
+            high_arr,
+            low_arr,
+            is_upper=False,
+            min_departure_ratio=min_departure_ratio,
+            touch_gap_bars=touch_gap_bars,
+            per_touch_errors={
+                idx: ((float(slope) * idx + intercept - float(low_arr[idx]))
+                      / max(float(tolerances[idx]), 1e-12)) ** 2
+                for idx in hits
+            },
+        )
+
+    def _error(intercept: float, touches: tuple[int, ...]) -> float:
+        errors = []
+        for idx in touches:
+            tol = max(float(tolerances[idx]), 1e-12)
+            errors.append(((float(slope) * idx + intercept - float(low_arr[idx])) / tol) ** 2)
+        return float(np.mean(errors)) if errors else math.inf
+
+    candidates: set[float] = set(breakpoints)
+    for left, right in zip(breakpoints, breakpoints[1:]):
+        if right - left <= 1e-12:
+            continue
+        middle = 0.5 * (left + right)
+        touches = _independent_touches(middle)
+        if len(touches) < min_touches:
+            continue
+        weights = [1.0 / max(float(tolerances[idx]), 1e-12) ** 2 for idx in touches]
+        targets = [float(low_arr[idx]) - float(slope) * idx for idx in touches]
+        optimum = sum(w * target for w, target in zip(weights, targets)) / sum(weights)
+        candidates.add(min(max(optimum, left), right))
+        candidates.add(middle)
+
+    best_by_intercept: dict[float, tuple[tuple[int, ...], float]] = {}
+    for intercept in candidates:
+        touches = _independent_touches(intercept)
+        if len(touches) < min_touches:
+            continue
+        error = _error(intercept, touches)
+        best_by_intercept[float(intercept)] = (touches, error)
+    ordered = sorted(
+        ((intercept, touches, error) for intercept, (touches, error) in best_by_intercept.items()),
+        key=lambda item: (-len(item[1]), item[2], item[1], item[0]),
+    )
+    return ordered[:max(0, int(max_candidates))]
+
+
+def fit_parallel_flag_channel_max_touch(
+    pole: PriorThrust,
+    frozen_idx: int,
+    body_top_arr: np.ndarray,
+    body_bot_arr: np.ndarray,
+    high_arr: np.ndarray,
+    low_arr: np.ndarray,
+    close_arr: np.ndarray,
+    atr_arr: np.ndarray,
+    date_strings: list[str],
+    *,
+    tick_size: float,
+    flag_min_bars: int = 5,
+    flag_max_bars: int = 20,
+    min_retrace: float = 0.12,
+    max_retrace: float = 0.50,
+    max_channel_width_ratio: float = 0.35,
+    max_wick_pierce_atr: float = 0.50,
+    min_touches: int = 2,
+    touch_gap_bars: int = 4,
+    min_departure_ratio: float = 0.35,
+) -> Optional[ParallelFlagChannel]:
+    """Fit one common descending slope, fixing the Flagpole peak as an upper touch."""
+    hi0_idx = int(pole.hi0_idx)
+    flag_bars = int(frozen_idx) - hi0_idx
+    if flag_bars < int(flag_min_bars) or flag_bars > int(flag_max_bars) or flag_bars > pole.pole_bars:
+        return None
+    if frozen_idx >= len(low_arr) or pole.pole_height <= 0.0:
+        return None
+
+    pb_start = hi0_idx + 1
+    pb_end = int(frozen_idx)
+    pb_highs = high_arr[pb_start : pb_end + 1]
+    pb_closes = close_arr[pb_start : pb_end + 1]
+    pb_lows = low_arr[pb_start : pb_end + 1]
+    if not (
+        np.all(np.isfinite(pb_highs))
+        and np.all(np.isfinite(pb_lows))
+        and np.all(np.isfinite(pb_closes))
+    ):
+        return None
+    if float(np.max(pb_highs)) > pole.hi0_price + 1e-12 or float(np.max(pb_closes)) > pole.hi0_price + 1e-12:
+        return None
+
+    rel_min = int(np.argmin(pb_lows))
+    pullback_low_idx = pb_start + rel_min
+    pullback_low = float(pb_lows[rel_min])
+    retrace_ratio = (pole.hi0_price - pullback_low) / pole.pole_height
+    if retrace_ratio < float(min_retrace) - 1e-12 or retrace_ratio > float(max_retrace) + 1e-12:
+        return None
+
+    xs_u = np.arange(hi0_idx, pb_end + 1, dtype=float)
+    xs_l = np.arange(pb_start, pb_end + 1, dtype=float)
+    bt = body_top_arr[hi0_idx : pb_end + 1]
+    bb = body_bot_arr[pb_start : pb_end + 1]
+    if not (np.all(np.isfinite(bt)) and np.all(np.isfinite(bb))):
+        return None
+
+    n_len = pb_end + 1
+    min_buf = 2.0 * max(float(tick_size), 1e-6)
+    safe_atr = np.where(np.isfinite(atr_arr[:n_len]) & (atr_arr[:n_len] > 0.0), atr_arr[:n_len], 0.0)
+    tolerances = np.maximum(min_buf, 0.5 * safe_atr)
+    wick_caps = np.maximum(min_buf, float(max_wick_pierce_atr) * safe_atr)
+    upper_contact_lo = np.maximum(body_top_arr[:n_len], high_arr[:n_len] - tolerances)
+    upper_contact_hi = high_arr[:n_len]
+    lower_contact_lo = low_arr[:n_len]
+    lower_contact_hi = np.minimum(body_bot_arr[:n_len], low_arr[:n_len] + tolerances)
+    upper_coverage_floor = np.maximum(body_top_arr[:n_len], high_arr[:n_len] - wick_caps)
+    lower_coverage_ceil = np.minimum(body_bot_arr[:n_len], low_arr[:n_len] + wick_caps)
+
+    upper_pivots = _confirmed_rail_pivots(
+        hi0_idx + 1, pb_end, high_arr, low_arr, is_upper=True, required_anchor=hi0_idx
+    )
+    lower_pivots = _confirmed_rail_pivots(
+        pb_start, pb_end, high_arr, low_arr, is_upper=False
+    )
+
+    upper_candidates = _enumerate_rail_touch_candidates(
+        upper_pivots,
+        high_arr,
+        body_top_arr,
+        upper_contact_lo,
+        upper_contact_hi,
+        tolerances,
+        is_upper=True,
+        min_touches=int(min_touches),
+        touch_gap_bars=int(touch_gap_bars),
+        alpha_min=1e-6,
+        alpha_max=1.0 - 1e-9,
+        tick_size=tick_size,
+        cov_start=hi0_idx,
+        cov_end=pb_end,
+        bar_bounds=upper_coverage_floor,
+        max_results=_MAX_TOUCH_RAIL_CANDIDATES,
+        required_touch_indices=frozenset({hi0_idx}),
+        seed_corridor_endpoints=True,
+        rank_actual_touches=True,
+    )
+    if not upper_candidates or len(lower_pivots) < int(min_touches):
+        return None
+
+    best: Optional[tuple[tuple[float, float, float, float], ParallelFlagChannel]] = None
+    for upper_line, upper_candidate_touches in upper_candidates:
+        slope = float(upper_line["slope"])
+        if slope >= -1e-12:
+            continue
+        if -slope * float(flag_bars) < max(float(tick_size), 0.01 * pole.pole_height) - 1e-12:
+            continue
+        upper_intercept = float(upper_line["intercept"])
+        upper_at_start = slope * hi0_idx + upper_intercept
+        if upper_at_start <= 0.0:
+            continue
+
+        upper_ok, upper_pierce = check_dual_track_rail_coverage(
+            body_top_arr,
+            high_arr,
+            atr_arr,
+            slope,
+            upper_intercept,
+            hi0_idx,
+            pb_end,
+            is_upper=True,
+            tick_size=tick_size,
+            max_wick_pierce_atr=max_wick_pierce_atr,
+            wick_start_idx=pb_start,
+        )
+        if not upper_ok:
+            continue
+
+        lower_candidates = _parallel_lower_touch_candidates(
+            slope,
+            upper_intercept,
+            lower_pivots,
+            low_arr,
+            body_bot_arr,
+            lower_contact_lo,
+            lower_contact_hi,
+            tolerances,
+            lower_coverage_ceil,
+            high_arr,
+            upper_candidate_touches,
+            cov_start=pb_start,
+            cov_end=pb_end,
+            min_touches=int(min_touches),
+            touch_gap_bars=int(touch_gap_bars),
+            min_departure_ratio=float(min_departure_ratio),
+            max_candidates=_MAX_TOUCH_RAIL_CANDIDATES,
+        )
+        for lower_intercept, lower_touches, lower_error in lower_candidates:
+            upper_touches = _best_independent_touch_sequence(
+                upper_candidate_touches, slope, upper_intercept, slope, lower_intercept,
+                high_arr, low_arr, is_upper=True,
+                min_departure_ratio=min_departure_ratio,
+                touch_gap_bars=touch_gap_bars,
+                required_first=hi0_idx,
+                per_touch_errors={
+                    idx: ((slope * idx + upper_intercept - float(high_arr[idx]))
+                          / max(float(tolerances[idx]), 1e-12)) ** 2
+                    for idx in upper_candidate_touches
+                },
+            )
+            if len(upper_touches) < int(min_touches):
+                continue
+            upper_error = float(np.mean([
+                ((slope * idx + upper_intercept - float(high_arr[idx]))
+                 / max(float(tolerances[idx]), 1e-12)) ** 2
+                for idx in upper_touches
+            ]))
+            width = upper_intercept - lower_intercept
+            width_ratio = width / pole.pole_height
+            if width <= 0.0 or width_ratio > float(max_channel_width_ratio) + 1e-12:
+                continue
+
+            lower_ok, lower_pierce = check_dual_track_rail_coverage(
+                body_bot_arr,
+                low_arr,
+                atr_arr,
+                slope,
+                lower_intercept,
+                pb_start,
+                pb_end,
+                is_upper=False,
+                tick_size=tick_size,
+                max_wick_pierce_atr=max_wick_pierce_atr,
+                wick_start_idx=pb_start,
+            )
+            if not lower_ok:
+                continue
+
+            channel = ParallelFlagChannel(
+                frozen_idx=int(frozen_idx),
+                frozen_date=date_strings[frozen_idx],
+                flag_bars=int(flag_bars),
+                slope=slope,
+                upper_intercept=upper_intercept,
+                lower_intercept=float(lower_intercept),
+                width=float(width),
+                width_ratio=float(width_ratio),
+                pullback_low=float(pullback_low),
+                pullback_low_idx=int(pullback_low_idx),
+                pullback_low_date=date_strings[pullback_low_idx],
+                retrace_ratio=float(retrace_ratio),
+                max_wick_pierce_atr=float(max(upper_pierce, lower_pierce)),
+                upper_touches=tuple(int(x) for x in upper_touches),
+                lower_touches=tuple(int(x) for x in lower_touches),
+                upper_touch_error=upper_error,
+                lower_touch_error=float(lower_error),
+            )
+            rank = (
+                -float(len(upper_touches)),
+                upper_error,
+                -float(len(lower_touches)),
+                float(lower_error),
+            )
+            if best is None or rank < best[0]:
+                best = (rank, channel)
+    return best[1] if best is not None else None
+
+
+def _parallel_flag_rank_on_window(
+    channel: ParallelFlagChannel,
+    pole: PriorThrust,
+    frozen_idx: int,
+    body_top_arr: np.ndarray,
+    body_bot_arr: np.ndarray,
+    high_arr: np.ndarray,
+    low_arr: np.ndarray,
+    close_arr: np.ndarray,
+    atr_arr: np.ndarray,
+    *,
+    tick_size: float,
+    flag_min_bars: int,
+    flag_max_bars: int,
+    min_retrace: float,
+    max_retrace: float,
+    max_channel_width_ratio: float,
+    max_wick_pierce_atr: float,
+    touch_gap_bars: int,
+    min_departure_ratio: float,
+) -> Optional[tuple[float, float, float, float]]:
+    """Re-score an existing pair on today's complete window for strict refit comparisons."""
+    hi0_idx = int(pole.hi0_idx)
+    pb_start = hi0_idx + 1
+    pb_end = int(frozen_idx)
+    flag_bars = pb_end - hi0_idx
+    if flag_bars < flag_min_bars or flag_bars > flag_max_bars or flag_bars > pole.pole_bars:
+        return None
+    pb_highs = high_arr[pb_start : pb_end + 1]
+    pb_closes = close_arr[pb_start : pb_end + 1]
+    pb_lows = low_arr[pb_start : pb_end + 1]
+    if not (len(pb_lows) and np.all(np.isfinite(pb_highs)) and np.all(np.isfinite(pb_lows))
+            and np.all(np.isfinite(pb_closes))):
+        return None
+    if float(np.max(pb_highs)) > pole.hi0_price + 1e-12 or float(np.max(pb_closes)) > pole.hi0_price + 1e-12:
+        return None
+    pullback_low = float(np.min(pb_lows))
+    retrace = (pole.hi0_price - pullback_low) / pole.pole_height
+    if retrace < min_retrace - 1e-12 or retrace > max_retrace + 1e-12:
+        return None
+    width = float(channel.upper_intercept - channel.lower_intercept)
+    if width <= 0.0 or width / pole.pole_height > max_channel_width_ratio + 1e-12:
+        return None
+    if channel.slope >= -1e-12 or -channel.slope * flag_bars < max(tick_size, 0.01 * pole.pole_height) - 1e-12:
+        return None
+
+    upper_ok, _ = check_dual_track_rail_coverage(
+        body_top_arr, high_arr, atr_arr, channel.slope, channel.upper_intercept,
+        hi0_idx, pb_end, is_upper=True, tick_size=tick_size,
+        max_wick_pierce_atr=max_wick_pierce_atr, wick_start_idx=pb_start,
+    )
+    lower_ok, _ = check_dual_track_rail_coverage(
+        body_bot_arr, low_arr, atr_arr, channel.slope, channel.lower_intercept,
+        pb_start, pb_end, is_upper=False, tick_size=tick_size,
+        max_wick_pierce_atr=max_wick_pierce_atr, wick_start_idx=pb_start,
+    )
+    if not upper_ok or not lower_ok:
+        return None
+
+    upper_pivots = _confirmed_rail_pivots(
+        hi0_idx + 1, pb_end, high_arr, low_arr, is_upper=True, required_anchor=hi0_idx
+    )
+    lower_pivots = _confirmed_rail_pivots(
+        pb_start, pb_end, high_arr, low_arr, is_upper=False
+    )
+    upper_hits = _score_fixed_rail_touches(
+        channel.slope, channel.upper_intercept, upper_pivots, body_top_arr, high_arr, atr_arr,
+        is_upper=True, tick_size=tick_size,
+    )
+    lower_hits = _score_fixed_rail_touches(
+        channel.slope, channel.lower_intercept, lower_pivots, body_bot_arr, low_arr, atr_arr,
+        is_upper=False, tick_size=tick_size,
+    )
+    upper_touches = _best_independent_touch_sequence(
+        upper_hits, channel.slope, channel.upper_intercept, channel.slope,
+        channel.lower_intercept, high_arr, low_arr, is_upper=True,
+        min_departure_ratio=min_departure_ratio, touch_gap_bars=touch_gap_bars,
+        required_first=hi0_idx,
+        per_touch_errors=_rail_touch_errors_by_index(
+            channel.slope, channel.upper_intercept, upper_hits, high_arr, atr_arr, tick_size
+        ),
+    )
+    lower_touches = _best_independent_touch_sequence(
+        lower_hits, channel.slope, channel.upper_intercept, channel.slope,
+        channel.lower_intercept, high_arr, low_arr, is_upper=False,
+        min_departure_ratio=min_departure_ratio, touch_gap_bars=touch_gap_bars,
+        per_touch_errors=_rail_touch_errors_by_index(
+            channel.slope, channel.lower_intercept, lower_hits, low_arr, atr_arr, tick_size
+        ),
+    )
+    if len(upper_touches) < 2 or len(lower_touches) < 2:
+        return None
+    upper_error = _rail_touch_error(
+        channel.slope, channel.upper_intercept, upper_touches, high_arr, atr_arr, tick_size
+    )
+    lower_error = _rail_touch_error(
+        channel.slope, channel.lower_intercept, lower_touches, low_arr, atr_arr, tick_size
+    )
+    return (-float(len(upper_touches)), upper_error, -float(len(lower_touches)), lower_error)
 
 
 def _solve_low_tip_polygon_qp(
@@ -618,7 +1257,10 @@ def _enumerate_rail_touch_candidates(
     cov_start: int,
     cov_end: int,
     bar_bounds: np.ndarray,
-    max_results: int = 4,
+    max_results: Optional[int] = 4,
+    required_touch_indices: frozenset[int] = frozenset(),
+    seed_corridor_endpoints: bool = False,
+    rank_actual_touches: bool = False,
 ) -> list[tuple[dict[str, float], tuple[int, ...]]]:
     """Find top-ranked Max-Touch feasible rails over candidate local extreme indices."""
     m = len(pivot_indices)
@@ -641,12 +1283,20 @@ def _enumerate_rail_touch_candidates(
             sub_x = p_arr[l_pos : r_pos + 1]
             sub_lo = p_lo[l_pos : r_pos + 1]
             sub_hi = p_hi[l_pos : r_pos + 1]
-            probe_pairs = [
-                (float(p_ext[l_pos]), float(p_ext[r_pos])),
-                (float(p_bod[l_pos]), float(p_bod[r_pos])),
-                (float(p_ext[l_pos]), float(p_bod[r_pos])),
-                (float(p_bod[l_pos]), float(p_ext[r_pos])),
-            ]
+            if seed_corridor_endpoints:
+                probe_pairs = [
+                    (float(p_lo[l_pos]), float(p_lo[r_pos])),
+                    (float(p_hi[l_pos]), float(p_hi[r_pos])),
+                    (float(p_lo[l_pos]), float(p_hi[r_pos])),
+                    (float(p_hi[l_pos]), float(p_lo[r_pos])),
+                ]
+            else:
+                probe_pairs = [
+                    (float(p_ext[l_pos]), float(p_ext[r_pos])),
+                    (float(p_bod[l_pos]), float(p_bod[r_pos])),
+                    (float(p_ext[l_pos]), float(p_bod[r_pos])),
+                    (float(p_bod[l_pos]), float(p_ext[r_pos])),
+                ]
             for lv, rv in probe_pairs:
                 if lv <= 0.0 or rv <= 0.0:
                     continue
@@ -659,13 +1309,18 @@ def _enumerate_rail_touch_candidates(
                 hits = np.flatnonzero((line_vals >= sub_lo - 1e-9) & (line_vals <= sub_hi + 1e-9))
                 if len(hits) < min_touches:
                     continue
-                kept: list[int] = []
-                for h_off in hits:
-                    px = pivot_indices[l_pos + int(h_off)]
-                    if not kept or px - kept[-1] >= touch_gap_bars:
-                        kept.append(px)
-                if len(kept) >= min_touches:
+                if rank_actual_touches:
+                    # Defer spacing and departure to the pair-aware selector.
+                    # Removing close contacts here can discard a valid later pair.
+                    sig = tuple(pivot_indices[l_pos + int(h_off)] for h_off in hits)
+                else:
+                    kept: list[int] = []
+                    for h_off in hits:
+                        px = pivot_indices[l_pos + int(h_off)]
+                        if not kept or px - kept[-1] >= touch_gap_bars:
+                            kept.append(px)
                     sig = tuple(kept)
+                if len(sig) >= min_touches:
                     if sig not in discovered:
                         discovered[sig] = (-len(sig), -(sig[-1] - sig[0]))
 
@@ -673,11 +1328,19 @@ def _enumerate_rail_touch_candidates(
         discovered.keys(),
         key=lambda s: (-len(s), -(s[-1] - s[0]), -s[-1], s[0]),
     )
+    if rank_actual_touches and max_results is not None:
+        if required_touch_indices:
+            ordered_sigs = [
+                sig for sig in ordered_sigs if required_touch_indices.issubset(sig)
+            ]
+        ordered_sigs = ordered_sigs[:max_results]
     feasible_supersets: list[frozenset[int]] = []
     results: list[tuple[dict[str, float], tuple[int, ...]]] = []
     for sig in ordered_sigs:
+        if not required_touch_indices.issubset(sig):
+            continue
         sig_set = frozenset(sig)
-        if any(sig_set < sup for sup in feasible_supersets):
+        if not rank_actual_touches and any(sig_set < sup for sup in feasible_supersets):
             continue
         xs = list(sig)
         targets = [float(extremes[x]) for x in xs]
@@ -700,10 +1363,36 @@ def _enumerate_rail_touch_candidates(
         )
         if line is None:
             continue
-        feasible_supersets.append(sig_set)
-        results.append((line, sig))
-        if len(results) >= max_results:
+        if not rank_actual_touches:
+            feasible_supersets.append(sig_set)
+        if rank_actual_touches:
+            actual_touches = tuple(
+                idx for idx in pivot_indices
+                if float(corridor_lo[idx]) - 1e-9
+                <= float(_at(line, idx))
+                <= float(corridor_hi[idx]) + 1e-9
+            )
+            if not required_touch_indices.issubset(actual_touches):
+                continue
+            if len(actual_touches) < int(min_touches):
+                continue
+            results.append((line, actual_touches))
+        else:
+            results.append((line, sig))
+        if not rank_actual_touches and max_results is not None and len(results) >= max_results:
             break
+    if rank_actual_touches:
+        def _normalized_error(item):
+            line, touches = item
+            errors = []
+            for idx in touches:
+                tol = max(float(tols[idx]), 1e-12)
+                errors.append(((float(_at(line, idx)) - float(extremes[idx])) / tol) ** 2)
+            return (len(errors), float(np.mean(errors)) if errors else math.inf, touches)
+
+        results.sort(key=lambda item: (-_normalized_error(item)[0], _normalized_error(item)[1], item[1]))
+        if max_results is not None:
+            results = results[:max_results]
     return results
 
 
@@ -728,6 +1417,8 @@ def fit_converging_triangle(
     max_convergence: float = 0.75,
     max_second_half_amp_ratio: float = 0.65,
     max_wick_pierce_atr: float = 0.50,
+    require_high_anchor: bool = False,
+    max_touch_ranked: bool = False,
 ) -> Optional[ConvergingTriangleTop]:
     """Fit dual-QP converging upper/lower rails over `[hi0_idx, frozen_idx]` after a Prior Rally."""
     hi0_idx = rally.hi0_idx
@@ -769,31 +1460,34 @@ def fit_converging_triangle(
     wick_caps = np.maximum(min_buf, float(max_wick_pierce_atr) * safe_atr)
     bar_floor = np.maximum(body_top_arr[:n_len], high_arr[:n_len] - wick_caps)
     bar_ceil = np.minimum(body_bot_arr[:n_len], low_arr[:n_len] + wick_caps)
-    upper_corridor_hi = high_arr[:n_len] + tols
-    lower_corridor_lo = np.maximum(1e-6, low_arr[:n_len] - tols)
+    contact_floor = np.maximum(body_top_arr[:n_len], high_arr[:n_len] - tols)
+    contact_ceil = np.minimum(body_bot_arr[:n_len], low_arr[:n_len] + tols)
+    upper_corridor_hi = (
+        high_arr[:n_len]
+        if require_high_anchor
+        else high_arr[:n_len] + tols
+    )
+    upper_corridor_lo = contact_floor if require_high_anchor else bar_floor
+    lower_corridor_lo = (
+        low_arr[:n_len]
+        if require_high_anchor
+        else np.maximum(1e-6, low_arr[:n_len] - tols)
+    )
+    lower_corridor_hi = contact_ceil if require_high_anchor else bar_ceil
 
-    # Candidate confirmed 3-bar local high pivots in [hi0_idx, frozen_idx - 1]
-    # and confirmed 3-bar local low pivots in [hi0_idx + 1, frozen_idx - 1] (100% causal at frozen_idx).
-    upper_pivots: list[int] = [hi0_idx]
-    for j in range(hi0_idx + 1, frozen_idx):
-        if (
-            float(high_arr[j]) >= float(high_arr[j - 1]) - 1e-12
-            and float(high_arr[j]) >= float(high_arr[j + 1]) - 1e-12
-        ):
-            upper_pivots.append(j)
-    lower_pivots: list[int] = []
-    for j in range(hi0_idx + 1, frozen_idx):
-        if (
-            float(low_arr[j]) <= float(low_arr[j - 1]) + 1e-12
-            and float(low_arr[j]) <= float(low_arr[j + 1]) + 1e-12
-        ):
-            lower_pivots.append(j)
+    # Pivots require one completed right-hand bar; the original Prior Rally high is always an upper touch.
+    upper_pivots = _confirmed_rail_pivots(
+        hi0_idx + 1, frozen_idx, high_arr, low_arr, is_upper=True, required_anchor=hi0_idx
+    )
+    lower_pivots = _confirmed_rail_pivots(
+        hi0_idx + 1, frozen_idx, high_arr, low_arr, is_upper=False
+    )
 
     upper_cands = _enumerate_rail_touch_candidates(
         upper_pivots,
         high_arr,
         body_top_arr,
-        bar_floor,
+        upper_corridor_lo,
         upper_corridor_hi,
         tols,
         is_upper=True,
@@ -805,6 +1499,10 @@ def fit_converging_triangle(
         cov_start=hi0_idx,
         cov_end=frozen_idx,
         bar_bounds=bar_floor,
+        max_results=_MAX_TOUCH_RAIL_CANDIDATES if max_touch_ranked else 4,
+        required_touch_indices=frozenset({hi0_idx}) if require_high_anchor else frozenset(),
+        seed_corridor_endpoints=require_high_anchor,
+        rank_actual_touches=max_touch_ranked,
     )
     if not upper_cands:
         return None
@@ -814,7 +1512,7 @@ def fit_converging_triangle(
         low_arr,
         body_bot_arr,
         lower_corridor_lo,
-        bar_ceil,
+        lower_corridor_hi,
         tols,
         is_upper=False,
         min_touches=int(min_touches),
@@ -825,37 +1523,23 @@ def fit_converging_triangle(
         cov_start=hi0_idx + 1,
         cov_end=frozen_idx,
         bar_bounds=bar_ceil,
+        max_results=_MAX_TOUCH_RAIL_CANDIDATES if max_touch_ranked else 4,
+        seed_corridor_endpoints=require_high_anchor,
+        rank_actual_touches=max_touch_ranked,
     )
     if not lower_cands:
         return None
 
-    def _touches_have_departure(
-        touches: tuple[int, ...],
-        upper_line: dict[str, float],
-        lower_line: dict[str, float],
-        *,
-        is_upper: bool,
-    ) -> bool:
-        for k in range(len(touches) - 1):
-            a, b = touches[k], touches[k + 1]
-            if b - a < int(touch_gap_bars):
-                return False
-            h_a = float(_at(upper_line, a)) - float(_at(lower_line, a))
-            h_b = float(_at(upper_line, b)) - float(_at(lower_line, b))
-            local_height = 0.5 * (h_a + h_b)
-            if local_height <= 0.0:
-                return False
-            if is_upper:
-                between_low = float(np.min(low_arr[a + 1 : b]))
-                departure = min(float(_at(upper_line, a)), float(_at(upper_line, b))) - between_low
-            else:
-                between_high = float(np.max(high_arr[a + 1 : b]))
-                departure = between_high - max(float(_at(lower_line, a)), float(_at(lower_line, b)))
-            if departure < float(min_departure_ratio) * local_height - 1e-12:
-                return False
-        return True
+    best_ranked: Optional[tuple[tuple[float, float, float, float], ConvergingTriangleTop]] = None
 
-    for upper_line, u_touches in upper_cands:
+    def _touch_error(line: dict[str, float], touches: tuple[int, ...], extremes: np.ndarray) -> float:
+        errors = []
+        for touch_idx in touches:
+            tolerance = max(float(tols[touch_idx]), 1e-12)
+            errors.append(((float(_at(line, touch_idx)) - float(extremes[touch_idx])) / tolerance) ** 2)
+        return float(np.mean(errors)) if errors else math.inf
+
+    for upper_line, upper_candidate_touches in upper_cands:
         k_u = float(upper_line["slope"])
         if k_u > 1e-12:
             continue
@@ -884,7 +1568,7 @@ def fit_converging_triangle(
         if not upper_ok:
             continue
 
-        for lower_line, l_touches in lower_cands:
+        for lower_line, lower_candidate_touches in lower_cands:
             k_l = float(lower_line["slope"])
             if k_l <= 0.0 or k_u >= k_l:
                 continue
@@ -921,12 +1605,53 @@ def fit_converging_triangle(
             if not lower_ok:
                 continue
 
-            if not _touches_have_departure(u_touches, upper_line, lower_line, is_upper=True):
-                continue
-            if not _touches_have_departure(l_touches, upper_line, lower_line, is_upper=False):
-                continue
+            if max_touch_ranked:
+                u_touches = _best_independent_touch_sequence(
+                    upper_candidate_touches, upper_line["slope"], upper_line["intercept"],
+                    lower_line["slope"], lower_line["intercept"], high_arr, low_arr,
+                    is_upper=True, min_departure_ratio=min_departure_ratio,
+                    touch_gap_bars=touch_gap_bars,
+                    required_first=hi0_idx if require_high_anchor else None,
+                    per_touch_errors={
+                        idx: ((float(_at(upper_line, idx)) - float(high_arr[idx]))
+                              / max(float(tols[idx]), 1e-12)) ** 2
+                        for idx in upper_candidate_touches
+                    },
+                )
+                l_touches = _best_independent_touch_sequence(
+                    lower_candidate_touches, upper_line["slope"], upper_line["intercept"],
+                    lower_line["slope"], lower_line["intercept"], high_arr, low_arr,
+                    is_upper=False, min_departure_ratio=min_departure_ratio,
+                    touch_gap_bars=touch_gap_bars,
+                    per_touch_errors={
+                        idx: ((float(_at(lower_line, idx)) - float(low_arr[idx]))
+                              / max(float(tols[idx]), 1e-12)) ** 2
+                        for idx in lower_candidate_touches
+                    },
+                )
+                if len(u_touches) < int(min_touches) or len(l_touches) < int(min_touches):
+                    continue
+            else:
+                u_touches = upper_candidate_touches
+                l_touches = lower_candidate_touches
+                if not _rail_touches_have_departure(
+                    u_touches, float(upper_line["slope"]), float(upper_line["intercept"]),
+                    float(lower_line["slope"]), float(lower_line["intercept"]),
+                    high_arr, low_arr, is_upper=True, min_departure_ratio=min_departure_ratio,
+                    touch_gap_bars=touch_gap_bars,
+                ):
+                    continue
+                if not _rail_touches_have_departure(
+                    l_touches, float(upper_line["slope"]), float(upper_line["intercept"]),
+                    float(lower_line["slope"]), float(lower_line["intercept"]),
+                    high_arr, low_arr, is_upper=False, min_departure_ratio=min_departure_ratio,
+                    touch_gap_bars=touch_gap_bars,
+                ):
+                    continue
 
-            return ConvergingTriangleTop(
+            upper_touch_error = _touch_error(upper_line, u_touches, high_arr)
+            lower_touch_error = _touch_error(lower_line, l_touches, low_arr)
+            candidate = ConvergingTriangleTop(
                 start_idx=int(hi0_idx),
                 start_date=date_strings[hi0_idx],
                 frozen_idx=int(frozen_idx),
@@ -947,8 +1672,136 @@ def fit_converging_triangle(
                 upper_touches=tuple(int(x) for x in u_touches),
                 lower_touches=tuple(int(x) for x in l_touches),
                 invalidation_low=float(np.min(win_lows[1:])),
+                upper_touch_error=upper_touch_error,
+                lower_touch_error=lower_touch_error,
             )
-    return None
+            if not max_touch_ranked:
+                return candidate
+            rank = (
+                -float(len(u_touches)),
+                upper_touch_error,
+                -float(len(l_touches)),
+                lower_touch_error,
+            )
+            if best_ranked is None or rank < best_ranked[0]:
+                best_ranked = (rank, candidate)
+    return best_ranked[1] if best_ranked is not None else None
+
+
+def _triangle_rank_on_window(
+    tri: ConvergingTriangleTop,
+    rally: PriorThrust,
+    frozen_idx: int,
+    body_top_arr: np.ndarray,
+    body_bot_arr: np.ndarray,
+    high_arr: np.ndarray,
+    low_arr: np.ndarray,
+    atr_arr: np.ndarray,
+    *,
+    tick_size: float,
+    min_bars: int,
+    max_bars: int,
+    touch_gap_bars: int,
+    min_departure_ratio: float,
+    max_upper_decline: float,
+    max_convergence: float,
+    max_second_half_amp_ratio: float,
+    max_wick_pierce_atr: float,
+) -> Optional[tuple[float, float, float, float]]:
+    """Re-evaluate an existing wedge against today's same completed-bar window."""
+    start_idx = int(rally.hi0_idx)
+    end_idx = int(frozen_idx)
+    wedge_bars = end_idx - start_idx
+    if wedge_bars < min_bars or wedge_bars > max_bars or end_idx >= len(low_arr):
+        return None
+    win_high = high_arr[start_idx : end_idx + 1]
+    win_low = low_arr[start_idx : end_idx + 1]
+    if not (np.all(np.isfinite(win_high)) and np.all(np.isfinite(win_low))):
+        return None
+    ranges = win_high[1:] - win_low[1:]
+    half_n = len(ranges) // 2
+    if half_n < 2:
+        return None
+    mean_first = float(np.mean(ranges[:half_n]))
+    mean_second = float(np.mean(ranges[half_n:]))
+    if mean_first <= 0.0 or mean_second / mean_first > max_second_half_amp_ratio + 1e-12:
+        return None
+
+    min_buf = 2.0 * max(float(tick_size), 1e-6)
+    upper_start = tri.upper_slope * start_idx + tri.upper_intercept
+    upper_end = tri.upper_slope * end_idx + tri.upper_intercept
+    lower_start = tri.lower_slope * start_idx + tri.lower_intercept
+    lower_end = tri.lower_slope * end_idx + tri.lower_intercept
+    if upper_start <= 0.0 or lower_start <= 0.0 or upper_start <= lower_start or upper_end <= lower_end:
+        return None
+    upper_decline = (upper_start - upper_end) / upper_start
+    if tri.upper_slope > 1e-12 or upper_decline > max_upper_decline + 1e-12:
+        return None
+    if tri.lower_slope <= 0.0 or tri.upper_slope >= tri.lower_slope:
+        return None
+    gap_start = upper_start - lower_start
+    gap_end = upper_end - lower_end
+    if gap_start <= 0.0 or gap_end <= 0.0:
+        return None
+    delta_gap = gap_start - gap_end
+    lower_rise = lower_end - lower_start
+    if lower_rise < max(min_buf, 0.20 * delta_gap) - 1e-12:
+        return None
+    if 1.0 - gap_end / gap_start > max_convergence + 1e-12:
+        return None
+
+    upper_ok, _ = check_dual_track_rail_coverage(
+        body_top_arr, high_arr, atr_arr, tri.upper_slope, tri.upper_intercept,
+        start_idx, end_idx, is_upper=True, tick_size=tick_size,
+        max_wick_pierce_atr=max_wick_pierce_atr, wick_start_idx=start_idx,
+    )
+    lower_ok, _ = check_dual_track_rail_coverage(
+        body_bot_arr, low_arr, atr_arr, tri.lower_slope, tri.lower_intercept,
+        start_idx + 1, end_idx, is_upper=False, tick_size=tick_size,
+        max_wick_pierce_atr=max_wick_pierce_atr, wick_start_idx=start_idx + 1,
+    )
+    if not upper_ok or not lower_ok:
+        return None
+    upper_pivots = _confirmed_rail_pivots(
+        start_idx + 1, end_idx, high_arr, low_arr, is_upper=True, required_anchor=start_idx
+    )
+    lower_pivots = _confirmed_rail_pivots(
+        start_idx + 1, end_idx, high_arr, low_arr, is_upper=False
+    )
+    upper_hits = _score_fixed_rail_touches(
+        tri.upper_slope, tri.upper_intercept, upper_pivots, body_top_arr, high_arr, atr_arr,
+        is_upper=True, tick_size=tick_size,
+    )
+    lower_hits = _score_fixed_rail_touches(
+        tri.lower_slope, tri.lower_intercept, lower_pivots, body_bot_arr, low_arr, atr_arr,
+        is_upper=False, tick_size=tick_size,
+    )
+    upper_touches = _best_independent_touch_sequence(
+        upper_hits, tri.upper_slope, tri.upper_intercept, tri.lower_slope,
+        tri.lower_intercept, high_arr, low_arr, is_upper=True,
+        min_departure_ratio=min_departure_ratio, touch_gap_bars=touch_gap_bars,
+        required_first=start_idx,
+        per_touch_errors=_rail_touch_errors_by_index(
+            tri.upper_slope, tri.upper_intercept, upper_hits, high_arr, atr_arr, tick_size
+        ),
+    )
+    lower_touches = _best_independent_touch_sequence(
+        lower_hits, tri.upper_slope, tri.upper_intercept, tri.lower_slope,
+        tri.lower_intercept, high_arr, low_arr, is_upper=False,
+        min_departure_ratio=min_departure_ratio, touch_gap_bars=touch_gap_bars,
+        per_touch_errors=_rail_touch_errors_by_index(
+            tri.lower_slope, tri.lower_intercept, lower_hits, low_arr, atr_arr, tick_size
+        ),
+    )
+    if len(upper_touches) < 2 or len(lower_touches) < 2:
+        return None
+    upper_error = _rail_touch_error(
+        tri.upper_slope, tri.upper_intercept, upper_touches, high_arr, atr_arr, tick_size
+    )
+    lower_error = _rail_touch_error(
+        tri.lower_slope, tri.lower_intercept, lower_touches, low_arr, atr_arr, tick_size
+    )
+    return (-float(len(upper_touches)), upper_error, -float(len(lower_touches)), lower_error)
 
 
 class PolePatternTracker:
@@ -984,6 +1837,8 @@ class PolePatternTracker:
         self.max_retrace = float(getattr(config, "bull_flag_v2_max_retrace", 0.50))
         self.max_channel_width_ratio = float(getattr(config, "bull_flag_v2_max_channel_width_ratio", 0.35))
         self.max_wick_pierce_atr = float(getattr(config, "bull_flag_v2_max_wick_pierce_atr", 0.50))
+        self.flag_max_touch_fit = bool(getattr(config, "bull_flag_max_touch_fit", False))
+        self.flag_refit_before_attempt = bool(getattr(config, "bull_flag_refit_before_attempt", False))
 
         self.triangle_top_mode = bool(getattr(config, "triangle_top_mode", False))
         self.tri_rally_min_bars = int(getattr(config, "triangle_top_rally_min_bars", 10))
@@ -1001,6 +1856,7 @@ class PolePatternTracker:
         self.tri_max_convergence = float(getattr(config, "triangle_top_max_convergence", 0.75))
         self.tri_max_second_half_amp_ratio = float(getattr(config, "triangle_top_max_second_half_amp_ratio", 0.65))
         self.tri_max_wick_pierce_atr = float(getattr(config, "triangle_top_max_wick_pierce_atr", 0.50))
+        self.tri_max_touch_fit = bool(getattr(config, "triangle_top_max_touch_fit", False))
 
         self.close_abs_diff_prefix: list[float] = []
         self.body_top_values: list[float] = []
@@ -1189,7 +2045,7 @@ class PolePatternTracker:
             for _, p_date, p_price, p_kind in pivot_entries
         ]
         geometry = {
-            "version": "v8",
+            "version": "max_touch_v1" if self.tri_max_touch_fit else "v8",
             "known_at": tri.frozen_date,
             "rally_lo0_index": int(rally.lo0_idx + offset),
             "rally_lo0_date": rally.lo0_date,
@@ -1214,6 +2070,21 @@ class PolePatternTracker:
             "max_wick_pierce_atr": float(tri.max_wick_pierce_atr),
             "anchors": anchors,
         }
+        if self.tri_max_touch_fit:
+            geometry["rail_touch_errors"] = {
+                "upper_normalized_mse": float(tri.upper_touch_error),
+                "lower_normalized_mse": float(tri.lower_touch_error),
+            }
+            geometry["rail_search"] = {
+                "strategy": "confirmed_pivot_pair_endpoint_probes_with_qp_refinement",
+                "seed_probes_per_pivot_pair": 4,
+                "candidate_signature_limit_per_rail": _MAX_TOUCH_RAIL_CANDIDATES,
+                "maximum_candidate_pairs": _MAX_TOUCH_RAIL_CANDIDATES ** 2,
+                "coverage_cut_round_limit": 6,
+                "global_optimum_guaranteed": False,
+                "known_limit": "Endpoint probes and bounded signatures can miss feasible rails.",
+                "anchor_index": int(rally.hi0_idx + offset),
+            }
 
         pattern_id = f"{self.code}-{self.timeframe}-triangle_top-{rally.lo0_date}-{rally.hi0_date}-{tri.frozen_date}"
         data_version = session.provenance.get("data_version", "unknown")
@@ -1369,7 +2240,7 @@ class PolePatternTracker:
         key_points["pullback_low"] = float(channel.pullback_low)
 
         geometry = {
-            "version": "v2",
+            "version": "max_touch_v1" if self.flag_max_touch_fit else "v2",
             "impulse": float(pole.pole_height),
             "correction_ratio": float(channel.retrace_ratio),
             "known_at": channel.frozen_date,
@@ -1394,6 +2265,25 @@ class PolePatternTracker:
             "lower_rail": lower_line,
             "anchors": anchors,
         }
+        if self.flag_max_touch_fit:
+            geometry["rail_touch_fit"] = {
+                "upper_touches": [int(x + offset) for x in channel.upper_touches],
+                "lower_touches": [int(x + offset) for x in channel.lower_touches],
+                "upper_normalized_mse": float(channel.upper_touch_error),
+                "lower_normalized_mse": float(channel.lower_touch_error),
+                "parallel": True,
+                "refit_before_attempt": bool(self.flag_refit_before_attempt),
+            }
+            geometry["rail_search"] = {
+                "strategy": "fixed_anchor_pair_endpoint_probes_plus_departure_breakpoint_search",
+                "seed_probes_per_pivot_pair": 4,
+                "candidate_signature_limit_per_rail": _MAX_TOUCH_RAIL_CANDIDATES,
+                "maximum_candidate_pairs": _MAX_TOUCH_RAIL_CANDIDATES ** 2,
+                "coverage_cut_round_limit": 6,
+                "global_optimum_guaranteed": False,
+                "known_limit": "Endpoint probes and bounded signatures can miss feasible rails.",
+                "anchor_index": int(pole.hi0_idx + offset),
+            }
 
         pattern_id = f"{self.code}-{self.timeframe}-bull_flag-{pole.lo0_date}-{pole.hi0_date}-{channel.frozen_date}"
         data_version = session.provenance.get("data_version", "unknown")
@@ -1703,30 +2593,81 @@ class PolePatternTracker:
                 self.active_peaks.pop(hi0_idx, None)
                 continue
 
-            # The first valid fit defines this flag's channel for its lifetime.
-            # New bars may establish an initial fit while none exists, but do
-            # not refit an already fitted channel.
-            if elapsed >= self.flag_min_bars and channel is None:
-                fitted = fit_parallel_flag_channel(
-                    pole,
-                    current_index,
-                    body_top_arr,
-                    body_bot_arr,
-                    high_arr,
-                    low_arr,
-                    close_arr,
-                    atr_arr,
-                    date_strings,
-                    tick_size=self.tick_size,
-                    flag_min_bars=self.flag_min_bars,
-                    flag_max_bars=self.flag_max_bars,
-                    min_retrace=self.min_retrace,
-                    max_retrace=self.max_retrace,
-                    max_channel_width_ratio=self.max_channel_width_ratio,
-                    max_wick_pierce_atr=self.max_wick_pierce_atr,
-                )
+            pending_attempt = entry.get("confirmation_attempt")
+            attempt_waiting = pending_attempt is not None and pending_attempt.state == "waiting"
+            should_fit = channel is None or (self.flag_refit_before_attempt and not attempt_waiting)
+            if elapsed >= self.flag_min_bars and should_fit and not attempt_waiting:
+                if self.flag_max_touch_fit:
+                    fitted = fit_parallel_flag_channel_max_touch(
+                        pole,
+                        current_index,
+                        body_top_arr,
+                        body_bot_arr,
+                        high_arr,
+                        low_arr,
+                        close_arr,
+                        atr_arr,
+                        date_strings,
+                        tick_size=self.tick_size,
+                        flag_min_bars=self.flag_min_bars,
+                        flag_max_bars=self.flag_max_bars,
+                        min_retrace=self.min_retrace,
+                        max_retrace=self.max_retrace,
+                        max_channel_width_ratio=self.max_channel_width_ratio,
+                        max_wick_pierce_atr=self.max_wick_pierce_atr,
+                        min_touches=2,
+                        touch_gap_bars=4,
+                        min_departure_ratio=0.35,
+                    )
+                else:
+                    fitted = fit_parallel_flag_channel(
+                        pole,
+                        current_index,
+                        body_top_arr,
+                        body_bot_arr,
+                        high_arr,
+                        low_arr,
+                        close_arr,
+                        atr_arr,
+                        date_strings,
+                        tick_size=self.tick_size,
+                        flag_min_bars=self.flag_min_bars,
+                        flag_max_bars=self.flag_max_bars,
+                        min_retrace=self.min_retrace,
+                        max_retrace=self.max_retrace,
+                        max_channel_width_ratio=self.max_channel_width_ratio,
+                        max_wick_pierce_atr=self.max_wick_pierce_atr,
+                    )
                 if fitted is not None:
-                    entry["channel"] = fitted
+                    if channel is None:
+                        entry["channel"] = fitted
+                    elif self.flag_refit_before_attempt:
+                        old_rank = _parallel_flag_rank_on_window(
+                            channel,
+                            pole,
+                            current_index,
+                            body_top_arr,
+                            body_bot_arr,
+                            high_arr,
+                            low_arr,
+                            close_arr,
+                            atr_arr,
+                            tick_size=self.tick_size,
+                            flag_min_bars=self.flag_min_bars,
+                            flag_max_bars=self.flag_max_bars,
+                            min_retrace=self.min_retrace,
+                            max_retrace=self.max_retrace,
+                            max_channel_width_ratio=self.max_channel_width_ratio,
+                            max_wick_pierce_atr=self.max_wick_pierce_atr,
+                            touch_gap_bars=4,
+                            min_departure_ratio=0.35,
+                        )
+                        new_rank = (
+                            -len(fitted.upper_touches), fitted.upper_touch_error,
+                            -len(fitted.lower_touches), fitted.lower_touch_error,
+                        )
+                        if old_rank is None or new_rank < old_rank:
+                            entry["channel"] = fitted
 
         # 3. Register current bar as a new candidate peak if it is >= previous bar's high.
         if current_index >= self.pole_min_bars and math.isfinite(high_curr) and high_curr > 0.0:
@@ -1852,8 +2793,10 @@ class PolePatternTracker:
                         entry["last_attempt_events"] = list(attempt.events)
                         entry["attempt_events"] = list(attempt.events)
                         entry["confirmation_attempt"] = None
+                        entry["attempt_failed_at"] = int(current_index)
                         attempt = None
-                if attempt is None and current_index > tri.frozen_idx and usable_atr:
+                if (attempt is None and current_index > tri.frozen_idx and usable_atr
+                        and entry.get("attempt_failed_at") != current_index):
                     previous_upper = float(_at(upper_local, current_index - 1))
                     is_fresh_close_cross = float(close_arr[current_index - 1]) <= previous_upper and close_curr > upper_at_curr
                     if (is_fresh_close_cross
@@ -2005,9 +2948,62 @@ class PolePatternTracker:
                     max_convergence=self.tri_max_convergence,
                     max_second_half_amp_ratio=self.tri_max_second_half_amp_ratio,
                     max_wick_pierce_atr=self.tri_max_wick_pierce_atr,
+                    require_high_anchor=self.tri_max_touch_fit,
+                    max_touch_ranked=self.tri_max_touch_fit,
                 )
                 if fitted is not None:
-                    entry["triangle"] = fitted
+                    if self.tri_max_touch_fit and prev_tri is not None:
+                        old_rank = _triangle_rank_on_window(
+                            prev_tri,
+                            rally,
+                            current_index,
+                            body_top_arr,
+                            body_bot_arr,
+                            high_arr,
+                            low_arr,
+                            atr_arr,
+                            tick_size=self.tick_size,
+                            min_bars=self.tri_min_bars,
+                            max_bars=self.tri_max_bars,
+                            touch_gap_bars=self.tri_touch_gap_bars,
+                            min_departure_ratio=self.tri_min_departure_ratio,
+                            max_upper_decline=self.tri_max_upper_decline,
+                            max_convergence=self.tri_max_convergence,
+                            max_second_half_amp_ratio=self.tri_max_second_half_amp_ratio,
+                            max_wick_pierce_atr=self.tri_max_wick_pierce_atr,
+                        )
+                        new_rank = (
+                            -len(fitted.upper_touches), fitted.upper_touch_error,
+                            -len(fitted.lower_touches), fitted.lower_touch_error,
+                        )
+                        if old_rank is None or new_rank < old_rank:
+                            entry["triangle"] = fitted
+                    else:
+                        entry["triangle"] = fitted
+                elif prev_tri is not None and self.tri_max_touch_fit:
+                    # Keep the last pair only while its shape still passes every
+                    # current-window geometry and coverage gate. In particular,
+                    # a newly failed amplitude gate must retire the candidate.
+                    old_rank = _triangle_rank_on_window(
+                        prev_tri,
+                        rally,
+                        current_index,
+                        body_top_arr,
+                        body_bot_arr,
+                        high_arr,
+                        low_arr,
+                        atr_arr,
+                        tick_size=self.tick_size,
+                        min_bars=self.tri_min_bars,
+                        max_bars=self.tri_max_bars,
+                        touch_gap_bars=self.tri_touch_gap_bars,
+                        min_departure_ratio=self.tri_min_departure_ratio,
+                        max_upper_decline=self.tri_max_upper_decline,
+                        max_convergence=self.tri_max_convergence,
+                        max_second_half_amp_ratio=self.tri_max_second_half_amp_ratio,
+                        max_wick_pierce_atr=self.tri_max_wick_pierce_atr,
+                    )
+                    entry["triangle"] = prev_tri if old_rank is not None else None
                 elif prev_tri is not None:
                     upper_prev = prev_tri.upper_slope * current_index + prev_tri.upper_intercept
                     lower_prev = prev_tri.lower_slope * current_index + prev_tri.lower_intercept

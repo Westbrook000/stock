@@ -1557,7 +1557,10 @@ class PolePatternTracker:
                     continue
                 attempt = entry.get("confirmation_attempt")
                 if attempt is not None:
-                    advance_confirmation_attempt(attempt, current_index, date_strings[current_index], close_curr)
+                    advance_confirmation_attempt(
+                        attempt, current_index, date_strings[current_index], close_curr,
+                        direct_confirmation_price=pole.hi0_price,
+                    )
                     if attempt.state == "cancelled":
                         entry["confirmation_attempt"] = None
                         continue
@@ -1576,7 +1579,7 @@ class PolePatternTracker:
                         channel.slope, channel.upper_intercept, current_index,
                         date_strings[current_index], previous_close, previous_boundary,
                         close_curr, prior_atr, self.tick_size, buffer_multiple=1.0,
-                        minimum_ticks=2.0,
+                        minimum_ticks=2.0, direct_confirmation_price=pole.hi0_price,
                     )
                     if attempt is None:
                         continue

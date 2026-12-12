@@ -22,7 +22,7 @@ def _breakout_attempt(pattern):
     if not isinstance(events, list):
         events = []
     allowed = ("kind", "date", "boundary", "required_close", "atr14_previous",
-               "close", "reason", "attempt_started_at")
+               "close", "reason", "attempt_started_at", "confirmation_basis", "prior_high")
     compact_events = []
     for event in events[-12:]:
         if isinstance(event, dict):

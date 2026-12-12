@@ -295,6 +295,7 @@ class RecognitionExperimentConfig:
     def _bull_flag_v2_cache_tuple(self):
         return (
             "bull_flag_v2_mode",
+            "strict_prior_high_confirmation_v1",
             int(self.bull_flag_v2_pole_min_bars),
             int(self.bull_flag_v2_pole_max_bars),
             float(self.bull_flag_v2_pole_min_er),

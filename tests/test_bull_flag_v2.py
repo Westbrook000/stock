@@ -529,3 +529,30 @@ def test_explicit_v7_profile_does_not_emit_v2_flag_geometry():
 
 
 
+
+
+def test_v8_emits_flag_signal_above_prior_high_below_atr_price(monkeypatch):
+    from caisen.daily_incremental import recognize_daily_history
+    from caisen.pole_patterns import PolePatternTracker
+
+    original = PolePatternTracker._step_bull_flag_v2
+
+    def higher_confirmation_atr(self, session, index, *arrays):
+        if index == 36:
+            atr = arrays[-1].copy()
+            atr[index - 1] = 0.85
+            arrays = (*arrays[:-1], atr)
+        return original(self, session, index, *arrays)
+
+    monkeypatch.setattr(PolePatternTracker, "_step_bull_flag_v2", higher_confirmation_atr)
+    bars = _make_bull_flag_v2_bars(breakout_above_hi0=False, clear_hi0_offset=None, total_days=37)
+    bars.loc[36, ["open", "high", "low", "close"]] = [11.95, 12.04, 11.90, 12.01]
+    profile = resolve_named_experiment("v8")
+    with recognition_experiment(profile):
+        result = recognize_daily_history(bars, "000001", "stock")
+    signals = [s for s in result["signals"] if "bull_flag" in s["pattern_types"]]
+    assert len(signals) == 1
+    evidence = {item["code"]: item["value"] for item in signals[0]["patterns"][0]["evidence"]}
+    event = evidence["flag_lifecycle"]["events"][-1]
+    assert event["confirmation_basis"] == "prior_high"
+    assert event["prior_high"] < event["close"] < event["required_close"]

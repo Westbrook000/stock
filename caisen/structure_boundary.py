@@ -123,7 +123,7 @@ class FrozenConfirmationAttempt:
 def start_confirmation_attempt(candidate_id, slope, intercept, index, date,
                                previous_close, previous_boundary, close,
                                previous_atr, tick_size, buffer_multiple=1.0,
-                               minimum_ticks=2.0):
+                               minimum_ticks=2.0, direct_confirmation_price=None):
     """Start only on a fresh close cross and freeze its buffered price."""
     import math
     index = int(index)
@@ -144,15 +144,18 @@ def start_confirmation_attempt(candidate_id, slope, intercept, index, date,
         "buffer": buffer}
     attempt.events.append(event)
     events = [event]
-    if float(close) > attempt.required_close:
+    direct = direct_confirmation_price is not None and float(close) > float(direct_confirmation_price)
+    if direct or float(close) > attempt.required_close:
         attempt.state = 'confirmed'
         confirmed = dict(event, kind="confirmed", close=float(close))
+        if direct:
+            confirmed.update(confirmation_basis="prior_high", prior_high=float(direct_confirmation_price))
         attempt.events.append(confirmed)
         events.append(confirmed)
     return attempt, events
 
 
-def advance_confirmation_attempt(attempt, index, date, close):
+def advance_confirmation_attempt(attempt, index, date, close, direct_confirmation_price=None):
     """Advance a pending attempt; equal thresholds wait, boundary losses cancel."""
     if attempt.state != 'waiting':
         return []
@@ -162,10 +165,11 @@ def advance_confirmation_attempt(attempt, index, date, close):
     attempt.last_index = index
     boundary = attempt.value_at(index)
     close = float(close)
+    direct = direct_confirmation_price is not None and close > float(direct_confirmation_price)
     if close < boundary:
         attempt.state = 'cancelled'
         kind = 'attempt_cancelled'
-    elif close > attempt.required_close:
+    elif direct or close > attempt.required_close:
         attempt.state = 'confirmed'
         kind = 'confirmed'
     else:
@@ -174,6 +178,8 @@ def advance_confirmation_attempt(attempt, index, date, close):
         "candidate_id": attempt.candidate_id, "close": close,
         "boundary": boundary, "required_close": attempt.required_close,
         "attempt_started_at": attempt.start_date}
+    if kind == "confirmed" and direct:
+        event.update(confirmation_basis="prior_high", prior_high=float(direct_confirmation_price))
     attempt.events.append(event)
     return [event]
 
@@ -509,12 +515,19 @@ def attach_joint_lifecycle(pattern, discovered_at=None, discovery_kind="session_
     flag_breakout_date = flag_breakout.get("date")
     flag_close = flag_breakout.get("close")
     flag_required = flag_breakout.get("required_close")
+    direct_event = next((event for event in reversed(flag_lifecycle.get("events") or [])
+                         if event.get("kind") == "confirmed"
+                         and event.get("date") == flag_breakout_date
+                         and event.get("confirmation_basis") == "prior_high"), {})
+    direct_high = direct_event.get("prior_high")
     flag_breakout_qualified = bool(pattern.pattern_type == "bull_flag"
                                    and flag_breakout_date and pattern.confirmation_date
                                    and flag_breakout_date == pattern.confirmation_date
                                    and flag_known_at and flag_known_at <= flag_breakout_date
                                    and flag_close is not None and flag_required is not None
-                                   and float(flag_close) > float(flag_required))
+                                   and (float(flag_close) > float(flag_required)
+                                        or (direct_high is not None
+                                            and float(flag_close) > float(direct_high))))
     flag_eligible = bool(flag_breakout_qualified and state == "confirmed"
                          and not pattern.parent_id
                          and (not canonical_flag_selection_recorded

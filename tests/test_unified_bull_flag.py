@@ -110,3 +110,43 @@ def test_already_live_target_is_processed_before_close_exit_of_same_bar():
     assert trade["exit_date"] == "2025-02-27"
     assert pattern.state == "target_reached"
     assert pattern.last_observed_date == trade["exit_date"]
+
+
+def test_refit_starts_confirmation_on_next_bar_and_preserves_earlier_snapshot():
+    import pandas as pd
+
+    # Small replay excerpt from the frozen 600602 account. The 2006-01-13
+    # candle supplies the right-hand evidence for a newly fitted upper rail.
+    bars = pd.DataFrame([
+        (2.17, 2.20, 2.15, 2.20), (2.19, 2.19, 2.07, 2.15),
+        (2.14, 2.19, 2.11, 2.12), (2.11, 2.12, 2.03, 2.03),
+        (2.03, 2.06, 2.01, 2.04), (2.04, 2.07, 1.86, 1.94),
+        (1.94, 2.01, 1.92, 1.98), (1.98, 2.04, 1.92, 2.02),
+        (2.03, 2.15, 2.03, 2.11), (2.11, 2.14, 2.05, 2.07),
+        (2.07, 2.11, 2.05, 2.10), (2.19, 2.22, 2.11, 2.17),
+        (2.15, 2.19, 2.12, 2.17), (2.15, 2.24, 2.15, 2.23),
+        (2.24, 2.31, 2.20, 2.28), (2.28, 2.33, 2.26, 2.31),
+        (2.31, 2.33, 2.28, 2.29), (2.29, 2.30, 2.20, 2.30),
+        (2.28, 2.32, 2.27, 2.31), (2.28, 2.33, 2.28, 2.32),
+        (2.30, 2.33, 2.25, 2.33), (3.07, 3.12, 2.86, 2.87),
+        (2.85, 2.85, 2.62, 2.63), (2.58, 2.65, 2.57, 2.59),
+    ], columns=["open", "high", "low", "close"])
+    bars["date"] = pd.bdate_range(end="2006-01-17", periods=len(bars))
+    bars["volume"] = 1000
+    before = _recognize(bars.iloc[:22])
+    assert not before["signals"]
+    forming, = before["patterns"]
+    assert forming.state == "forming"
+
+    signal, = _recognize(bars)["signals"]
+    assert signal["signal_date"] == "2006-01-16"
+    assert signal["entry_date"] == "2006-01-17"
+    events = next(item["value"]["events"] for item in signal["pattern"]["evidence"]
+                  if item["code"] == "flag_lifecycle")
+    observed, attempt, confirmation, unlock = events
+    assert observed["kind"] == "refit_above_rail"
+    assert observed["date"] == "2006-01-13"
+    assert observed["candidate_id"] == attempt["candidate_id"]
+    assert attempt["crossing_basis"] == "close_above_refitted_rail"
+    assert attempt["date"] == confirmation["date"] == unlock["date"] == signal["signal_date"]
+    assert attempt["required_close"] == pytest.approx(2.33 + attempt["atr14_previous"])

@@ -138,7 +138,7 @@ def find_best_prior_thrust(
     min_gain_pct: float = 0.08,
     min_gain_atr: float = 4.0,
 ) -> Optional[PriorThrust]:
-    """Find the causal origin `lo0` in `[hi0 - max_bars, hi0 - min_bars]` maximizing close-based ER."""
+    """Maximize close-based ER over causal origins whose highest wick is at `hi0_idx`."""
     if hi0_idx < min_bars or hi0_idx >= len(close_arr):
         return None
     hi_close = float(close_arr[hi0_idx])
@@ -160,7 +160,12 @@ def find_best_prior_thrust(
     end_lo = hi0_idx - int(min_bars)
     hi_prefix = float(close_abs_diff_prefix[hi0_idx])
 
-    for lo0_idx in range(start_lo, end_lo + 1):
+    for lo0_idx in range(hi0_idx - 1, start_lo - 1, -1):
+        # Any earlier origin would also include this higher high.
+        if high_arr[lo0_idx] > hi_price + 1e-12:
+            break
+        if lo0_idx > end_lo:
+            continue
         lo_close = float(close_arr[lo0_idx])
         lo_price = float(low_arr[lo0_idx])
         if not (math.isfinite(lo_close) and lo_close > 0.0 and math.isfinite(lo_price) and lo_price > 0.0):
@@ -1421,7 +1426,7 @@ def fit_converging_triangle(
     min_departure_ratio: float = 0.35,
     max_upper_decline: float = 0.20,
     min_convergence: float = 0.50,
-    max_convergence: float = 0.75,
+    max_convergence: float = 0.825,
     max_second_half_amp_ratio: float = 0.65,
     max_wick_pierce_atr: float = 0.50,
     require_high_anchor: bool = False,
@@ -1507,7 +1512,7 @@ def fit_converging_triangle(
         cov_end=frozen_idx,
         bar_bounds=bar_floor,
         max_results=_MAX_TOUCH_RAIL_CANDIDATES if max_touch_ranked else 4,
-        required_touch_indices=frozenset({hi0_idx}) if require_high_anchor else frozenset(),
+        required_touch_indices=frozenset({hi0_idx}),
         seed_corridor_endpoints=require_high_anchor,
         rank_actual_touches=max_touch_ranked,
     )
@@ -1524,7 +1529,7 @@ def fit_converging_triangle(
         is_upper=False,
         min_touches=int(min_touches),
         touch_gap_bars=int(touch_gap_bars),
-        alpha_min=1.0 + 1e-5,
+        alpha_min=1.0,
         alpha_max=1.80,
         tick_size=tick_size,
         cov_start=hi0_idx + 1,
@@ -1577,11 +1582,11 @@ def fit_converging_triangle(
 
         for lower_line, lower_candidate_touches in lower_cands:
             k_l = float(lower_line["slope"])
-            if k_l <= 0.0 or k_u >= k_l:
+            if k_l < 0.0 or k_u >= k_l:
                 continue
             l_start = float(_at(lower_line, hi0_idx))
             l_end = float(_at(lower_line, frozen_idx))
-            if l_start <= 0.0 or l_end <= l_start:
+            if l_start <= 0.0:
                 continue
             gap_start = u_start - l_start
             gap_end = u_end - l_end
@@ -1589,9 +1594,6 @@ def fit_converging_triangle(
                 continue
             delta_gap = gap_start - gap_end
             lower_rise = l_end - l_start
-            # Exclude flat-bottom / pseudo-flat-bottom descending traps by requiring nontrivial rising contribution.
-            if lower_rise < max(min_buf, 0.20 * delta_gap):
-                continue
             convergence_at_frozen = 1.0 - (gap_end / gap_start)
             if convergence_at_frozen > float(max_convergence) + 1e-12:
                 continue
@@ -1618,7 +1620,7 @@ def fit_converging_triangle(
                     lower_line["slope"], lower_line["intercept"], high_arr, low_arr,
                     is_upper=True, min_departure_ratio=min_departure_ratio,
                     touch_gap_bars=touch_gap_bars,
-                    required_first=hi0_idx if require_high_anchor else None,
+                    required_first=hi0_idx,
                     per_touch_errors={
                         idx: ((float(_at(upper_line, idx)) - float(high_arr[idx]))
                               / max(float(tols[idx]), 1e-12)) ** 2
@@ -1744,15 +1746,11 @@ def _triangle_rank_on_window(
     upper_decline = (upper_start - upper_end) / upper_start
     if tri.upper_slope > 1e-12 or upper_decline > max_upper_decline + 1e-12:
         return None
-    if tri.lower_slope <= 0.0 or tri.upper_slope >= tri.lower_slope:
+    if tri.lower_slope < 0.0 or tri.upper_slope >= tri.lower_slope:
         return None
     gap_start = upper_start - lower_start
     gap_end = upper_end - lower_end
     if gap_start <= 0.0 or gap_end <= 0.0:
-        return None
-    delta_gap = gap_start - gap_end
-    lower_rise = lower_end - lower_start
-    if lower_rise < max(min_buf, 0.20 * delta_gap) - 1e-12:
         return None
     if 1.0 - gap_end / gap_start > max_convergence + 1e-12:
         return None
@@ -1861,7 +1859,7 @@ class PolePatternTracker:
         self.tri_min_departure_ratio = float(getattr(config, "triangle_top_min_departure_ratio", 0.35))
         self.tri_max_upper_decline = float(getattr(config, "triangle_top_max_upper_decline", 0.20))
         self.tri_min_convergence = float(getattr(config, "triangle_top_min_convergence", 0.50))
-        self.tri_max_convergence = float(getattr(config, "triangle_top_max_convergence", 0.75))
+        self.tri_max_convergence = float(getattr(config, "triangle_top_max_convergence", 0.825))
         self.tri_max_second_half_amp_ratio = float(getattr(config, "triangle_top_max_second_half_amp_ratio", 0.65))
         self.tri_max_wick_pierce_atr = float(getattr(config, "triangle_top_max_wick_pierce_atr", 0.50))
         self.tri_max_touch_fit = bool(getattr(config, "triangle_top_max_touch_fit", False))
@@ -2742,7 +2740,7 @@ class PolePatternTracker:
 
         # 1. Check bi-directional resolution on frozen wedges from t - 1:
         #    downward close < lower - buf -> silent invalidation + Consumed Boundary Phase
-        #    upward close > upper + buf -> bullish Buffered Breakout if convergence in [0.50, 0.75]
+        #    upward close > upper + buf -> bullish Buffered Breakout if convergence in [0.50, 0.825]
         confirmed_candidates: list[tuple[tuple[float, int, int], int, dict]] = []
         if usable_atr and math.isfinite(close_curr):
             for hi0_idx, entry in list(self.active_triangle_peaks.items()):

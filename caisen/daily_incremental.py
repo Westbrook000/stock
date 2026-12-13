@@ -24,7 +24,7 @@ from .main_bottoms import (
 from .patterns import PATTERN_LABELS, _line, _at, invalidation_atr_buffer
 from .schemas import Pattern, Pivot
 
-ENGINE_VERSION = "caisen-joint-pattern-session-v11-flag-consolidation-invalidation"
+ENGINE_VERSION = "caisen-joint-pattern-session-v14-triangle-first-upper-touch"
 BOUNDARY_FIRST_ENGINE_VERSION = ENGINE_VERSION
 SOURCE_RULE_VERSION = str(MAIN_RULES.get("source_rule_version", "unknown"))
 from .research_config import recognition_context_snapshot

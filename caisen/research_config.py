@@ -109,7 +109,7 @@ class RecognitionExperimentConfig:
     triangle_top_min_departure_ratio: float = 0.35
     triangle_top_max_upper_decline: float = 0.20
     triangle_top_min_convergence: float = 0.50
-    triangle_top_max_convergence: float = 0.75
+    triangle_top_max_convergence: float = 0.825
     triangle_top_max_second_half_amp_ratio: float = 0.65
     triangle_top_max_wick_pierce_atr: float = 0.50
     triangle_top_max_touch_fit: bool = False

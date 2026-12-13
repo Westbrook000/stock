@@ -163,6 +163,7 @@ def test_triangle_top_uses_anchored_max_touch_rails_through_daily_recognition():
     assert geometry["upper_touches"][0] == geometry["rally_hi0_index"]
     anchor_index = geometry["rally_hi0_index"]
     anchor_high = float(bars.iloc[anchor_index]["high"])
+    assert anchor_high == bars["high"].iloc[geometry["rally_lo0_index"]:anchor_index + 1].max()
     anchor_upper = geometry["upper_rail"]["slope"] * anchor_index + geometry["upper_rail"]["intercept"]
     assert anchor_upper <= anchor_high + 1e-12
     atr_values = atr(bars)
@@ -199,6 +200,8 @@ def test_bull_flag_uses_parallel_max_touch_rails_with_flagpole_peak_as_first_tou
     assert geometry["version"] == "max_touch_v1"
     fit = geometry["rail_touch_fit"]
     assert fit["upper_touches"][0] == geometry["pole_hi0_index"]
+    peak = geometry["pole_hi0_index"]
+    assert bars["high"].iloc[peak] == bars["high"].iloc[geometry["pole_lo0_index"]:peak + 1].max()
     assert fit["upper_touches"]
     assert fit["lower_touches"]
     assert fit["parallel"] is True

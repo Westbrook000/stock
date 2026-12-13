@@ -64,7 +64,7 @@ def test_v8_triangle_top_config_profiles_and_cache_key_isolation():
     assert snap["triangle_top_params"]["rally_min_gain_pct"] == 0.12
     assert snap["triangle_top_params"]["rally_min_gain_atr"] == 4.5
     assert snap["triangle_top_params"]["min_convergence"] == 0.50
-    assert snap["triangle_top_params"]["max_convergence"] == 0.75
+    assert snap["triangle_top_params"]["max_convergence"] == 0.825
     assert snap["triangle_top_params"]["max_second_half_amp_ratio"] == 0.65
     assert snap["triangle_top_params"]["max_wick_pierce_atr"] == 0.50
 
@@ -271,10 +271,12 @@ def test_triangle_top_upward_breakout_emits_bullish_signal_without_high_zone_gat
     assert geom["upper_rail"]["slope"] <= 0.0
     assert geom["lower_rail"]["slope"] > 0.0
     assert len(geom["upper_touches"]) >= 2
+    assert geom["upper_touches"][0] == geom["rally_hi0_index"]
+
     assert len(geom["lower_touches"]) >= 2
     assert geom["prior_position_ratio"] is not None
     assert geom["prior_position_ratio"] < 0.25
-    assert 0.50 <= brk["convergence_ratio"] <= 0.75
+    assert 0.50 <= brk["convergence_ratio"] <= 0.825
     assert geom["second_half_amp_ratio"] <= 0.65
 
     expected_target = float(bars.iloc[47]["close"]) + geom["base_width"]
@@ -283,7 +285,7 @@ def test_triangle_top_upward_breakout_emits_bullish_signal_without_high_zone_gat
     assert any(k.startswith("pivot_") and k.endswith("_index") and isinstance(v, int) for k, v in pat["key_points"].items())
 
 
-def test_triangle_top_rejects_bad_rallies_flat_bottoms_wick_body_and_convergence_violations():
+def test_triangle_top_rejects_bad_rallies_wick_body_and_convergence_violations():
     from caisen.daily_incremental import recognize_daily_history
 
     v8_tri = resolve_named_experiment("v8_triangle_top_only")
@@ -316,11 +318,11 @@ def test_triangle_top_rejects_bad_rallies_flat_bottoms_wick_body_and_convergence
         high_atr_rally.loc[idx, "low"] = c - 0.55
     assert _run(high_atr_rally) == []
 
-    # 4. Flat-bottom descending triangle (k_lower == 0) & pseudo-flat-bottom trap (tiny k_lower) must be rejected
+    # 4. A horizontal or slightly rising lower rail can confirm.
     flat_bottom = _make_triangle_top_bars(k_upper=-0.065, k_lower=0.0)
     pseudo_flat = _make_triangle_top_bars(k_upper=-0.062, k_lower=0.002)
-    assert _run(flat_bottom) == []
-    assert _run(pseudo_flat) == []
+    assert len(_run(flat_bottom)) == 1
+    assert len(_run(pseudo_flat)) == 1
 
     # 5. Upper rail cumulative decline > 20% must be rejected
     steep_upper = _make_triangle_top_bars(
@@ -339,9 +341,9 @@ def test_triangle_top_rejects_bad_rallies_flat_bottoms_wick_body_and_convergence
     # 8. Second-half amplitude decay > 65% must be rejected
     assert _run(_make_triangle_top_bars(flat_second_half_amp=True)) == []
 
-    # 9. Convergence outside [0.50, 0.75] at breakout (both < 0.50 early and > 0.75 late) must be rejected
+    # 9. Convergence outside [0.50, 0.825] at breakout (both < 0.50 early and > 0.825 late) must be rejected
     too_early = _make_triangle_top_bars(k_upper=-0.020, k_lower=0.012, base_width=1.60)
-    too_late = _make_triangle_top_bars(k_upper=-0.048, k_lower=0.032, base_width=1.60)
+    too_late = _make_triangle_top_bars(k_upper=-0.054, k_lower=0.034, base_width=1.60)
     for idx in range(47, len(too_late)):
         too_late.loc[idx, "open"] = 12.45 + (idx - 47) * 0.05
         too_late.loc[idx, "close"] = 12.65 + (idx - 47) * 0.05

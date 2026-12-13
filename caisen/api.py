@@ -47,18 +47,14 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 WEB = os.path.join(os.path.dirname(__file__), "static")
 LIFECYCLE_SCHEMA_VERSION = JOINT_LIFECYCLE_SCHEMA_VERSION
 DISPLAY_DERIVATION_VERSION = "scan_decision_v4_watch_2atr"
+DEFAULT_MARKET_RECOGNITION_EXPERIMENT = "pole_rails_flag_fit_lower_gap2"
 
 
 def _resolve_recognition_config(experiment: Optional[str] = None):
-    """Resolve an optional experiment profile name, defaulting to full V8 production."""
-    if experiment is None:
-        return production_default_recognition_config()
-    if not isinstance(experiment, str):
+    """Use the market recognition profile for scans and instrument detail."""
+    if experiment is not None and not isinstance(experiment, str):
         raise ValueError("experiment must be a string")
-    text = experiment.strip()
-    if not text:
-        return production_default_recognition_config()
-    return resolve_named_experiment(text)
+    return resolve_named_experiment((experiment or "").strip() or DEFAULT_MARKET_RECOGNITION_EXPERIMENT)
 
 
 def _scan_version_metadata(experiment: Optional[str] = None):
@@ -775,8 +771,9 @@ def start_scan(params: dict):
                 or any(shape not in PRODUCTION_SCAN_PATTERN_TYPES for shape in shape_types)):
             raise HTTPException(400, "请选择至少一种当前启用的形态")
         experiment = params.get("experiment")
-        if experiment not in (None, "", "v8", "pure_neckline_bottom_v8_pole_patterns"):
-            raise HTTPException(400, "指定扫描形态需要使用生产 V8 配置")
+        if experiment not in (None, "", DEFAULT_MARKET_RECOGNITION_EXPERIMENT,
+                              "v8", "pure_neckline_bottom_v8_pole_patterns"):
+            raise HTTPException(400, "指定扫描形态需要使用默认市场识别配置或 V8 配置")
         params["pattern_types"] = list(dict.fromkeys(shape_types))
     elif not params.get("experiment"):
         params["pattern_types"] = list(PRODUCTION_SCAN_PATTERN_TYPES)

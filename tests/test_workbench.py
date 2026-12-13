@@ -107,6 +107,29 @@ def test_scan_request_rejects_invalid_prefilters():
         api.start_scan({"timeframes": ["1d"], "date_from": "not-a-date"})
 
 
+def test_scan_defaults_to_two_bar_lower_flag_gap(monkeypatch):
+    from caisen.research_config import current_recognition_experiment
+
+    instrument = InstrumentFile("000001", "stock", "one.csv")
+    monkeypatch.setattr(api, "load_daily_bars", lambda item, root: MarketDataResult(item, bars=make_bars()))
+    observed = []
+
+    def recognize(*args, **kwargs):
+        observed.append(current_recognition_experiment())
+        return {"patterns": [], "signals": [], "performance": {}}
+
+    monkeypatch.setattr(api, "recognize_daily_history", recognize)
+    _, failed = api._analyze_scan_instrument(instrument, {"timeframes": ["1d"], "pattern_types": ["bull_flag"]})
+
+    assert not failed
+    assert len(observed) == 1
+    config = observed[0]
+    assert config.bull_flag_max_touch_fit and config.bull_flag_lower_touch_gap_bars == 2
+    assert not config.bull_flag_refit_before_attempt and not config.triangle_top_max_touch_fit
+    assert api._scan_version_metadata()["recognition_config"] == list(config.cache_key())
+    assert not api.production_default_recognition_config().bull_flag_max_touch_fit
+
+
 def test_scan_date_cutoff_precedes_weekly_aggregation_but_keeps_earlier_background(monkeypatch):
     result = MarketDataResult(InstrumentFile("000001", "stock", "one.csv"), bars=make_bars())
     weekly_dates = []

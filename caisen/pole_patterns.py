@@ -605,7 +605,8 @@ def _parallel_lower_touch_candidates(
     cov_start: int,
     cov_end: int,
     min_touches: int,
-    touch_gap_bars: int,
+    upper_touch_gap_bars: int,
+    lower_touch_gap_bars: int,
     min_departure_ratio: float,
     max_candidates: int = _MAX_TOUCH_RAIL_CANDIDATES,
 ) -> list[tuple[float, tuple[int, ...], float]]:
@@ -633,7 +634,7 @@ def _parallel_lower_touch_candidates(
     breakpoints = {value for _, lo, hi in intervals for value in (lo, hi)}
     ratio = float(min_departure_ratio)
     for left, right in combinations(upper_touch_indices, 2):
-        if right - left < int(touch_gap_bars):
+        if right - left < upper_touch_gap_bars:
             continue
         departure = min(
             float(slope) * left + float(upper_intercept),
@@ -642,7 +643,7 @@ def _parallel_lower_touch_candidates(
         breakpoints.add(float(upper_intercept) - departure / ratio if ratio > 0.0 else intercept_max)
     if ratio < 1.0:
         for left, right in combinations(pivot_indices, 2):
-            if right - left < int(touch_gap_bars):
+            if right - left < lower_touch_gap_bars:
                 continue
             departure_without_intercept = float(np.max(high_arr[left + 1 : right])) - max(
                 float(slope) * left, float(slope) * right
@@ -670,7 +671,7 @@ def _parallel_lower_touch_candidates(
             low_arr,
             is_upper=False,
             min_departure_ratio=min_departure_ratio,
-            touch_gap_bars=touch_gap_bars,
+            touch_gap_bars=lower_touch_gap_bars,
             per_touch_errors={
                 idx: ((float(slope) * idx + intercept - float(low_arr[idx]))
                       / max(float(tolerances[idx]), 1e-12)) ** 2
@@ -734,8 +735,11 @@ def fit_parallel_flag_channel_max_touch(
     min_touches: int = 2,
     touch_gap_bars: int = 4,
     min_departure_ratio: float = 0.35,
+    lower_touch_gap_bars: Optional[int] = None,
 ) -> Optional[ParallelFlagChannel]:
     """Fit one common descending slope, fixing the Flagpole peak as an upper touch."""
+    if lower_touch_gap_bars is None:
+        lower_touch_gap_bars = touch_gap_bars
     hi0_idx = int(pole.hi0_idx)
     flag_bars = int(frozen_idx) - hi0_idx
     if flag_bars < int(flag_min_bars) or flag_bars > int(flag_max_bars) or flag_bars > pole.pole_bars:
@@ -857,7 +861,8 @@ def fit_parallel_flag_channel_max_touch(
             cov_start=pb_start,
             cov_end=pb_end,
             min_touches=int(min_touches),
-            touch_gap_bars=int(touch_gap_bars),
+            upper_touch_gap_bars=int(touch_gap_bars),
+            lower_touch_gap_bars=int(lower_touch_gap_bars),
             min_departure_ratio=float(min_departure_ratio),
             max_candidates=_MAX_TOUCH_RAIL_CANDIDATES,
         )
@@ -952,6 +957,7 @@ def _parallel_flag_rank_on_window(
     max_wick_pierce_atr: float,
     touch_gap_bars: int,
     min_departure_ratio: float,
+    lower_touch_gap_bars: Optional[int] = None,
 ) -> Optional[tuple[float, float, float, float]]:
     """Re-score an existing pair on today's complete window for strict refit comparisons."""
     hi0_idx = int(pole.hi0_idx)
@@ -1017,7 +1023,8 @@ def _parallel_flag_rank_on_window(
     lower_touches = _best_independent_touch_sequence(
         lower_hits, channel.slope, channel.upper_intercept, channel.slope,
         channel.lower_intercept, high_arr, low_arr, is_upper=False,
-        min_departure_ratio=min_departure_ratio, touch_gap_bars=touch_gap_bars,
+        min_departure_ratio=min_departure_ratio,
+        touch_gap_bars=touch_gap_bars if lower_touch_gap_bars is None else lower_touch_gap_bars,
         per_touch_errors=_rail_touch_errors_by_index(
             channel.slope, channel.lower_intercept, lower_hits, low_arr, atr_arr, tick_size
         ),
@@ -1838,6 +1845,7 @@ class PolePatternTracker:
         self.max_channel_width_ratio = float(getattr(config, "bull_flag_v2_max_channel_width_ratio", 0.35))
         self.max_wick_pierce_atr = float(getattr(config, "bull_flag_v2_max_wick_pierce_atr", 0.50))
         self.flag_max_touch_fit = bool(getattr(config, "bull_flag_max_touch_fit", False))
+        self.flag_lower_touch_gap_bars = int(getattr(config, "bull_flag_lower_touch_gap_bars", 4))
         self.flag_refit_before_attempt = bool(getattr(config, "bull_flag_refit_before_attempt", False))
 
         self.triangle_top_mode = bool(getattr(config, "triangle_top_mode", False))
@@ -2618,6 +2626,7 @@ class PolePatternTracker:
                         min_touches=2,
                         touch_gap_bars=4,
                         min_departure_ratio=0.35,
+                        lower_touch_gap_bars=self.flag_lower_touch_gap_bars,
                     )
                 else:
                     fitted = fit_parallel_flag_channel(
@@ -2661,6 +2670,7 @@ class PolePatternTracker:
                             max_wick_pierce_atr=self.max_wick_pierce_atr,
                             touch_gap_bars=4,
                             min_departure_ratio=0.35,
+                            lower_touch_gap_bars=self.flag_lower_touch_gap_bars,
                         )
                         new_rank = (
                             -len(fitted.upper_touches), fitted.upper_touch_error,

@@ -95,6 +95,7 @@ class RecognitionExperimentConfig:
     bull_flag_v2_max_wick_pierce_atr: float = 0.50
     bull_flag_max_touch_fit: bool = False
     bull_flag_refit_before_attempt: bool = False
+    bull_flag_lower_touch_gap_bars: int = 4
     triangle_top_mode: bool = False
     triangle_top_rally_min_bars: int = 10
     triangle_top_rally_max_bars: int = 60
@@ -197,6 +198,11 @@ class RecognitionExperimentConfig:
             raise TypeError("bull_flag_refit_before_attempt must be bool")
         if self.bull_flag_refit_before_attempt and not self.bull_flag_max_touch_fit:
             raise ValueError("bull_flag_refit_before_attempt requires bull_flag_max_touch_fit")
+        gap = self.bull_flag_lower_touch_gap_bars
+        if type(gap) is not int or gap < 2:
+            raise ValueError("bull_flag_lower_touch_gap_bars must be an integer >= 2")
+        if gap != 4 and not self.bull_flag_max_touch_fit:
+            raise ValueError("a custom bull_flag_lower_touch_gap_bars requires bull_flag_max_touch_fit")
         if not isinstance(self.triangle_top_max_touch_fit, bool):
             raise TypeError("triangle_top_max_touch_fit must be bool")
         if not isinstance(self.support_spring_mode, bool):
@@ -328,6 +334,8 @@ class RecognitionExperimentConfig:
                 bool(self.bull_flag_max_touch_fit),
                 bool(self.bull_flag_refit_before_attempt),
             )
+            if self.bull_flag_lower_touch_gap_bars != 4:
+                result += ("lower_touch_gap_bars", self.bull_flag_lower_touch_gap_bars)
         return result
 
     def cache_key(self):
@@ -916,6 +924,12 @@ def resolve_named_experiment(name: Optional[str]) -> Optional[RecognitionExperim
         return pole_rails_main_experiment()
     if normalized == "pole_rails_flag_fit":
         return pole_rails_flag_fit_experiment()
+    if normalized in {"pole_rails_flag_fit_lower_gap3", "pole_rails_flag_fit_lower_gap2"}:
+        return replace(
+            pole_rails_flag_fit_experiment(),
+            experiment_id=normalized,
+            bull_flag_lower_touch_gap_bars=int(normalized[-1]),
+        )
     if normalized == "pole_rails_triangle_fit":
         return pole_rails_triangle_fit_experiment()
     if normalized == "pole_rails_flag_refit":
@@ -1030,6 +1044,8 @@ def recognition_context_snapshot():
         }
         if config.bull_flag_max_touch_fit or config.bull_flag_refit_before_attempt:
             payload["bull_flag_v2_params"]["max_touch_fit"] = bool(config.bull_flag_max_touch_fit)
+            if config.bull_flag_lower_touch_gap_bars != 4:
+                payload["bull_flag_v2_params"]["lower_touch_gap_bars"] = config.bull_flag_lower_touch_gap_bars
             payload["bull_flag_v2_params"]["refit_before_attempt"] = bool(
                 config.bull_flag_refit_before_attempt
             )

@@ -42,6 +42,48 @@ def test_pole_rail_experiment_cache_keys_encode_only_enabled_fit_rules():
     assert baseline.cache_key() != triangle_fit.cache_key()
 
 
+@pytest.mark.parametrize("gap", [2, 3])
+def test_flag_lower_gap_profile_changes_only_lower_spacing(gap):
+    from dataclasses import replace
+
+    baseline = resolve_named_experiment("pole_rails_flag_fit")
+    config = resolve_named_experiment(f"pole_rails_flag_fit_lower_gap{gap}")
+    same_id = replace(config, experiment_id=baseline.experiment_id)
+
+    assert same_id == replace(baseline, bull_flag_lower_touch_gap_bars=gap)
+    assert same_id.cache_key() != baseline.cache_key()
+
+
+def test_flag_can_fit_at_bar_five_with_two_bar_gap_on_lower_rail_only():
+    import numpy as np
+
+    from caisen.pole_patterns import PriorThrust, fit_parallel_flag_channel_max_touch
+
+    dates = [f"2025-01-{day:02d}" for day in range(1, 13)]
+    pole = PriorThrust(0, 6, dates[0], dates[6], 10, 12, 10, 12, 6, 2, 0.2, 1, None)
+    highs = np.array([10.0] * 6 + [12, 11.75, 11.70, 11.58, 11.60, 11.55])
+    lows = np.array([9.9] * 6 + [11.95, 11.55, 11.65, 11.35, 11.49, 11.40])
+
+    def fit(upper_prices, gap):
+        close = (upper_prices + lows) / 2
+        return fit_parallel_flag_channel_max_touch(
+            pole, 11, close, close, upper_prices, lows, close, np.full(12, 0.1), dates,
+            tick_size=0.01, lower_touch_gap_bars=gap,
+        )
+
+    assert fit(highs, 4) is None
+    assert fit(highs, 3) is None
+    channel = fit(highs, 2)
+    assert channel is not None
+    assert channel.upper_touches == (6, 10)
+    assert channel.lower_touches == (7, 9)
+
+    # Remove the eligible upper pivot, leaving a local high only two bars after the anchor.
+    highs[8] = 11.80
+    highs[10] = 11.56
+    assert fit(highs, 2) is None
+
+
 def test_independent_touch_selection_uses_mse_to_break_equal_count_ties():
     import numpy as np
 

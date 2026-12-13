@@ -343,6 +343,9 @@ class _FixedRiskRewardStrategy(bt.Strategy):
             self._cancel_exit_orders()
         if self.position.size and self.position_meta and self.position_meta.pop("structure_exit_pending", False):
             if float(self.data.open[0]) > self.position_meta["stop_price"]:
+                # Orders submitted after yesterday's entry may still be in the
+                # submission queue. Accept them before trying to cancel them.
+                self.broker.check_submitted()
                 self._cancel_exit_orders()
                 order = self.close(exectype=bt.Order.Market)
                 self.pending = order.ref

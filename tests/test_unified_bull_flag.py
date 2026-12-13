@@ -150,3 +150,18 @@ def test_refit_starts_confirmation_on_next_bar_and_preserves_earlier_snapshot():
     assert attempt["crossing_basis"] == "close_above_refitted_rail"
     assert attempt["date"] == confirmation["date"] == unlock["date"] == signal["signal_date"]
     assert attempt["required_close"] == pytest.approx(2.33 + attempt["atr14_previous"])
+
+
+def test_structure_exit_after_entry_day_cancels_the_just_submitted_protection():
+    bars = _make_bull_flag_v2_bars(osc_scale=2.3, clear_hi0_offset=None)
+    bars.loc[37, ["open", "high", "low", "close"]] = [11.91, 11.95, 11.30, 11.4]
+    bars.loc[38, ["open", "high", "low", "close"]] = [11.35, 11.9, 10.6, 11.7]
+    signal = _recognize(bars)["signals"][0]
+    replay = simulate_fixed_trades(bars, [signal])
+    assert replay["accounting_checks"]["realized_pnl_matches_ending_equity"]
+    exits = [event for event in replay["order_events"]
+             if event["status"] == "completed" and event["role"] != "entry"]
+    exit_order, = exits
+    assert exit_order["role"] == "structure_exit"
+    assert exit_order["date"] == "2025-02-25"
+    assert exit_order["price"] == pytest.approx(11.35)

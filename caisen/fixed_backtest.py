@@ -9,13 +9,14 @@ from __future__ import annotations
 
 from copy import deepcopy
 import math
+import time
 from collections import defaultdict
 
 import pandas as pd
 import backtrader as bt
 
 from .market import aggregate_weekly, default_china_calendar
-from .patterns import PATTERN_LABELS
+from .patterns import PATTERN_LABELS, _at, flag_structure_exit_buffer
 from .migration import migration_status
 
 
@@ -206,6 +207,8 @@ def _measured_pattern_target(pattern, signal, bars, date_to_index):
             return None
         structure_exit = flag.get("structure_exit_price")
         exit_evidence = {"structure_exit_price": float(structure_exit)} if structure_exit is not None else {}
+        if dynamic_exit := flag.get("dynamic_structure_exit"):
+            exit_evidence["dynamic_structure_exit"] = dynamic_exit
         if flag.get("measured_target_locked") is True:
             return {"price": None, "status": "pending_prior_high",
                     "source_pattern_id": pattern.get("pattern_id"),
@@ -312,7 +315,8 @@ def _select_measured_target(signal, entry_price, bars, date_to_index):
 
 class _FixedRiskRewardStrategy(bt.Strategy):
     params = (("signals", None), ("lot_size", LOT_SIZE), ("last_date", None),
-              ("bars", None), ("date_to_index", None))
+              ("bars", None), ("date_to_index", None), ("flag_replay", None),
+              ("flag_accounts", None), ("flag_broker_events", None), ("split_date", None))
 
     def __init__(self):
         self.bars = self.p.bars
@@ -324,10 +328,15 @@ class _FixedRiskRewardStrategy(bt.Strategy):
         self.pending = None
         self.exit_orders = {}
         self.position_meta = None
+        self.previous_structure_atr = None
+        self.previous_structure_close = None
+        self.flag_pole_accounts = self.p.flag_accounts if self.p.flag_accounts is not None else {}
+        self.flag_position_pattern_id = None
         self.trades = []
         self.rejections = []
         self.order_events = []
         self.curve = []
+        self.recognition_seconds = 0.0
 
     def _cancel_exit_orders(self, exclude_ref=None):
         for ref, order in list(self.exit_orders.items()):
@@ -371,6 +380,26 @@ class _FixedRiskRewardStrategy(bt.Strategy):
         if self.pending:
             return
         for signal in self.by_entry.get(today, []):
+            flag_pattern_id, flag_attempt = next((
+                (pattern_id, _pattern_value(pattern, "flag_reentry"))
+                for pattern_id, pattern in _signal_pattern_payloads(signal)
+                if isinstance(pattern, dict) and pattern.get("pattern_type") == "bull_flag"
+            ), (None, {}))
+            account = self.flag_pole_accounts.get(flag_attempt.get("pole_id"))
+            if account is not None:
+                reason = None
+                if account["fills"] >= 3:
+                    reason = "flag_reentry_limit"
+                elif account.get("exit_reason") not in {"stop_loss", "structure_exit"}:
+                    reason = "flag_reentry_prior_exit_not_stop"
+                elif flag_attempt["rail_known_at"] < account["exit_date"]:
+                    reason = "flag_reentry_rail_predates_exit"
+                elif signal["signal_date"] <= account["exit_date"]:
+                    reason = "flag_reentry_confirmation_not_after_exit"
+                if reason:
+                    self.rejections.append({"signal_date": signal["signal_date"], "entry_date": today,
+                                            "pattern_ids": signal.get("pattern_ids", []), "reason": reason})
+                    continue
             opening = float(self.data.open[0])
             measured = _select_measured_target(signal, opening, self.bars,
                                                self.date_to_index)
@@ -394,11 +423,30 @@ class _FixedRiskRewardStrategy(bt.Strategy):
             self.pending = order.ref
             self.order_meta[order.ref] = {"role": "entry", "signal": signal, "shares": shares,
                                           "signal_date": signal["signal_date"],
-                                          "measured_target": measured}
+                                          "measured_target": measured, "flag_attempt": flag_attempt,
+                                          "flag_pattern_id": flag_pattern_id}
             break
 
     def next(self):
         today = self.data.datetime.date(0).isoformat()
+        if self.p.flag_replay is not None and len(self) <= len(self.bars):
+            started = time.perf_counter()
+            observed_date, observed_signals = next(self.p.flag_replay)
+            self.recognition_seconds += time.perf_counter() - started
+            if observed_date != today:
+                raise RuntimeError(f"flag recognition date {observed_date} must match broker bar {today}")
+            for signal in observed_signals:
+                if self.p.split_date and signal["signal_date"] >= self.p.split_date:
+                    signal["split"] = "historical_holdout_exposed"
+                if _is_support_spring_only_signal(signal):
+                    continue
+                entry_date = signal.get("entry_date")
+                if not entry_date or entry_date == self.p.last_date:
+                    self.rejections.append({"signal_date": signal["signal_date"], "entry_date": entry_date,
+                                            "pattern_ids": signal.get("pattern_ids", []),
+                                            "reason": "no_next_t1_session"})
+                else:
+                    self.by_entry[entry_date].append(signal)
         if self.position.size == 0 and self.exit_orders:
             self._cancel_exit_orders()
         if today == self.p.last_date and self.position.size:
@@ -421,8 +469,24 @@ class _FixedRiskRewardStrategy(bt.Strategy):
         target_meta = self.position_meta
         close = float(self.data.close[0])
         structure_exit = target_meta.get("structure_exit_price")
+        dynamic_exit = target_meta.get("dynamic_structure_exit")
+        if dynamic_exit:
+            sessions_since_entry = len(self) - 1 - target_meta["entry_index"]
+            rail_index = dynamic_exit["confirmation_index"] + 1 + sessions_since_entry
+            previous_atr = self.previous_structure_atr
+            structure_exit = _at(dynamic_exit["upper_rail"], rail_index) - flag_structure_exit_buffer(
+                previous_atr, dynamic_exit["tick_size"])
+            high, low = float(self.data.high[0]), float(self.data.low[0])
+            previous_close = self.previous_structure_close
+            true_range = max(high - low, abs(high - previous_close), abs(low - previous_close))
+            self.previous_structure_atr += (true_range - previous_atr) / 14.0
+            self.previous_structure_close = close
         if structure_exit is not None and close < structure_exit:
             target_meta["structure_exit_pending"] = True
+            if dynamic_exit:
+                target_meta.update({"structure_exit_signal_date": today,
+                                    "structure_exit_signal_price": structure_exit,
+                                    "structure_exit_signal_close": close})
             return
         if target_meta.get("measured_target_status") != "pending_prior_high":
             return
@@ -443,6 +507,17 @@ class _FixedRiskRewardStrategy(bt.Strategy):
                               price=target, oco=stop)
             self.exit_orders[limit.ref] = limit
             self.order_meta[limit.ref] = {"role": "take_profit"}
+
+    def _record_flag_fill(self, kind, order, date, **details):
+        if self.p.flag_broker_events is None:
+            return
+        entry = self.position_meta
+        self.p.flag_broker_events.append((self.flag_position_pattern_id, {
+            "kind": kind, "date": date, "price": float(order.executed.price),
+            "shares": abs(int(order.executed.size)), "pole_id": entry["flag_pole_id"],
+            "attempt_id": entry["flag_attempt_id"],
+            "boundary_version_id": entry["flag_boundary_version_id"], **details,
+        }))
 
     def notify_order(self, order):
         meta = self.order_meta.get(order.ref)
@@ -492,6 +567,22 @@ class _FixedRiskRewardStrategy(bt.Strategy):
                                       "split": signal.get("split", "development")}
                 if measured.get("structure_exit_price") is not None:
                     self.position_meta["structure_exit_price"] = measured["structure_exit_price"]
+                if dynamic_exit := measured.get("dynamic_structure_exit"):
+                    self.position_meta["dynamic_structure_exit"] = dynamic_exit
+                    self.previous_structure_atr = dynamic_exit["confirmation_atr14"]
+                    self.previous_structure_close = dynamic_exit["confirmation_close"]
+                flag_attempt = meta["flag_attempt"]
+                pole_id = flag_attempt.get("pole_id")
+                if pole_id:
+                    account = self.flag_pole_accounts.setdefault(pole_id, {"fills": 0, "closed_attempts": set()})
+                    self.position_meta.update({
+                        "flag_pole_id": pole_id, "flag_reentry_number": account["fills"],
+                        "flag_attempt_id": flag_attempt["attempt_id"],
+                        "flag_boundary_version_id": flag_attempt["boundary_version_id"],
+                    })
+                    account.update(fills=account["fills"] + 1, exit_date=None, exit_reason=None)
+                    self.flag_position_pattern_id = meta["flag_pattern_id"]
+                    self._record_flag_fill("broker_entry_filled", order, date)
                 # These children are submitted only after the entry fill. The
                 # broker cannot evaluate them against the already processed
                 # entry bar; it activates them on the next trading bar (T+1).
@@ -524,6 +615,17 @@ class _FixedRiskRewardStrategy(bt.Strategy):
                                             and entry["target_price"] is not None
                                             and float(self.data.high[0]) >= entry["target_price"]),
                                         "exit_shares": abs(int(order.executed.size))})
+                    if entry.get("flag_pole_id"):
+                        account = self.flag_pole_accounts[entry["flag_pole_id"]]
+                        account.update(exit_date=date, exit_reason=role)
+                        account["closed_attempts"].add(entry["flag_attempt_id"])
+                        trigger = {}
+                        if "structure_exit_signal_date" in entry:
+                            trigger = {"trigger_date": entry["structure_exit_signal_date"],
+                                       "threshold": entry["structure_exit_signal_price"],
+                                       "close": entry["structure_exit_signal_close"]}
+                        self._record_flag_fill("broker_exit_filled", order, date, reason=role, **trigger)
+                        self.flag_position_pattern_id = None
                     self.position_meta = None
                 self._cancel_exit_orders(exclude_ref=order.ref)
         elif order.status in (order.Canceled, order.Margin, order.Rejected, order.Expired):
@@ -547,7 +649,9 @@ def _is_support_spring_only_signal(signal):
     return len(pattern_types) == 1 and pattern_types[0] == "support_spring"
 
 
-def _simulate_single_sleeve(bars, signals, cash=STARTING_CASH, lot_size=LOT_SIZE, sleeve=None):
+def _simulate_single_sleeve(bars, signals, cash=STARTING_CASH, lot_size=LOT_SIZE, sleeve=None,
+                            *, flag_replay=None, flag_accounts=None, flag_broker_events=None,
+                            split_date=None):
     """Submit actual orders to Backtrader's broker for one independent sleeve."""
     frame = bars.copy().reset_index(drop=True)
     if frame.empty:
@@ -575,7 +679,9 @@ def _simulate_single_sleeve(bars, signals, cash=STARTING_CASH, lot_size=LOT_SIZE
     cerebro.adddata(data)
     cerebro.addstrategy(_FixedRiskRewardStrategy, signals=dated_signals, lot_size=int(lot_size),
                         last_date=final_date, bars=frame.iloc[:-1].reset_index(drop=True),
-                        date_to_index=date_to_index)
+                        date_to_index=date_to_index, flag_replay=flag_replay,
+                        flag_accounts=flag_accounts, flag_broker_events=flag_broker_events,
+                        split_date=split_date)
     cerebro.broker.setcash(float(cash))
     cerebro.broker.setcommission(commission=0.0)
     cerebro.broker.set_coo(True)
@@ -587,7 +693,7 @@ def _simulate_single_sleeve(bars, signals, cash=STARTING_CASH, lot_size=LOT_SIZE
     trades = strategy.trades
     if sleeve is not None:
         trades = [{**trade, "sleeve": sleeve} for trade in trades]
-    return {"trades": trades, "rejections": strategy.rejections + missing,
+    result = {"trades": trades, "rejections": strategy.rejections + missing,
             "order_events": strategy.order_events, "daily_equity": curve,
             "ending_equity": ending, "engine": "backtrader_broker",
             "accounting_checks": {
@@ -598,6 +704,9 @@ def _simulate_single_sleeve(bars, signals, cash=STARTING_CASH, lot_size=LOT_SIZE
                     float(cash) + sum(trade["pnl"] for trade in trades), ending,
                     rel_tol=1e-9, abs_tol=1e-6),
             }}
+    if flag_replay is not None:
+        result["recognition_seconds"] = strategy.recognition_seconds
+    return result
 
 
 def simulate_fixed_trades(bars, signals, cash=STARTING_CASH, lot_size=LOT_SIZE):
@@ -611,6 +720,10 @@ def simulate_fixed_trades(bars, signals, cash=STARTING_CASH, lot_size=LOT_SIZE):
 
     main_sim = _simulate_single_sleeve(bars, main_signals, cash=cash, lot_size=lot_size, sleeve="main")
     spring_sim = _simulate_single_sleeve(bars, spring_signals, cash=cash, lot_size=lot_size, sleeve="support_spring")
+    return _combine_sleeves(main_sim, spring_sim, cash)
+
+
+def _combine_sleeves(main_sim, spring_sim, cash):
     base_cash = float(cash)
     trades = sorted(
         main_sim["trades"] + spring_sim["trades"],
@@ -645,6 +758,63 @@ def simulate_fixed_trades(bars, signals, cash=STARTING_CASH, lot_size=LOT_SIZE):
             ),
         },
     }
+
+
+def simulate_flag_reentry_history(bars, code, kind, *, trade_start=None, recognizer="boundary_first",
+                                  cash=STARTING_CASH, recognition_config=None,
+                                  include_pattern_history=False, split_date=None,
+                                  progress_callback=None):
+    """Replay recognition on each broker close so only completed exits rearm a pole."""
+    from .daily_incremental import _daily_history_replay
+    from .research_config import current_recognition_experiment, recognition_experiment
+
+    if recognition_config is None:
+        recognition_config = current_recognition_experiment()
+    if not getattr(recognition_config, "flag_stop_reentry", False):
+        raise ValueError("flag reentry replay requires a flag stop reentry recognition profile")
+    frame = bars.copy()
+    flag_accounts = {}
+    flag_broker_events = []
+    if not frame.empty:
+        frame["date"] = pd.to_datetime(frame.date, errors="coerce")
+        frame = frame.dropna(subset=["date"]).sort_values("date", kind="mergesort")
+        frame = frame.drop_duplicates("date", keep="last").reset_index(drop=True)
+    evaluation = frame
+    if trade_start is not None and not frame.empty:
+        evaluation = frame[frame.date >= pd.Timestamp(_iso(trade_start))]
+    if evaluation.empty:
+        return {**simulate_fixed_trades(evaluation, [], cash=cash),
+                "signals": [], "patterns": [], "recognition_stats": {}, "recognition_seconds": 0.0}
+    with recognition_experiment(recognition_config):
+        replay = _daily_history_replay(
+            frame, code, kind, trade_start=trade_start, recognizer=recognizer,
+            flag_pole_accounts=flag_accounts, include_pattern_history=include_pattern_history,
+            flag_broker_events=flag_broker_events,
+            progress_callback=progress_callback)
+        main_sim = _simulate_single_sleeve(evaluation, [], cash=cash, flag_replay=replay,
+                                           flag_accounts=flag_accounts, flag_broker_events=flag_broker_events,
+                                           split_date=split_date)
+        started = time.perf_counter()
+        try:
+            next(replay)
+        except StopIteration as finished:
+            recognized = finished.value
+        else:
+            raise RuntimeError("broker finished before flag recognition")
+        recognition_seconds = main_sim["recognition_seconds"] + time.perf_counter() - started
+    signals = recognized["signals"]
+    spring_signals = [signal for signal in signals if _is_support_spring_only_signal(signal)]
+    result = main_sim
+    if spring_signals:
+        if len(spring_signals) == len(signals):
+            result = _simulate_single_sleeve(evaluation, spring_signals, cash=cash)
+        else:
+            main_sim["trades"] = [{**trade, "sleeve": "main"} for trade in main_sim["trades"]]
+            spring_sim = _simulate_single_sleeve(evaluation, spring_signals, cash=cash, sleeve="support_spring")
+            result = _combine_sleeves(main_sim, spring_sim, cash)
+    stats = {**recognized["performance"], "recognition_seconds": recognition_seconds}
+    return {**result, "signals": signals, "patterns": recognized["patterns"],
+            "recognition_stats": stats, "recognition_seconds": recognition_seconds}
 
 
 def _quality_pass(pattern):
@@ -1002,12 +1172,18 @@ def run_fixed_backtest(bars, code, kind, timeframe="1d", cash=STARTING_CASH,
         evaluation_daily = daily.copy()
     evaluation_start = _iso(evaluation_daily.date.iloc[0]) if not evaluation_daily.empty else None
     split_date = _default_split_date(daily, development_cutoff)
-    signals = _prefix_signals(daily, timeframe, code, kind,
-                              calendar if calendar is not None else default_china_calendar(),
-                              trade_start=trade_start, strategy_version=strategy_version)
-    for signal in signals:
-        signal["split"] = "development" if split_date is None or signal["signal_date"] < split_date else "historical_holdout_exposed"
-    sim = simulate_fixed_trades(evaluation_daily, signals, cash=cash)
+    from .research_config import current_recognition_experiment
+    if getattr(current_recognition_experiment(), "flag_stop_reentry", False):
+        sim = simulate_flag_reentry_history(daily, code, kind, cash=cash, trade_start=trade_start,
+                                            split_date=split_date)
+        signals = sim["signals"]
+    else:
+        signals = _prefix_signals(daily, timeframe, code, kind,
+                                  calendar if calendar is not None else default_china_calendar(),
+                                  trade_start=trade_start, strategy_version=strategy_version)
+        for signal in signals:
+            signal["split"] = "development" if split_date is None or signal["signal_date"] < split_date else "historical_holdout_exposed"
+        sim = simulate_fixed_trades(evaluation_daily, signals, cash=cash)
     result = _result_payload(sim, code, kind, timeframe, cash, signals, split_date, strategy_version)
     result["data_start"] = data_start
     result["trade_start"] = _iso(trade_start) if trade_start else data_start

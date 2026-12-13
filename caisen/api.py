@@ -31,7 +31,8 @@ from .fixed_backtest import (STRATEGY_VERSION as FIXED_STRATEGY_VERSION,
                              TARGET_METHOD as FIXED_TARGET_METHOD,
                              _signal_pattern_payloads)
 from .plans import BUY_CANDIDATE_PATTERN_TYPES, build_trade_plan
-from .research_config import (PRODUCTION_SCAN_PATTERN_TYPES, production_default_recognition_config,
+from .research_config import (MARKET_RECOGNITION_EXPERIMENT, PRODUCTION_SCAN_PATTERN_TYPES,
+                              UNIFIED_BULL_FLAG_EXPERIMENTS,
                               recognition_experiment, resolve_named_experiment)
 from .research_snapshot import SNAPSHOT_DATE, SNAPSHOT_ID, default_snapshot_root
 from .structure_boundary import JOINT_LIFECYCLE_SCHEMA_VERSION
@@ -47,7 +48,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 WEB = os.path.join(os.path.dirname(__file__), "static")
 LIFECYCLE_SCHEMA_VERSION = JOINT_LIFECYCLE_SCHEMA_VERSION
 DISPLAY_DERIVATION_VERSION = "scan_decision_v4_watch_2atr"
-DEFAULT_MARKET_RECOGNITION_EXPERIMENT = "pole_rails_flag_fit_lower_gap2"
+DEFAULT_MARKET_RECOGNITION_EXPERIMENT = MARKET_RECOGNITION_EXPERIMENT
+MARKET_SCAN_PATTERN_TYPES = tuple(shape for shape in PRODUCTION_SCAN_PATTERN_TYPES if shape != "triangle_top")
 
 
 def _resolve_recognition_config(experiment: Optional[str] = None):
@@ -315,8 +317,10 @@ def _analyze_scan_instrument(instrument, params, root=None):
     root = ROOT if root is None else root
     recognition_cfg = _resolve_recognition_config(params.get("experiment"))
     selected_shapes = params.get("pattern_types")
+    available_shapes = (MARKET_SCAN_PATTERN_TYPES if getattr(recognition_cfg, "unified_bull_flag", False)
+                        else PRODUCTION_SCAN_PATTERN_TYPES)
     scope = ({"scan_pattern_types": selected_shapes}
-             if selected_shapes and set(selected_shapes) != set(PRODUCTION_SCAN_PATTERN_TYPES) else {})
+             if selected_shapes and set(selected_shapes) != set(available_shapes) else {})
     kind,code=instrument.kind,instrument.code
     failure_rank = {"action_priority":5,"confirmed_timeframes":0,"reward_risk":0,
                     "risk_pct":1,"confirmation_ordinal":0}
@@ -507,7 +511,8 @@ def home():
 @app.get("/api/v1/health")
 def health():
     return {"status":"ok","system":"caisen-volume-price","rule_version":RULE_VERSION,"app_version":__version__,
-            "broker_orders":False,"scan_pattern_types":PRODUCTION_SCAN_PATTERN_TYPES,
+            "broker_orders":False,"scan_pattern_types":MARKET_SCAN_PATTERN_TYPES,
+            "recognition_experiment":DEFAULT_MARKET_RECOGNITION_EXPERIMENT,
             "research_snapshot_date":SNAPSHOT_DATE}
 
 
@@ -774,14 +779,15 @@ def start_scan(params: dict):
         if requested_experiment is not None and not isinstance(requested_experiment, str):
             raise HTTPException(400, "experiment must be a string")
         experiment = requested_experiment.strip().lower() if requested_experiment else requested_experiment
-        if experiment not in (None, "", DEFAULT_MARKET_RECOGNITION_EXPERIMENT,
-                              "v8", "pure_neckline_bottom_v8_pole_patterns", "unified_bull_flag"):
+        if experiment not in UNIFIED_BULL_FLAG_EXPERIMENTS and experiment not in (
+            None, "", "pole_rails_flag_fit_lower_gap2", "v8", "pure_neckline_bottom_v8_pole_patterns",
+        ):
             raise HTTPException(400, "当前识别配置不支持限定扫描形态")
-        if experiment == "unified_bull_flag" and "triangle_top" in shape_types:
+        if (experiment or DEFAULT_MARKET_RECOGNITION_EXPERIMENT) in UNIFIED_BULL_FLAG_EXPERIMENTS and "triangle_top" in shape_types:
             raise HTTPException(400, "统一下飘旗形实验请使用 bull_flag 扫描整理中继形态")
         params["pattern_types"] = list(dict.fromkeys(shape_types))
     elif not params.get("experiment"):
-        params["pattern_types"] = list(PRODUCTION_SCAN_PATTERN_TYPES)
+        params["pattern_types"] = list(MARKET_SCAN_PATTERN_TYPES)
     try:
         version_metadata = _scan_version_metadata(params.get("experiment"))
     except ValueError as exc:
@@ -969,10 +975,11 @@ def _daily_job_or_404(job_id):
 
 @app.post("/api/v1/backtests",status_code=202)
 def start_daily_backtest(params: dict):
-    if params and params != {"experiment": "unified_bull_flag"}:
-        raise HTTPException(400,"daily backtest configuration is fixed")
-    recognition_config = (resolve_named_experiment(params["experiment"]) if params
-                          else production_default_recognition_config())
+    experiment = params.get("experiment")
+    if params and (params.keys() != {"experiment"} or not isinstance(experiment, str)
+                   or experiment not in UNIFIED_BULL_FLAG_EXPERIMENTS):
+        raise HTTPException(400, "daily backtest configuration is fixed")
+    recognition_config = _resolve_recognition_config(experiment)
     import sys
     from .daily_research import resolve_daily_research_config
     daily_research_mod = sys.modules.get(__package__ + ".daily_research")

@@ -25,6 +25,28 @@ def _pattern(pattern_id, pattern_type, events):
                 "attempt_events": events}}]}
 
 
+def test_compact_pattern_history_keeps_distinct_attempts_and_flag_exit_evidence():
+    from caisen.paired_replay import compact_pattern_history, _event_stats
+
+    refit = {"kind": "rail_refitted", "date": "2026-01-01", "index": 4, "candidate_id": "rail"}
+    attempt = {"kind": "attempt_started", "date": "2026-01-02", "index": 5,
+               "candidate_id": "rail", "attempt_id": "a", "atr14_previous": 0.4, "required_close": 10.3}
+    other_attempt = {**attempt, "attempt_id": "b"}
+    exit_trigger = {"kind": "invalidated", "date": "2026-01-03", "boundary": 10.0, "threshold": 9.6,
+                    "atr_buffer": 0.4, "close": 9.5, "reason": "close_below_dynamic_structure_exit"}
+    unlocked = {"kind": "target_unlocked", "date": "2026-01-02", "index": 5, "price": 12.0}
+    terminated = {"kind": "pole_terminated", "date": "2026-01-04", "index": 7,
+                  "reason": "flag_max_retracement"}
+    events = [refit, attempt, other_attempt, unlocked, exit_trigger, terminated]
+    pattern = _pattern("flag", "bull_flag", [*events, refit.copy(), attempt.copy(), exit_trigger.copy()])
+
+    archived = compact_pattern_history(pattern)
+
+    assert archived["evidence"][0]["value"]["events"] == events
+    assert compact_pattern_history(archived) == archived
+    assert _event_stats([], [archived]) == _event_stats([], [pattern])
+
+
 def test_paired_replay_reports_conflicts_waits_and_paired_trade_metrics():
     from caisen.paired_replay import summarize_paired_replay
 

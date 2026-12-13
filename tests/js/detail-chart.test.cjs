@@ -32,6 +32,14 @@ test('only selected structure contributes levels; clipped boundary survives zoom
   assert.match(nodes.chartPattern.textContent, /2026-01-02.*2026-01-03.*2026-01-06/);
 });
 
+test('dynamic flag exit suppresses the fixed invalidation overlay', () => {
+  context.selectedPattern = {...selected, evidence:[
+    {code:'flag_breakout', value:{structure_exit_price:15, dynamic_structure_exit:{upper_rail:{slope:-.1, intercept:20}}}}
+  ]};
+  context.renderDetailChart(input, 4);
+  assert.equal(option.series[0].markLine, undefined);
+});
+
 test('no selected shape means no unlabeled overlapping overlays', () => {
   context.selectedPattern = null;
   context.renderDetailChart(input, 4);

@@ -121,6 +121,36 @@ def compute_prior_position_ratio(
     return float(min(max(ratio, 0.0), 1.0))
 
 
+def _confirmed_pole_swings(values, first_index, peak_index, direction):
+    """Yield the last index of each confirmed swing, including flat extremes."""
+    while first_index > 0 and values[first_index] == values[first_index - 1]:
+        first_index -= 1
+    index = max(1, first_index)
+    while index < peak_index:
+        level = values[index]
+        if direction * (level - values[index - 1]) > 0:
+            end = index
+            while end < peak_index and values[end + 1] == level:
+                end += 1
+            if end < peak_index and direction * (level - values[end + 1]) > 0:
+                yield end
+            index = end
+        index += 1
+
+
+def _pole_crosses_interruption(origin, origin_low, swings):
+    highest = origin_low
+    for index, high, low in swings:
+        if index <= origin:
+            continue
+        if low is not None and highest > origin_low:
+            if highest - low > 0.5 * (highest - origin_low) + 1e-12:
+                return True
+        if high is not None:
+            highest = max(highest, high)
+    return False
+
+
 def find_best_prior_thrust(
     hi0_idx: int,
     close_arr: list[float],
@@ -138,8 +168,9 @@ def find_best_prior_thrust(
     min_er: float = 0.45,
     min_gain_pct: float = 0.08,
     min_gain_atr: float = 4.0,
+    prefer_complete_pole: bool = False,
 ) -> Optional[PriorThrust]:
-    """Maximize close-based ER over causal origins whose highest wick is at `hi0_idx`."""
+    """Choose a causal origin whose highest wick is at `hi0_idx`."""
     if hi0_idx < min_bars or hi0_idx >= len(close_arr):
         return None
     hi_close = float(close_arr[hi0_idx])
@@ -150,7 +181,7 @@ def find_best_prior_thrust(
     atr_pct = (hi_atr / hi_close) if (math.isfinite(hi_atr) and hi_atr > 0.0) else 0.0
     required_gain = max(float(min_gain_pct), float(min_gain_atr) * atr_pct)
 
-    best_score: Optional[tuple[float, float, int]] = None
+    best_score: Optional[tuple[float, ...]] = None
     best_lo0: Optional[int] = None
     best_gain = 0.0
     best_er = 0.0
@@ -160,6 +191,16 @@ def find_best_prior_thrust(
     start_lo = max(0, hi0_idx - int(max_bars))
     end_lo = hi0_idx - int(min_bars)
     hi_prefix = float(close_abs_diff_prefix[hi0_idx])
+    swing_lows = set()
+    swings = []
+    if prefer_complete_pole:
+        swing_lows = set(_confirmed_pole_swings(low_arr, start_lo, hi0_idx, -1))
+        swing_highs = _confirmed_pole_swings(high_arr, start_lo + 1, hi0_idx, 1)
+        by_index = {index: (high_arr[index], None) for index in swing_highs}
+        for index in swing_lows:
+            high, _ = by_index.get(index, (None, None))
+            by_index[index] = high, low_arr[index]
+        swings = [(index, *by_index[index]) for index in sorted(by_index)]
 
     for lo0_idx in range(hi0_idx - 1, start_lo - 1, -1):
         # Any earlier origin would also include this higher high.
@@ -182,7 +223,12 @@ def find_best_prior_thrust(
         er = min(max(er, 0.0), 1.0)
         if er < float(min_er) - 1e-12:
             continue
-        score = (er, gain_pct, lo0_idx)
+        if prefer_complete_pole and _pole_crosses_interruption(lo0_idx, lo_price, swings):
+            continue
+        if lo0_idx in swing_lows:
+            score = (1, -lo0_idx)
+        else:
+            score = (0, er, gain_pct, lo0_idx)
         if best_score is None or score > best_score:
             best_score = score
             best_lo0 = lo0_idx
@@ -1866,6 +1912,8 @@ class PolePatternTracker:
         self.prior_price_context = prior_price_context or {}
 
         self.unified_bull_flag = bool(getattr(config, "unified_bull_flag", False))
+        self.flag_stop_reentry = bool(getattr(config, "flag_stop_reentry", False))
+        self.flag_pole_accounts = None
         self.bull_flag_v2_mode = bool(getattr(config, "bull_flag_v2_mode", False))
         self.pole_min_bars = int(getattr(config, "bull_flag_v2_pole_min_bars", 4))
         self.pole_max_bars = int(getattr(config, "bull_flag_v2_pole_max_bars", 25))
@@ -1970,7 +2018,8 @@ class PolePatternTracker:
     def _boundary_bin(self, val: float) -> int:
         return int(math.floor(float(val) / max(self.tick_size, 1e-6)))
 
-    def _is_flag_phase_consumed(self, upper_line: dict, hi0_idx: int, frozen_idx: int) -> bool:
+    def _is_flag_phase_consumed(self, upper_line: dict, hi0_idx: int, frozen_idx: int,
+                                *, ignore_same_pole=False) -> bool:
         mid_idx = 0.5 * (hi0_idx + frozen_idx)
         mid_val = _at(upper_line, mid_idx)
         b = self._boundary_bin(mid_val)
@@ -1979,6 +2028,8 @@ class PolePatternTracker:
                 tol = float(phase["tolerance"])
                 p_line = phase["line"]
                 p_hi0 = int(phase["hi0_idx"])
+                if ignore_same_pole and p_hi0 == hi0_idx:
+                    continue
                 p_end = int(phase["frozen_idx"])
                 cmp_left = max(hi0_idx, p_hi0)
                 cmp_right = min(frozen_idx, p_end)
@@ -2493,12 +2544,33 @@ class PolePatternTracker:
         offset = session.coordinate_offset
         return f"{self.code}:{self.timeframe}:unified_bull_flag:{peak + offset}:{channel.frozen_idx + offset}"
 
+    def _flag_pole_id(self, pole):
+        return f"{self.code}:{self.timeframe}:bull_flag:{pole.lo0_date}:{pole.hi0_date}"
+
     def _unified_flag_events(self, session, pattern, entry):
         lifecycle = next(item["value"] for item in pattern.evidence if item["code"] == "flag_lifecycle")
         attempt = entry.get("confirmation_attempt")
         events = entry["events"] + (attempt.events if attempt is not None else [])
         lifecycle["events"] = [dict(event, index=event["index"] + session.coordinate_offset)
                                for event in events]
+        if self.flag_stop_reentry:
+            pole = entry["pole"]
+            channel = entry["channel"]
+            boundary_id = self._unified_flag_boundary_id(session, pole.hi0_idx, channel)
+            for event in lifecycle["events"]:
+                if event["kind"] == "attempt_started":
+                    attempt_id = f'{event["candidate_id"]}:{event["index"]}'
+                if event["kind"] in {"attempt_started", "confirmed", "attempt_cancelled"}:
+                    event["attempt_id"] = attempt_id
+            pattern.evidence.append({"code": "flag_reentry", "value": {
+                "pole_id": self._flag_pole_id(pole),
+                "rail_known_at": channel.frozen_date,
+                "boundary_version_id": boundary_id,
+                "attempt_id": f"{boundary_id}:{attempt.start_index + session.coordinate_offset}"
+                if attempt is not None else None,
+                "account_eligibility": "requires_actual_fills",
+                "prior_confirmations": entry.get("confirmation_count", 0),
+            }})
         return lifecycle
 
     def _step_unified_flag(self, session, index, body_top, body_bottom, highs, lows, closes, atr):
@@ -2516,6 +2588,7 @@ class PolePatternTracker:
             elapsed = index - peak
             channel = entry["channel"]
             attempt = entry["confirmation_attempt"]
+            needs_refit = entry.get("needs_refit", False)
             reason = None
             if not valid_bar:
                 reason = "invalid_bar"
@@ -2532,7 +2605,15 @@ class PolePatternTracker:
                     reason = "flag_lower_rail_breakdown"
             if reason is not None:
                 self.active_peaks.pop(peak)
-                if channel is not None:
+                if needs_refit and entry.get("confirmed_pattern_id") in session.flag_instances:
+                    pattern = session.flag_instances[entry["confirmed_pattern_id"]]
+                    lifecycle = next(item["value"] for item in pattern.evidence
+                                     if item["code"] == "flag_lifecycle")
+                    lifecycle["events"].append({
+                        "kind": "pole_terminated", "reason": reason, "date": dates[index],
+                        "index": index + session.coordinate_offset,
+                    })
+                elif channel is not None:
                     pattern = self._build_flag_pattern(session, pole, channel, state="forming")
                     state = "expired" if reason in {"flag_max_duration", "flag_rails_intersected"} else "invalidated"
                     pattern.state = state
@@ -2543,9 +2624,20 @@ class PolePatternTracker:
                                                 "index": index + session.coordinate_offset})
                     self.invalidated_patterns.append(pattern)
                 continue
+            if self.flag_stop_reentry and self.flag_pole_accounts is not None:
+                account = self.flag_pole_accounts.get(self._flag_pole_id(pole))
+                if account is not None:
+                    exit_reason = account.get("exit_reason")
+                    if account["fills"] >= 3 or exit_reason in {"take_profit", "measured_target_already_passed"}:
+                        self.active_peaks.pop(peak)
+                        continue
+                    if exit_reason is None:
+                        continue
             if channel is not None:
                 upper_line = {"slope": channel.slope, "intercept": channel.upper_intercept}
-                if self._is_flag_phase_consumed(upper_line, peak, channel.frozen_idx):
+                if self._is_flag_phase_consumed(
+                        upper_line, peak, channel.frozen_idx,
+                        ignore_same_pole=self.flag_stop_reentry and entry.get("confirmation_count", 0) > 0):
                     self.active_peaks.pop(peak)
                     continue
                 if attempt is not None:
@@ -2553,11 +2645,13 @@ class PolePatternTracker:
                     if attempt.state == "cancelled":
                         entry["events"].extend(attempt.events)
                         entry["confirmation_attempt"] = None
-                elif usable_atr and 1.0 - (upper - lower) / channel.width <= 0.825 + 1e-12:
+                elif (not needs_refit and usable_atr
+                      and 1.0 - (upper - lower) / channel.width <= 0.825 + 1e-12):
                     attempt, _ = start_confirmation_attempt(
                         self._unified_flag_boundary_id(session, peak, channel),
                         channel.slope, channel.upper_intercept, index, dates[index], closes[index - 1],
                         upper - channel.slope, close, prev_atr, self.tick_size,
+                        buffer_multiple=0.5,
                         previous_close_above_refitted_rail=entry["refit_observation"] == index - 1,
                     )
                     entry["confirmation_attempt"] = attempt
@@ -2580,13 +2674,22 @@ class PolePatternTracker:
                     fitted = None
             if fitted is None:
                 continue
+            unchanged_upper = channel is not None and (
+                math.isclose(channel.slope, fitted.slope, rel_tol=0.0, abs_tol=1e-12)
+                and math.isclose(channel.upper_intercept, fitted.upper_intercept,
+                                 rel_tol=0.0, abs_tol=1e-9)
+            )
+            if needs_refit and unchanged_upper:
+                continue
             entry["channel"] = fitted
+            entry["needs_refit"] = False
+            if self.flag_stop_reentry and entry.get("confirmation_count", 0):
+                entry["events"].append({
+                    "kind": "rail_refitted", "date": dates[index], "index": index,
+                    "candidate_id": self._unified_flag_boundary_id(session, peak, fitted),
+                })
             if close > fitted.slope * index + fitted.upper_intercept:
-                if channel is None or not (
-                    math.isclose(channel.slope, fitted.slope, rel_tol=0.0, abs_tol=1e-12)
-                    and math.isclose(channel.upper_intercept, fitted.upper_intercept,
-                                     rel_tol=0.0, abs_tol=1e-9)
-                ):
+                if not unchanged_upper:
                     entry["refit_observation"] = index
                     entry["events"].append({
                         "kind": "refit_above_rail", "date": dates[index], "index": index,
@@ -2601,6 +2704,7 @@ class PolePatternTracker:
                 self.prefix_min_low, self.prefix_max_high, prior_price_context=self.prior_price_context,
                 min_bars=self.pole_min_bars, max_bars=self.pole_max_bars, min_er=self.pole_min_er,
                 min_gain_pct=self.pole_min_gain_pct, min_gain_atr=self.pole_min_gain_atr,
+                prefer_complete_pole=getattr(self.config, "complete_flag_pole", False),
             )
             if pole is not None:
                 self.active_peaks[index] = {"pole": pole, "channel": None, "events": [],
@@ -2625,7 +2729,15 @@ class PolePatternTracker:
             self._remember_consumed_flag_phase(confirmed_upper, confirmed_peak, frozen,
                                                confirmed_entry["confirmation_attempt"].atr_reference,
                                                "confirmed" if confirmed_peak == peak else "not_selected")
-            self.active_peaks.pop(confirmed_peak)
+            if self.flag_stop_reentry and confirmed_peak == peak:
+                confirmed_entry["confirmation_count"] = confirmed_entry.get("confirmation_count", 0) + 1
+                confirmed_entry["confirmed_pattern_id"] = pattern.pattern_id
+                confirmed_entry["confirmation_attempt"] = None
+                confirmed_entry["refit_observation"] = None
+                confirmed_entry["needs_refit"] = True
+                confirmed_entry["events"] = []
+            else:
+                self.active_peaks.pop(confirmed_peak)
         self.confirmed_patterns.append(pattern)
         return [pattern]
 
@@ -3304,10 +3416,13 @@ class PolePatternTracker:
             for hi0_idx, entry in self.active_peaks.items():
                 pole: Optional[PriorThrust] = entry.get("pole")
                 channel: Optional[FlagChannel] = entry.get("channel")
-                if pole is None or channel is None or hi0_idx in self.consumed_peak_indices:
+                if (pole is None or channel is None or hi0_idx in self.consumed_peak_indices
+                        or entry.get("needs_refit")):
                     continue
                 upper_local = {"slope": channel.slope, "intercept": channel.upper_intercept}
-                if self._is_flag_phase_consumed(upper_local, hi0_idx, channel.frozen_idx):
+                if self._is_flag_phase_consumed(
+                        upper_local, hi0_idx, channel.frozen_idx,
+                        ignore_same_pole=self.flag_stop_reentry and entry.get("confirmation_count", 0) > 0):
                     continue
                 pattern = self._build_flag_pattern(session, pole, channel, state="forming")
                 pattern.last_observed_date = session.date_strings[last_idx]

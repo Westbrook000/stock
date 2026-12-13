@@ -129,7 +129,7 @@ def test_refit_starts_confirmation_on_next_bar_and_preserves_earlier_snapshot():
         (2.31, 2.33, 2.28, 2.29), (2.29, 2.30, 2.20, 2.30),
         (2.28, 2.32, 2.27, 2.31), (2.28, 2.33, 2.28, 2.32),
         (2.30, 2.33, 2.25, 2.33), (3.07, 3.12, 2.86, 2.87),
-        (2.85, 2.85, 2.62, 2.63), (2.58, 2.65, 2.57, 2.59),
+        (2.42, 2.43, 2.40, 2.42), (2.58, 2.65, 2.57, 2.59),
     ], columns=["open", "high", "low", "close"])
     bars["date"] = pd.bdate_range(end="2006-01-17", periods=len(bars))
     bars["volume"] = 1000
@@ -149,7 +149,8 @@ def test_refit_starts_confirmation_on_next_bar_and_preserves_earlier_snapshot():
     assert observed["candidate_id"] == attempt["candidate_id"]
     assert attempt["crossing_basis"] == "close_above_refitted_rail"
     assert attempt["date"] == confirmation["date"] == unlock["date"] == signal["signal_date"]
-    assert attempt["required_close"] == pytest.approx(2.33 + attempt["atr14_previous"])
+    assert attempt["required_close"] == pytest.approx(2.3940568113791025)
+    assert confirmation["close"] == pytest.approx(2.42)
 
 
 def test_structure_exit_after_entry_day_cancels_the_just_submitted_protection():
@@ -165,3 +166,46 @@ def test_structure_exit_after_entry_day_cancels_the_just_submitted_protection():
     assert exit_order["role"] == "structure_exit"
     assert exit_order["date"] == "2025-02-25"
     assert exit_order["price"] == pytest.approx(11.35)
+
+
+@pytest.mark.parametrize(("retest", "expected"), [(12.5, 1), (11.0, 4), (12.0, 1)])
+def test_complete_pole_keeps_the_early_origin_through_at_most_half_retracement(retest, expected):
+    from itertools import accumulate
+
+    from caisen.pole_patterns import find_best_prior_thrust
+
+    lows = [11.1, 10, 11.2, 12.6, retest, retest + 0.05, 13.2, 14.2, 14.8, 15.3]
+    closes = [11.5, 10.4, 11.7, 13.3, retest + 0.3, retest + 0.42, 13.8, 14.6, 15.3, 15.8]
+    highs = [12, 10.9, 12.2, 14, retest + 0.6, retest + 0.7, 14.2, 15, 15.6, 16]
+    dates = [str(i) for i in range(len(lows))]
+    movement = [0, *accumulate(abs(b - a) for a, b in zip(closes, closes[1:]))]
+    args = (9, closes, highs, lows, [0.3] * 10, dates, movement,
+            list(accumulate(lows, min)), list(accumulate(highs, max)))
+
+    baseline = find_best_prior_thrust(*args, max_bars=60)
+    selected = find_best_prior_thrust(*args, max_bars=60, prefer_complete_pole=True)
+
+    assert baseline.lo0_idx == 4
+    assert selected.lo0_idx == expected
+    assert selected.pole_height == pytest.approx(5.0 if expected == 4 else 6.0)
+
+
+def test_complete_pole_drives_rail_proportions_and_trade_target():
+    bars = _make_bull_flag_v2_bars(osc_scale=2.3, breakout_above_hi0=True)
+    bars.loc[12, "low"] = 9.7
+    baseline, = _recognize(bars)["signals"]
+    with recognition_experiment(resolve_named_experiment("unified_bull_flag_complete_pole")):
+        result = recognize_daily_history(bars, "000001", "stock", scan_pattern_types={"bull_flag"})
+    signal, = result["signals"]
+    geometry = next(item["value"] for item in signal["pattern"]["evidence"]
+                    if item["code"] == "flag_geometry")
+
+    assert signal["signal_date"] == baseline["signal_date"]
+    assert _breakout(baseline["pattern"])["target"] == pytest.approx(13.3)
+    assert geometry["pole_lo0_index"] == 12
+    assert geometry["impulse"] == pytest.approx(2.3)
+    assert geometry["correction_ratio"] == pytest.approx(0.3043478261)
+    assert geometry["channel_width_ratio"] == pytest.approx(0.1441217391)
+    assert _breakout(signal["pattern"])["target"] == pytest.approx(13.6)
+    trade, = simulate_fixed_trades(bars, [signal])["trades"]
+    assert trade["target_price"] == pytest.approx(13.6)

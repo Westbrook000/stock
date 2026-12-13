@@ -21,7 +21,7 @@ from .main_bottoms import (
     _minimum_neckline_test_count, _same_neckline_boundary_phase,
     _neckline_test_tolerance_at,
 )
-from .patterns import PATTERN_LABELS, _line, _at, invalidation_atr_buffer
+from .patterns import PATTERN_LABELS, _line, _at, flag_structure_exit_buffer, invalidation_atr_buffer
 from .schemas import Pattern, Pivot
 
 ENGINE_VERSION = "caisen-joint-pattern-session-v14-triangle-first-upper-touch"
@@ -1091,6 +1091,17 @@ class DailyRecognitionSession:
 
     def _finalize_confirmed_bull_flag(self, pattern, date, known_date, out):
         """Apply nested main-bottom suppression and register a confirmed bull_flag instance."""
+        if getattr(self.recognition_config, "dynamic_flag_exit", False):
+            breakout = next(item["value"] for item in pattern.evidence
+                            if item.get("code") == "flag_breakout")
+            if breakout.get("structure_exit_price") is not None:
+                breakout["dynamic_structure_exit"] = {
+                    "upper_rail": deepcopy(pattern.neckline),
+                    "confirmation_index": int(pattern.confirmed_at),
+                    "confirmation_atr14": self.atr_values[-1],
+                    "confirmation_close": self.close_values[-1],
+                    "tick_size": self.tick_size,
+                }
         parent = self._main_parent_for_flag(pattern, date)
         flag_lifecycle = next(item["value"] for item in pattern.evidence
                               if item.get("code") == "flag_lifecycle")
@@ -1340,6 +1351,13 @@ class DailyRecognitionSession:
             if pattern.state != "confirmed" or coord_index <= int(pattern.confirmed_at):
                 continue
             detail = {item.get("code"): item.get("value") for item in pattern.evidence}
+            reentry = detail.get("flag_reentry")
+            accounts = (self.pole_pattern_tracker.flag_pole_accounts
+                        if self.pole_pattern_tracker is not None else None)
+            if reentry and accounts is not None:
+                account = accounts.get(reentry["pole_id"], {})
+                if reentry["attempt_id"] in account.get("closed_attempts", ()):
+                    continue
             breakout = detail.get("flag_breakout", {}) or {}
             geometry = detail.get("flag_geometry", {}) or {}
             boundary = pattern.invalidation
@@ -1358,18 +1376,26 @@ class DailyRecognitionSession:
             unlocked_now = False
             structure_exit = breakout.get("structure_exit_price")
             buf = 0.0 if structure_exit is not None else invalidation_atr_buffer(self.atr_values, index)
-            if structure_exit is not None and target is not None and float(row["high"]) >= float(target):
+            dynamic_exit = breakout.get("dynamic_structure_exit")
+            if dynamic_exit:
+                boundary = _at(dynamic_exit["upper_rail"], coord_index)
+                buf = flag_structure_exit_buffer(self.atr_values[index - 1], dynamic_exit["tick_size"])
+            target_live = not dynamic_exit or coord_index > int(pattern.confirmed_at) + 1
+            if (structure_exit is not None and target_live and target is not None
+                    and float(row["high"]) >= float(target)):
                 pattern.state = "target_reached"
                 event = {"date": date, "kind": "target_reached", "price": float(target),
                          "high": float(row["high"])}
             elif boundary is not None and float(row["close"]) < boundary - buf:
                 pattern.state = "invalidated"
                 event = {"date": date, "kind": "invalidated", "boundary": boundary,
-                         "reason": ("close_below_fixed_structure_exit" if structure_exit is not None
+                         "reason": ("close_below_dynamic_structure_exit" if dynamic_exit else
+                                    "close_below_fixed_structure_exit" if structure_exit is not None
                                     else "close_below_consolidation_low"),
                          "threshold": boundary - buf, "atr_buffer": buf,
                          "close": float(row["close"])}
-                pattern.invalidation = boundary
+                if not dynamic_exit:
+                    pattern.invalidation = boundary
             else:
                 if target is None and not breakout.get("measured_target_locked"):
                     target = breakout.get("target")
@@ -1415,6 +1441,15 @@ class DailyRecognitionSession:
             attached = self._attach_session_lifecycle(pattern)
             if pattern.state in {"invalidated", "target_reached"}:
                 self.retired_patterns[attached["instance_id"]] = deepcopy(pattern)
+
+    def _record_flag_broker_events(self, broker_events):
+        for pattern_id, event in broker_events:
+            pattern = self.flag_instances[pattern_id]
+            lifecycle = next(item["value"] for item in pattern.evidence if item["code"] == "flag_lifecycle")
+            lifecycle["events"].append(event)
+            lifecycle["position_state"] = "open" if event["kind"] == "broker_entry_filled" else "closed"
+            pattern.last_observed_date = max(pattern.last_observed_date or "", event["date"])
+        broker_events.clear()
 
     def _refresh_structures(self, changed_scales=None):
         """Refresh candidate sequences only when a confirmed large-scale pivot changes."""
@@ -2505,6 +2540,20 @@ def recognize_daily_history(bars, code, kind, trade_start=None, progress_callbac
     different recognition algorithm. Weekly callers must pass completed week
     bars and ``timeframe='1w'``.
     """
+    replay = _daily_history_replay(
+        bars, code, kind, trade_start, progress_callback, recognizer, performance,
+        tick_size, timeframe, scan_pattern_types)
+    try:
+        next(replay)
+    except StopIteration as finished:
+        return finished.value
+    raise RuntimeError("unexpected streamed recognition bar")
+
+
+def _daily_history_replay(bars, code, kind, trade_start=None, progress_callback=None,
+                          recognizer="boundary_first", performance=None, tick_size=None,
+                          timeframe="1d", scan_pattern_types=None, *, flag_pole_accounts=None,
+                          include_pattern_history=True, flag_broker_events=None):
     if recognizer not in {"v7", "boundary_first"}:
         raise ValueError("recognizer must be 'v7' or 'boundary_first'")
     if timeframe not in {"1d", "1w"}:
@@ -2554,22 +2603,32 @@ def recognize_daily_history(bars, code, kind, trade_start=None, progress_callbac
         boundary_first=(recognizer == "boundary_first"), timeframe=timeframe,
         provenance=provenance, prior_price_context=input_attrs.get("prior_price_context"),
         coordinate_offset=input_attrs.get("chart_offset", 0), scan_pattern_types=scan_pattern_types)
+    if session.pole_pattern_tracker is not None:
+        session.pole_pattern_tracker.flag_pole_accounts = flag_pole_accounts
     signals = []
+    broker_seconds = 0.0
     records = frame.to_dict("records")
-    for row in records:
+    for index, row in enumerate(records):
+        current_signals = []
         for signal in session.append_bar(row):
             if first is None or signal["signal_date"] >= first:
-                signals.append(signal)
-    session_seconds = time.perf_counter() - session_started
-    date_index = {value: index for index, value in enumerate(dates)}
-    for signal in signals:
-        next_index = date_index.get(signal["signal_date"], len(dates)) + 1
-        signal["entry_date"] = dates[next_index] if next_index < len(dates) else None
+                signal["entry_date"] = dates[index + 1] if index + 1 < len(dates) else None
+                current_signals.append(signal)
+        signals.extend(current_signals)
+        if flag_pole_accounts is not None and (first is None or dates[index] >= first):
+            yielded_at = time.perf_counter()
+            yield dates[index], current_signals
+            broker_seconds += time.perf_counter() - yielded_at
+            # Broker fills arrive before the next close is observed, including
+            # the same-date liquidation fill after the last market bar.
+            if flag_broker_events:
+                session._record_flag_broker_events(flag_broker_events)
+    session_seconds = time.perf_counter() - session_started - broker_seconds
 
     patterns_by_instance = {}
 
     def remember_pattern(pattern):
-        if pattern is None:
+        if not include_pattern_history or pattern is None:
             return
         lifecycle = session._attach_session_lifecycle(pattern)
         identity = lifecycle.get("instance_id", pattern.pattern_id)
@@ -2626,7 +2685,7 @@ def recognize_daily_history(bars, code, kind, trade_start=None, progress_callbac
     patterns = sorted(patterns_by_instance.values(),
                       key=lambda pattern: (pattern.formed_at, pattern.pattern_type, pattern.pattern_id),
                       reverse=True)
-    elapsed = time.perf_counter() - started
+    elapsed = time.perf_counter() - started - broker_seconds
     final_performance = {**session.performance,
                          "confirmed_instances": sum(len(item.get("pattern_ids", []))
                                                      for item in signals),

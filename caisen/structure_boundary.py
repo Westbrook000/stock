@@ -125,7 +125,11 @@ def start_confirmation_attempt(candidate_id, slope, intercept, index, date,
                                previous_atr, tick_size, buffer_multiple=1.0,
                                minimum_ticks=2.0, direct_confirmation_price=None, *,
                                previous_close_above_refitted_rail=False):
-    """Freeze the buffered price on a fresh cross or a qualified refit continuation."""
+    """Freeze the buffered price on a fresh cross or a qualified refit continuation.
+
+    The caller may opt in to continuation only for the bar immediately after
+    recording a close above this same refitted rail.
+    """
     import math
     index = int(index)
     previous_close = float(previous_close)

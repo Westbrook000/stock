@@ -99,6 +99,7 @@ def build_trade_plan(pattern, entry_price, cash=100000, lot_size=100, bars=None,
     if shares == 0:
         reasons.append('insufficient_cash_or_liquidity')
     active_target = measured.get('price') if measured.get('status') == 'active' else None
+    structure_exit = measured.get("structure_exit_price")
     risk_per_share = entry * STOP_FRACTION if valid_entry else None
     reward_risk = ((active_target - entry) / risk_per_share
                    if active_target is not None and risk_per_share else None)
@@ -111,6 +112,9 @@ def build_trade_plan(pattern, entry_price, cash=100000, lot_size=100, bars=None,
         'structure_level': structure_level,
         'structure_level_basis': 'confirmation_day_frozen_boundary',
         'shape_targets': p.get('targets', []), 'stop_basis': 'actual_entry_fixed_fraction',
+        **({'structure_exit_price': structure_exit,
+            'structure_exit_basis': 'close_below_buffered_frozen_breakout_support'}
+           if structure_exit is not None else {}),
         'planned_risk_pct': STOP_FRACTION, 'net_reward_risk': reward_risk,
         'reward_risk': reward_risk, 'reward_risk_basis': 'latest_close_reference_indicative',
         'highest_allowed_entry': None, 'shares': shares,

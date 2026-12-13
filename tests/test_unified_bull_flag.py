@@ -1,0 +1,112 @@
+import pytest
+
+from caisen.daily_incremental import recognize_daily_history
+from caisen.fixed_backtest import simulate_fixed_trades
+from caisen.plans import build_trade_plan
+from caisen.research_config import recognition_experiment, resolve_named_experiment
+from caisen.structure_boundary import confirmation_snapshot
+from test_bull_flag_v2 import _make_bull_flag_v2_bars
+
+
+def _recognize(bars):
+    with recognition_experiment(resolve_named_experiment("unified_bull_flag")):
+        return recognize_daily_history(bars, "000001", "stock", scan_pattern_types={"bull_flag"})
+
+
+def _breakout(pattern):
+    return next(item["value"] for item in pattern["evidence"] if item["code"] == "flag_breakout")
+
+
+def test_unified_flag_enters_with_locked_target_and_updates_original_instance():
+    bars = _make_bull_flag_v2_bars(osc_scale=2.3)
+    # A deeper low before the unlock contributes to the target. The unlock-day
+    # low and an unlock-day touch of the target must not be used.
+    bars.loc[38, "low"] = 11.2
+    bars.loc[39, ["low", "high"]] = [11.1, 14.0]
+    prefix = _recognize(bars.iloc[:37])
+    full = _recognize(bars)
+    assert len(prefix["signals"]) == len(full["signals"]) == 1
+    first = prefix["signals"][0]
+    signal = full["signals"][0]
+    assert first["pattern"] == signal["pattern"]
+    assert signal["signal_date"] == "2025-02-21"
+    assert signal["entry_date"] == "2025-02-24"
+    assert signal["pattern_types"] == ["bull_flag"]
+    assert _breakout(signal["pattern"])["measured_target_locked"]
+    plan = build_trade_plan(first["pattern"], 11.9, bars=bars.iloc[:37])
+    assert plan["decision"] == "CONSIDER_BUY"
+    assert plan["measured_target_status"] == "pending_prior_high"
+    assert plan["structure_exit_price"] == pytest.approx(11.4724037616)
+    trade, = simulate_fixed_trades(bars, [signal])["trades"]
+    assert trade["exit_reason"] == "take_profit"
+    assert trade["measured_target_unlocked_date"] == "2025-02-26"
+    assert trade["target_price"] == pytest.approx(13.2)
+    assert trade["exit_date"] > trade["measured_target_unlocked_date"]
+    pattern, = [p for p in full["patterns"] if p.pattern_id == signal["primary_pattern_id"]]
+    assert pattern.targets == pytest.approx([13.2])
+    historical = confirmation_snapshot(pattern).to_dict()
+    assert _breakout(historical)["measured_target_locked"]
+    assert historical["targets"] == []
+
+
+def test_unified_flag_structure_exit_executes_at_following_open():
+    bars = _make_bull_flag_v2_bars(osc_scale=2.3, clear_hi0_offset=None)
+    bars.loc[38, ["open", "high", "low", "close"]] = [11.7, 11.75, 11.35, 11.4]
+    bars.loc[39, ["open", "high", "low", "close"]] = [11.3, 11.9, 11.25, 11.9]
+    result = _recognize(bars)
+    signal = result["signals"][0]
+    trade = simulate_fixed_trades(bars, [signal])["trades"][0]
+    assert trade["exit_reason"] == "structure_exit"
+    assert trade["exit_date"] == "2025-02-26"
+    assert trade["exit_price"] == pytest.approx(11.3)
+    pattern, = [p for p in result["patterns"] if p.pattern_id == signal["primary_pattern_id"]]
+    assert pattern.state == "invalidated"
+
+
+@pytest.mark.parametrize(("upper_slope", "lower_slope", "width", "expected"), [
+    (-0.035, -0.035, 0.40, "parallel"),
+    (-0.045, -0.020, 0.60, "converging"),
+    (0.0, 0.025, 0.65, "rising_floor"),
+    (0.0, 0.0, 0.60, None),
+    (-0.020, -0.055, 0.40, None),
+])
+def test_only_nonexpanding_flag_rail_geometries_can_confirm(upper_slope, lower_slope, width, expected):
+    bars = _make_bull_flag_v2_bars()
+    for step in range(1, 9):
+        upper = 12 + step * upper_slope
+        lower = 12 - width + step * lower_slope
+        close = lower + 0.02 if step % 2 else upper - 0.02
+        bars.loc[27 + step, ["open", "high", "low", "close"]] = [close, close + 0.02, close - 0.02, close]
+    result = _recognize(bars)
+    if expected is None:
+        assert not result["signals"]
+        return
+    signal, = result["signals"]
+    pattern = signal["pattern"]
+    geometry = next(item["value"] for item in pattern["evidence"] if item["code"] == "flag_geometry")
+    assert signal["pattern_types"] == ["bull_flag"]
+    upper = pattern["neckline"]["slope"]
+    lower = geometry["lower_rail"]["slope"]
+    if expected == "parallel":
+        assert lower == pytest.approx(upper)
+        assert upper < 0
+    elif expected == "rising_floor":
+        assert upper == pytest.approx(0)
+        assert lower > 0
+    else:
+        assert upper < lower < 0
+
+
+def test_already_live_target_is_processed_before_close_exit_of_same_bar():
+    bars = _make_bull_flag_v2_bars(osc_scale=2.3)
+    bars.loc[38, "low"] = 11.2
+    bars.loc[39, ["low", "high"]] = [11.1, 14.0]
+    bars.loc[40, ["open", "high", "low", "close"]] = [12.0, 14.0, 11.3, 11.4]
+    result = _recognize(bars)
+    signal = result["signals"][0]
+    trade, = simulate_fixed_trades(bars, [signal])["trades"]
+    pattern, = [p for p in result["patterns"] if p.pattern_id == signal["primary_pattern_id"]]
+    assert trade["exit_reason"] == "take_profit"
+    assert trade["exit_date"] == "2025-02-27"
+    assert pattern.state == "target_reached"
+    assert pattern.last_observed_date == trade["exit_date"]

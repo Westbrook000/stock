@@ -204,18 +204,20 @@ def _measured_pattern_target(pattern, signal, bars, date_to_index):
         impulse = float(flag.get("impulse_size", first_wave_high - wave_low))
         if not all(math.isfinite(value) for value in (wave_low, first_wave_high, pullback_low, impulse)) or impulse <= 0:
             return None
+        structure_exit = flag.get("structure_exit_price")
+        exit_evidence = {"structure_exit_price": float(structure_exit)} if structure_exit is not None else {}
         if flag.get("measured_target_locked") is True:
             return {"price": None, "status": "pending_prior_high",
                     "source_pattern_id": pattern.get("pattern_id"),
                     "method": "bull_flag_pullback_low_plus_first_wave_impulse",
                     "first_wave_high": first_wave_high, "pullback_low": pullback_low,
-                    "impulse": impulse}
+                    "impulse": impulse, **exit_evidence}
         return {"price": pullback_low + impulse, "status": "active",
                 "source_pattern_id": pattern.get("pattern_id"),
                 "method": "bull_flag_pullback_low_plus_first_wave_impulse",
-                "unlocked_date": signal_date,
+                "unlocked_date": flag.get("target_unlocked_date") or signal_date,
                 "first_wave_high": first_wave_high, "pullback_low": pullback_low,
-                "impulse": impulse}
+                "impulse": impulse, **exit_evidence}
 
     stored = _pattern_value(pattern, "targets")
     prices = stored.get("prices") or []
@@ -299,7 +301,7 @@ def _select_measured_target(signal, entry_price, bars, date_to_index):
         if measured["status"] == "pending_prior_high":
             pending = pending or measured
             continue
-        if float(measured["price"]) > float(entry_price):
+        if measured.get("structure_exit_price") is not None or float(measured["price"]) > float(entry_price):
             return measured
         invalid = True
     if pending is not None:
@@ -339,6 +341,13 @@ class _FixedRiskRewardStrategy(bt.Strategy):
         today = self.data.datetime.date(0).isoformat()
         if self.position.size == 0 and self.exit_orders:
             self._cancel_exit_orders()
+        if self.position.size and self.position_meta and self.position_meta.pop("structure_exit_pending", False):
+            if float(self.data.open[0]) > self.position_meta["stop_price"]:
+                self._cancel_exit_orders()
+                order = self.close(exectype=bt.Order.Market)
+                self.pending = order.ref
+                self.order_meta[order.ref] = {"role": "structure_exit"}
+                return
         if self.position.size and self.position_meta and self.position_meta.get("target_overshot"):
             if float(self.data.open[0]) <= self.position_meta["stop_price"]:
                 # Preserve the stop's gap fill when the next open crosses it.
@@ -396,28 +405,41 @@ class _FixedRiskRewardStrategy(bt.Strategy):
             order = self.close(exectype=bt.Order.Market)
             self.pending = order.ref
             self.order_meta[order.ref] = {"role": "end_of_period"}
-        elif self.position.size and self.position_meta and self.position_meta.get("measured_target_status") == "pending_prior_high":
-            target_meta = self.position_meta
-            if float(self.data.close[0]) > target_meta["first_wave_high"]:
-                target = target_meta["pullback_low"] + target_meta["impulse"]
-                target_meta.update({"target_price": float(target), "measured_target_price": float(target),
-                                    "measured_target_status": "active",
-                                    "measured_target_unlocked_date": today})
-                if target <= float(self.data.close[0]):
-                    target_meta["target_overshot"] = True
-                else:
-                    stop = next((order for order in self.exit_orders.values()
-                                 if self.order_meta.get(order.ref, {}).get("role") == "stop_loss"), None)
-                    limit = self.sell(size=target_meta["shares"], exectype=bt.Order.Limit,
-                                      price=target, oco=stop)
-                    self.exit_orders[limit.ref] = limit
-                    self.order_meta[limit.ref] = {"role": "take_profit"}
+        elif self.position.size and self.position_meta:
+            self._advance_position_at_close(today)
         close = float(self.data.close[0])
         invested_value = float(self.position.size) * close
         self.curve.append({"date": today, "cash": float(self.broker.getcash()),
                            "invested_value": invested_value,
                            "equity": float(self.broker.getcash()) + invested_value,
                            "shares": int(self.position.size)})
+
+    def _advance_position_at_close(self, today):
+        target_meta = self.position_meta
+        close = float(self.data.close[0])
+        structure_exit = target_meta.get("structure_exit_price")
+        if structure_exit is not None and close < structure_exit:
+            target_meta["structure_exit_pending"] = True
+            return
+        if target_meta.get("measured_target_status") != "pending_prior_high":
+            return
+        if close <= target_meta["first_wave_high"]:
+            if structure_exit is not None:
+                target_meta["pullback_low"] = min(target_meta["pullback_low"], float(self.data.low[0]))
+            return
+        target = target_meta["pullback_low"] + target_meta["impulse"]
+        target_meta.update({"target_price": float(target), "measured_target_price": float(target),
+                            "measured_target_status": "active",
+                            "measured_target_unlocked_date": today})
+        if structure_exit is None and target <= close:
+            target_meta["target_overshot"] = True
+        else:
+            stop = next((order for order in self.exit_orders.values()
+                         if self.order_meta.get(order.ref, {}).get("role") == "stop_loss"), None)
+            limit = self.sell(size=target_meta["shares"], exectype=bt.Order.Limit,
+                              price=target, oco=stop)
+            self.exit_orders[limit.ref] = limit
+            self.order_meta[limit.ref] = {"role": "take_profit"}
 
     def notify_order(self, order):
         meta = self.order_meta.get(order.ref)
@@ -465,6 +487,8 @@ class _FixedRiskRewardStrategy(bt.Strategy):
                                       "pullback_low": measured.get("pullback_low"),
                                       "impulse": measured.get("impulse"),
                                       "split": signal.get("split", "development")}
+                if measured.get("structure_exit_price") is not None:
+                    self.position_meta["structure_exit_price"] = measured["structure_exit_price"]
                 # These children are submitted only after the entry fill. The
                 # broker cannot evaluate them against the already processed
                 # entry bar; it activates them on the next trading bar (T+1).
@@ -736,6 +760,9 @@ def _experiment_spec(experiment_id):
         return (RecognitionExperimentConfig(experiment_id, minimum_neckline_tests=3,
                                             admission_types=EXPERIMENT_PATTERN_TYPES),
                 "current_four_type_admission")
+    if experiment_id == "unified_bull_flag":
+        from .research_config import resolve_named_experiment
+        return resolve_named_experiment(experiment_id), "none"
     raise ValueError("unsupported research experiment: %s" % experiment_id)
 
 

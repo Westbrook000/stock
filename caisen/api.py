@@ -770,10 +770,15 @@ def start_scan(params: dict):
         if (not isinstance(shape_types, list) or not shape_types
                 or any(shape not in PRODUCTION_SCAN_PATTERN_TYPES for shape in shape_types)):
             raise HTTPException(400, "请选择至少一种当前启用的形态")
-        experiment = params.get("experiment")
+        requested_experiment = params.get("experiment")
+        if requested_experiment is not None and not isinstance(requested_experiment, str):
+            raise HTTPException(400, "experiment must be a string")
+        experiment = requested_experiment.strip().lower() if requested_experiment else requested_experiment
         if experiment not in (None, "", DEFAULT_MARKET_RECOGNITION_EXPERIMENT,
-                              "v8", "pure_neckline_bottom_v8_pole_patterns"):
-            raise HTTPException(400, "指定扫描形态需要使用默认市场识别配置或 V8 配置")
+                              "v8", "pure_neckline_bottom_v8_pole_patterns", "unified_bull_flag"):
+            raise HTTPException(400, "当前识别配置不支持限定扫描形态")
+        if experiment == "unified_bull_flag" and "triangle_top" in shape_types:
+            raise HTTPException(400, "统一下飘旗形实验请使用 bull_flag 扫描整理中继形态")
         params["pattern_types"] = list(dict.fromkeys(shape_types))
     elif not params.get("experiment"):
         params["pattern_types"] = list(PRODUCTION_SCAN_PATTERN_TYPES)
@@ -905,7 +910,7 @@ def _daily_backtest_worker(job_id, params):
             progress_callback=on_progress,recognizer=params["recognizer"],
             execution_mode=params["execution_mode"],
             signal_cache_dir=PROJECT_ROOT/"state"/"signal_cache",
-            recognition_config=production_default_recognition_config(),
+            recognition_config=resolve_named_experiment(params["recognition_experiment"]),
             worker_source_override=params["worker_source"], snapshot_root=params["snapshot_root"])
         for field in ("strategy_version","recognizer_version","engine_version","source_rule_version","versions"):
             if result.get(field) != params.get(field):
@@ -964,8 +969,10 @@ def _daily_job_or_404(job_id):
 
 @app.post("/api/v1/backtests",status_code=202)
 def start_daily_backtest(params: dict):
-    if params:
+    if params and params != {"experiment": "unified_bull_flag"}:
         raise HTTPException(400,"daily backtest configuration is fixed")
+    recognition_config = (resolve_named_experiment(params["experiment"]) if params
+                          else production_default_recognition_config())
     import sys
     from .daily_research import resolve_daily_research_config
     daily_research_mod = sys.modules.get(__package__ + ".daily_research")
@@ -985,14 +992,13 @@ def start_daily_backtest(params: dict):
                 effective = {**effective, "workers": fb_workers, "worker_source": "default_multiprocess_fallback"}
     job_id=uuid.uuid4().hex
     output_dir=PROJECT_ROOT/"state"/"daily_backtests"/job_id
-    default_rec_cfg = production_default_recognition_config()
     snapshot_root = default_snapshot_root().resolve()
     normalized={"universe_id":"daily_800_stock_200_etf_v1",
                 "date_to":SNAPSHOT_DATE,"snapshot_id":SNAPSHOT_ID,"snapshot_root":str(snapshot_root),
                 "trade_start":None,"trade_start_policy":"all_history",
                 **effective,
-                "recognition_experiment":default_rec_cfg.experiment_id,
-                "recognition_config":list(default_rec_cfg.cache_key()),
+                "recognition_experiment":recognition_config.experiment_id,
+                "recognition_config":list(recognition_config.cache_key()),
                 "strategy":effective["strategy_version"],
                 "initial_cash_per_symbol":effective["trading_rules"]["initial_cash_per_symbol"],
                 "stop_pct":effective["trading_rules"]["stop_fraction"],

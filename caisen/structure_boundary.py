@@ -722,6 +722,18 @@ def confirmation_snapshot(pattern):
         elif code in {"structure_invalidation", "neckline_invalidation", "structure_window_invalidation", "target_reached"}:
             if isinstance(value, dict) and value.get("date", "") > cutoff:
                 item["value"] = None
+        elif code == "flag_breakout" and isinstance(value, dict) and "pullback_low_at_confirmation" in value:
+            value["pullback_low"] = value["pullback_low_at_confirmation"]
+            if not value.get("target_unlocked_date") or value["target_unlocked_date"] > cutoff:
+                value.update({"measured_target_locked": True, "flag_breakout_stage": "channel_breakout",
+                              "target": None, "target_unlocked_date": None})
+                snapshot.targets = []
+        elif code == "flag_lifecycle" and isinstance(value, dict) and any(
+                item.get("code") == "flag_breakout"
+                and "structure_exit_price" in (item.get("value") or {}) for item in snapshot.evidence):
+            value["events"] = [event for event in value.get("events", []) if event.get("date", "") <= cutoff]
+            value["state"] = "confirmed"
+            value["target"] = snapshot.targets[0] if snapshot.targets else None
         elif code == "weak_crossings" and isinstance(value, list):
             item["value"] = [entry for entry in value
                              if isinstance(entry, dict) and entry.get("date", "") <= cutoff]

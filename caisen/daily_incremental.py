@@ -1356,11 +1356,17 @@ class DailyRecognitionSession:
             target = lifecycle.get("target")
             event = None
             unlocked_now = False
-            buf = invalidation_atr_buffer(self.atr_values, index)
-            if boundary is not None and float(row["close"]) < boundary - buf:
+            structure_exit = breakout.get("structure_exit_price")
+            buf = 0.0 if structure_exit is not None else invalidation_atr_buffer(self.atr_values, index)
+            if structure_exit is not None and target is not None and float(row["high"]) >= float(target):
+                pattern.state = "target_reached"
+                event = {"date": date, "kind": "target_reached", "price": float(target),
+                         "high": float(row["high"])}
+            elif boundary is not None and float(row["close"]) < boundary - buf:
                 pattern.state = "invalidated"
                 event = {"date": date, "kind": "invalidated", "boundary": boundary,
-                         "reason": "close_below_consolidation_low",
+                         "reason": ("close_below_fixed_structure_exit" if structure_exit is not None
+                                    else "close_below_consolidation_low"),
                          "threshold": boundary - buf, "atr_buffer": buf,
                          "close": float(row["close"])}
                 pattern.invalidation = boundary
@@ -1386,7 +1392,12 @@ class DailyRecognitionSession:
                                      "target_unlocked_date": date})
                     pattern.targets = [float(target)]
                     unlocked_now = True
-                if target is not None and float(row["high"]) >= float(target):
+                    if structure_exit is not None:
+                        lifecycle.setdefault("events", []).append({"kind": "target_unlocked", "date": date,
+                                                                  "index": coord_index, "price": target})
+                if structure_exit is not None and target is None:
+                    breakout["pullback_low"] = min(float(breakout["pullback_low"]), float(row["low"]))
+                if structure_exit is None and target is not None and float(row["high"]) >= float(target):
                     pattern.state = "target_reached"
                     event = {"date": date, "kind": "target_reached", "price": float(target),
                              "high": float(row["high"])}
@@ -2358,7 +2369,6 @@ class DailyRecognitionSession:
         self.volume_values.append(float(row.get("volume", np.nan)))
         self._prefix_frame_cache = None
         self._prefix_frame_cache_length = -1
-        self._growing_buffers = {}
         date_text = str(row["date"].date())
         previous_date_count = len(self.date_strings)
         self.date_strings.append(date_text)

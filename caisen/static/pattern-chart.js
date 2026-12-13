@@ -207,6 +207,12 @@
         const hi0Idx=(fg.pole_hi0_date?byDate.get(fg.pole_hi0_date):undefined)??anchors[1]?.index??start;
         boundaries.push(buildRail(hi0Idx,'旗形上轨',pattern.neckline,'#176b87','solid'));
         boundaries.push(buildRail(hi0Idx,'旗形下轨',fg.lower_rail,'#5d4eaa','dashed'));
+        const breakout=values.flag_breakout;
+        if(Number.isFinite(breakout?.structure_exit_price)){
+          const attemptIdx=byDate.get(breakout.attempt_started_at)??hi0Idx;
+          boundaries.push(buildRail(attemptIdx,'固定结构退出价',
+            {slope:0,intercept:breakout.structure_exit_price},'#b45309','dashed'));
+        }
       }else{
         const tg=values.triangle_geometry;
         const triStart=Math.min(...anchors.map(a=>a.index));

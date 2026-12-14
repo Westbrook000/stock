@@ -212,4 +212,59 @@ def test_pattern_quality_metrics_in_calculate_metrics_research_and_batch():
     assert shape_group["stop_loss_rate"] == 0.5
 
 
+def test_concurrent_trades_produce_normalized_non_flat_daily_equity_and_block_same_day_same_pole(monkeypatch):
+    from caisen import daily_incremental
+    from caisen.fixed_backtest import simulate_flag_reentry_history
+    from caisen.research_config import resolve_named_experiment
+
+    frame = _bars([
+        ("2024-01-01", 10.0, 10.2, 9.8, 10.0, 1000),
+        ("2024-01-02", 10.0, 10.4, 9.5, 9.6, 1000),
+        ("2024-01-03", 9.6, 12.5, 9.5, 12.2, 1000),
+    ])
+
+    def flag_pat(pid, pole_id):
+        return {
+            "pattern_id": pid,
+            "pattern_type": "bull_flag",
+            "direction": "bullish",
+            "confirmed_at": 0,
+            "key_points": {"pivot_1": 7.0, "pullback_low": 10.0},
+            "evidence": [
+                {"code": "flag_breakout", "value": {"target": 12.0, "prior_high": 11.0}},
+                {"code": "flag_geometry", "value": {"version": "unified_v1"}},
+                {"code": "flag_reentry", "value": {
+                    "pole_id": pole_id,
+                    "rail_known_at": "2024-01-01",
+                    "boundary_version_id": f"rail-{pid}",
+                    "attempt_id": pid,
+                }},
+            ],
+        }
+
+    s_day0 = _signal([flag_pat("a1", "pole-A"), flag_pat("a2", "pole-A"), flag_pat("b1", "pole-B")], "2024-01-01", "2024-01-02")
+
+    def fake_replay(*args, **kwargs):
+        yield ("2024-01-01", [s_day0])
+        yield ("2024-01-02", [])
+        yield ("2024-01-03", [])
+        return {"signals": [s_day0], "patterns": [], "performance": {}}
+
+    monkeypatch.setattr(daily_incremental, "_daily_history_replay", fake_replay)
+    config = resolve_named_experiment("unified_bull_flag_stop_reentry")
+    result = simulate_flag_reentry_history(frame, "000001", "stock", recognition_config=config)
+
+    assert sorted(t["pattern_ids"][0] for t in result["trades"]) == ["a1", "b1"]
+    assert any(
+        r["reason"] == "flag_reentry_prior_exit_not_stop" and r["pattern_ids"] == ["a2"]
+        for r in result["rejections"]
+    )
+    # Day 2 ("2024-01-02") has unrealized drawdown (close 9.6 < entry 10.0) and non-zero invested_value
+    day2 = next(pt for pt in result["daily_equity"] if pt["date"] == "2024-01-02")
+    assert day2["invested_value"] > 0
+    assert day2["invested_value"] <= 100000.0
+    assert day2["equity"] < 100000.0
+
+
+
 

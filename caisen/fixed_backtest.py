@@ -787,9 +787,10 @@ def _expand_signal_patterns(signal):
     return expanded or [signal]
 
 
-def _apply_flag_account_events(flag_accounts, pending_updates, up_to_date):
+def _apply_flag_account_events(flag_accounts, pending_updates, up_to_date, *, pop=True):
     for event_date in sorted(d for d in pending_updates if d <= up_to_date):
-        for kind, trade in pending_updates.pop(event_date):
+        events = pending_updates.pop(event_date) if pop else pending_updates[event_date]
+        for kind, trade in events:
             pole_id = trade["flag_pole_id"]
             account = flag_accounts.setdefault(pole_id, {"fills": 0, "closed_attempts": set()})
             if kind == "entry":
@@ -798,6 +799,98 @@ def _apply_flag_account_events(flag_accounts, pending_updates, up_to_date):
                 account.update(exit_date=trade["exit_date"], exit_reason=trade["exit_reason"])
                 if trade.get("flag_attempt_id") is not None:
                     account["closed_attempts"].add(trade["flag_attempt_id"])
+
+
+def _snapshot_flag_accounts(flag_accounts, pending_updates=None, up_to_date=None):
+    snapshot = {
+        k: {**v, "closed_attempts": set(v.get("closed_attempts", ()))}
+        for k, v in flag_accounts.items()
+    }
+    if pending_updates and up_to_date:
+        _apply_flag_account_events(snapshot, pending_updates, up_to_date, pop=False)
+    return snapshot
+
+
+def _run_isolated_pattern_trade(frame, signal, cash, lot_size, flag_accounts, pending_updates,
+                                feed_start_index, *, split_date=None, pending_broker_events=None):
+    entry_date = signal.get("entry_date")
+    entry_key = _iso(entry_date) if entry_date else None
+    snapshot_accounts = _snapshot_flag_accounts(flag_accounts, pending_updates, entry_key)
+    item_broker_events = [] if pending_broker_events is not None else None
+    sim = _simulate_single_sleeve(
+        frame, [signal], cash=cash, lot_size=lot_size,
+        flag_accounts=snapshot_accounts, flag_broker_events=item_broker_events,
+        split_date=split_date, stop_on_exit=True, fixed_notional=cash,
+        feed_start_index=feed_start_index,
+    )
+    for trade in sim["trades"]:
+        if trade.get("flag_pole_id"):
+            pending_updates[trade["entry_date"]].append(("entry", trade))
+            pending_updates[trade["exit_date"]].append(("exit", trade))
+    if pending_broker_events is not None and item_broker_events:
+        for pid, payload in item_broker_events:
+            pending_broker_events[payload["date"]].append((pid, payload))
+    return sim
+
+
+def _assemble_independent_result(eval_dates, trade_curves, trades, rejections, order_events, cash,
+                                 recognition_seconds=None):
+    trades.sort(key=lambda t: (t.get("entry_date", ""), t.get("exit_date", ""), tuple(t.get("pattern_ids", []))))
+    base_cash = float(cash)
+    ending = base_cash + sum(float(t["pnl"]) for t in trades)
+    curve_maps = []
+    for sub_curve in trade_curves:
+        by_date = {pt["date"]: pt for pt in sub_curve}
+        if by_date:
+            curve_maps.append(by_date)
+    max_concurrent = 1
+    if curve_maps:
+        max_concurrent = max(
+            1,
+            max(sum(1 for m in curve_maps if m.get(d, {}).get("shares", 0) > 0) for d in eval_dates),
+        )
+    last_delta = [0.0] * len(curve_maps)
+    curve = []
+    for d in eval_dates:
+        total_delta = 0.0
+        total_invested = 0.0
+        total_shares = 0
+        for idx, m in enumerate(curve_maps):
+            pt = m.get(d)
+            if pt is not None:
+                last_delta[idx] = float(pt["equity"]) - base_cash
+                total_invested += float(pt.get("invested_value", 0.0))
+                total_shares += int(pt.get("shares", 0))
+            total_delta += last_delta[idx]
+        norm_equity = base_cash + (total_delta / max_concurrent)
+        norm_invested = total_invested / max_concurrent
+        curve.append({
+            "date": d,
+            "cash": norm_equity - norm_invested,
+            "invested_value": norm_invested,
+            "equity": norm_equity,
+            "shares": total_shares,
+        })
+    result = {
+        "trades": trades,
+        "rejections": rejections,
+        "order_events": order_events,
+        "daily_equity": curve,
+        "ending_equity": ending,
+        "engine": "backtrader_broker",
+        "accounting_checks": {
+            "cash_plus_position_equals_equity": all(
+                math.isclose(pt["cash"] + pt["invested_value"], pt["equity"], rel_tol=1e-9, abs_tol=1e-6)
+                for pt in curve
+            ),
+            "realized_pnl_matches_ending_equity": math.isclose(
+                base_cash + sum(trade["pnl"] for trade in trades), ending, rel_tol=1e-9, abs_tol=1e-6
+            ),
+        },
+    }
+    if recognition_seconds is not None:
+        result["recognition_seconds"] = recognition_seconds
+    return result
 
 
 def simulate_fixed_trades(bars, signals, cash=STARTING_CASH, lot_size=LOT_SIZE):
@@ -811,7 +904,8 @@ def simulate_fixed_trades(bars, signals, cash=STARTING_CASH, lot_size=LOT_SIZE):
     frame = bars.copy().reset_index(drop=True)
     frame["date"] = pd.to_datetime(frame["date"])
     frame = frame.sort_values("date", kind="mergesort").drop_duplicates("date", keep="last").reset_index(drop=True)
-    date_to_index = {_iso(value): index for index, value in enumerate(frame.date)}
+    eval_dates = [_iso(value) for value in frame.date]
+    date_to_index = {d: index for index, d in enumerate(eval_dates)}
 
     ordered_signals = sorted(
         expanded_signals,
@@ -819,50 +913,22 @@ def simulate_fixed_trades(bars, signals, cash=STARTING_CASH, lot_size=LOT_SIZE):
     )
     flag_accounts = {}
     pending_updates = defaultdict(list)
-    trades = []
-    rejections = []
-    order_events = []
+    trades, rejections, order_events, trade_curves = [], [], [], []
     for signal in ordered_signals:
         entry_key = _iso(signal["entry_date"]) if signal.get("entry_date") else None
         if entry_key:
             _apply_flag_account_events(flag_accounts, pending_updates, entry_key)
-        snapshot_accounts = {
-            k: {**v, "closed_attempts": set(v.get("closed_attempts", ()))}
-            for k, v in flag_accounts.items()
-        }
         feed_start = max(0, date_to_index.get(entry_key, 0) - 1) if entry_key else 0
-        sim = _simulate_single_sleeve(
-            frame, [signal], cash=cash, lot_size=lot_size,
-            flag_accounts=snapshot_accounts,
-            stop_on_exit=True, fixed_notional=cash, feed_start_index=feed_start,
+        sim = _run_isolated_pattern_trade(
+            frame, signal, cash, lot_size, flag_accounts, pending_updates, feed_start,
         )
-        for trade in sim["trades"]:
-            if trade.get("flag_pole_id"):
-                pending_updates[trade["entry_date"]].append(("entry", trade))
-                pending_updates[trade["exit_date"]].append(("exit", trade))
         trades.extend(sim["trades"])
         rejections.extend(sim["rejections"])
         order_events.extend(sim["order_events"])
+        if sim["trades"]:
+            trade_curves.append(sim["daily_equity"])
 
-    trades.sort(key=lambda t: (t.get("entry_date", ""), t.get("exit_date", ""), tuple(t.get("pattern_ids", []))))
-    base_cash = float(cash)
-    ending = base_cash + sum(float(t["pnl"]) for t in trades)
-    curve = [{"date": _iso(d), "cash": ending, "invested_value": 0.0, "equity": ending, "shares": 0}
-             for d in frame.date]
-    return {
-        "trades": trades,
-        "rejections": rejections,
-        "order_events": order_events,
-        "daily_equity": curve,
-        "ending_equity": ending,
-        "engine": "backtrader_broker",
-        "accounting_checks": {
-            "cash_plus_position_equals_equity": True,
-            "realized_pnl_matches_ending_equity": math.isclose(
-                base_cash + sum(trade["pnl"] for trade in trades), ending, rel_tol=1e-9, abs_tol=1e-6
-            ),
-        },
-    }
+    return _assemble_independent_result(eval_dates, trade_curves, trades, rejections, order_events, cash)
 
 
 def _combine_sleeves(main_sim, spring_sim, cash):
@@ -938,9 +1004,7 @@ def simulate_flag_reentry_history(bars, code, kind, *, trade_start=None, recogni
         final_date = eval_dates[-1]
         pending_updates = defaultdict(list)
         pending_broker_events = defaultdict(list)
-        trades = []
-        rejections = []
-        order_events = []
+        trades, rejections, order_events, trade_curves = [], [], [], []
         recognition_seconds = 0.0
         for bar_idx, today in enumerate(eval_dates):
             _apply_flag_account_events(flag_accounts, pending_updates, today)
@@ -961,26 +1025,15 @@ def simulate_flag_reentry_history(bars, code, kind, *, trade_start=None, recogni
                         rejections.append({"signal_date": item["signal_date"], "entry_date": entry_date,
                                            "pattern_ids": item.get("pattern_ids", []), "reason": "no_next_t1_session"})
                         continue
-                    snapshot_accounts = {
-                        k: {**v, "closed_attempts": set(v.get("closed_attempts", ()))}
-                        for k, v in flag_accounts.items()
-                    }
-                    item_broker_events = []
-                    sim = _simulate_single_sleeve(
-                        evaluation, [item], cash=cash, lot_size=LOT_SIZE,
-                        flag_accounts=snapshot_accounts, flag_broker_events=item_broker_events,
-                        split_date=split_date, stop_on_exit=True, fixed_notional=cash,
-                        feed_start_index=bar_idx,
+                    sim = _run_isolated_pattern_trade(
+                        evaluation, item, cash, LOT_SIZE, flag_accounts, pending_updates,
+                        bar_idx, split_date=split_date, pending_broker_events=pending_broker_events,
                     )
-                    for trade in sim["trades"]:
-                        if trade.get("flag_pole_id"):
-                            pending_updates[trade["entry_date"]].append(("entry", trade))
-                            pending_updates[trade["exit_date"]].append(("exit", trade))
-                    for pid, payload in item_broker_events:
-                        pending_broker_events[payload["date"]].append((pid, payload))
                     trades.extend(sim["trades"])
                     rejections.extend(sim["rejections"])
                     order_events.extend(sim["order_events"])
+                    if sim["trades"]:
+                        trade_curves.append(sim["daily_equity"])
         _apply_flag_account_events(flag_accounts, pending_updates, final_date)
         for event_date in sorted(pending_broker_events):
             flag_broker_events.extend(pending_broker_events.pop(event_date))
@@ -992,27 +1045,11 @@ def simulate_flag_reentry_history(bars, code, kind, *, trade_start=None, recogni
         else:
             raise RuntimeError("broker finished before flag recognition")
         recognition_seconds += time.perf_counter() - started
-    trades.sort(key=lambda t: (t.get("entry_date", ""), t.get("exit_date", ""), tuple(t.get("pattern_ids", []))))
-    base_cash = float(cash)
-    ending = base_cash + sum(float(t["pnl"]) for t in trades)
-    curve = [{"date": d, "cash": ending, "invested_value": 0.0, "equity": ending, "shares": 0}
-             for d in eval_dates]
     signals = recognized["signals"]
-    result = {
-        "trades": trades,
-        "rejections": rejections,
-        "order_events": order_events,
-        "daily_equity": curve,
-        "ending_equity": ending,
-        "engine": "backtrader_broker",
-        "accounting_checks": {
-            "cash_plus_position_equals_equity": True,
-            "realized_pnl_matches_ending_equity": math.isclose(
-                base_cash + sum(trade["pnl"] for trade in trades), ending, rel_tol=1e-9, abs_tol=1e-6
-            ),
-        },
-        "recognition_seconds": recognition_seconds,
-    }
+    result = _assemble_independent_result(
+        eval_dates, trade_curves, trades, rejections, order_events, cash,
+        recognition_seconds=recognition_seconds,
+    )
     stats = {**recognized["performance"], "recognition_seconds": recognition_seconds}
     return {**result, "signals": signals, "patterns": recognized["patterns"],
             "recognition_stats": stats, "recognition_seconds": recognition_seconds}

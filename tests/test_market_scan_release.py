@@ -134,18 +134,37 @@ def test_release_worktree_shares_runtime_data_without_touching_dev_edits(tmp_pat
         return subprocess.check_output(["git", *args], cwd=repo, text=True).strip()
 
     git("init", "-q")
-    (repo / ".gitignore").write_text("/data/\n/state/\n/research/\n")
+    (repo / ".gitignore").write_text("data/\n/state/\n/research/\n")
     (repo / "source.py").write_text("print('approved')\n")
+    experiments = repo / "research" / "experiments"
+    experiments.mkdir(parents=True)
+    (experiments / "README.md").write_text("tracked experiment")
+    (repo / "research" / "universes").mkdir()
     git("add", ".")
+    git("add", "-f", "research/experiments/README.md")
     git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
         "commit", "-qm", "initial")
     commit = git("rev-parse", "HEAD")
     (repo / "source.py").write_text("print('still editing')\n")
     (repo / "data" / "stocks").mkdir(parents=True)
+    calendar = repo / "caisen" / "data" / "xshg-official-closures.json"
+    calendar.parent.mkdir(parents=True)
+    calendar.write_text('{"old": "ignored"}')
     reports = repo / "state" / "releases"
     checkout = release.prepare_worktree(repo, reports, commit)
     assert release.git_identity(checkout) == (commit, False)
     assert (checkout / "data" / "stocks").resolve() == repo / "data" / "stocks"
+    assert not (checkout / "research" / "experiments").is_symlink()
+    assert (checkout / "research" / "experiments" / "README.md").read_text() == "tracked experiment"
+    assert (checkout / "research" / "universes").resolve() == repo / "research" / "universes"
+    assert (checkout / "caisen" / "data" / calendar.name).resolve() == calendar
+    git("add", "-f", str(calendar.relative_to(repo)))
+    git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+        "commit", "-qm", "track calendar")
+    new_commit = git("rev-parse", "HEAD")
+    newer_checkout = release.prepare_worktree(repo, reports, new_commit)
+    assert (newer_checkout / "caisen" / "data" / calendar.name).is_file()
+    assert not (newer_checkout / "caisen" / "data" / calendar.name).is_symlink()
     assert (checkout / "state" / "daily_backtests").resolve() == repo / "state" / "daily_backtests"
     assert (repo / "source.py").read_text() == "print('still editing')\n"
 

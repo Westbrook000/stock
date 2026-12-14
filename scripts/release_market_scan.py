@@ -146,7 +146,7 @@ def git_identity(worktree):
 def shared_directory(checkout, name, shared_children):
     local = checkout / name
     require(not local.is_symlink(), f"release checkout {name} must be an ignored directory")
-    local.mkdir(exist_ok=True)
+    local.mkdir(parents=True, exist_ok=True)
     for shared in shared_children:
         target = local / shared.name
         if not target.exists() and not target.is_symlink():
@@ -163,14 +163,27 @@ def prepare_worktree(repo, release_root, commit):
     require(git_identity(checkout) == (commit, False), f"release checkout is dirty or at another commit: {checkout}")
     # The root names are real ignored directories. Git's directory-only
     # ignore patterns do not ignore a symlink standing in for a directory.
-    for name in ("data", "research"):
-        source = repo / name
-        if source.is_dir():
-            shared_directory(checkout, name, source.iterdir())
+    market_data = repo / "data"
+    if market_data.is_dir():
+        shared_directory(checkout, "data", market_data.iterdir())
+    # Research experiment sources belong to the checked-out commit. Only
+    # bridge the locally generated universe used by the research entry point.
+    universe = repo / "research" / "universes"
+    if universe.is_dir():
+        shared_directory(checkout, "research", [universe])
     shared_state = [repo / "state" / name for name in ("daily_backtests", "signal_cache")]
     for directory in shared_state:
         directory.mkdir(parents=True, exist_ok=True)
     shared_directory(checkout, "state", shared_state)
+    # Historical revisions treated the exchange calendar as a local data file.
+    # Current revisions track it, so only bridge it in older clean checkouts.
+    calendar_relative = Path("caisen/data/xshg-official-closures.json")
+    live_calendar, pinned_calendar = repo / calendar_relative, checkout / calendar_relative
+    if live_calendar.is_file() and not pinned_calendar.is_file():
+        ignored = subprocess.run(["git", "check-ignore", "--no-index", "--quiet", str(calendar_relative)],
+                                 cwd=checkout, check=False).returncode
+        require(ignored == 0, "cannot share an untracked calendar outside the checkout's ignore rules")
+        shared_directory(checkout, "caisen/data", [live_calendar])
     require(git_identity(checkout) == (commit, False), "shared local data made release checkout dirty")
     return checkout
 

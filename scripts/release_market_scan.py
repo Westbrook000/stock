@@ -37,7 +37,9 @@ def require(condition, message):
 
 
 def read_json(path):
-    return json.loads(path.read_text(encoding="utf-8"))
+    document = json.loads(path.read_text(encoding="utf-8"))
+    require(isinstance(document, dict), f"expected a JSON object in {path}")
+    return document
 
 
 def write_json(path, payload):
@@ -61,7 +63,48 @@ def child_env(snapshot=None):
     return env
 
 
-def verify_manifest(manifest, path, commit, snapshot, profile):
+def frozen_accounts(snapshot_root, snapshot):
+    snapshot_manifest = (snapshot_root / "snapshot-manifest.json").read_bytes()
+    require(hashlib.sha256(snapshot_manifest).hexdigest() == snapshot["manifest_sha256"],
+            "frozen snapshot manifest changed")
+    files = json.loads(snapshot_manifest).get("files", {})
+    universe_bytes = (snapshot_root / "universe.json").read_bytes()
+    require(hashlib.sha256(universe_bytes).hexdigest() == files.get("universe.json"),
+            "frozen account universe does not match the snapshot manifest")
+    universe = json.loads(universe_bytes)
+    require(isinstance(universe, dict), "frozen account universe is not an object")
+    accounts = set()
+    for key, kind, count in (("stocks", "stock", 800), ("etfs", "etf", 200)):
+        codes = universe.get(key)
+        require(isinstance(codes, list) and len(codes) == count
+                and all(isinstance(code, str) and re.fullmatch(r"[0-9]{6}", code) for code in codes)
+                and len(set(codes)) == count, f"invalid frozen account universe for {key}")
+        accounts.update((kind, code) for code in codes)
+    return accounts
+
+
+def verify_report_accounts(report, manifest, expected_accounts):
+    for key in ("run_id", "status", "source_identity", "input_snapshot", "recognition_experiment"):
+        require(report.get(key) == manifest.get(key), f"backtest report differs from manifest: {key}")
+    accounts = report.get("account_summaries")
+    require(isinstance(accounts, list) and len(accounts) == len(expected_accounts),
+            "backtest report has incomplete account summaries")
+    observed = set()
+    for account in accounts:
+        require(isinstance(account, dict) and isinstance(account.get("kind"), str)
+                and isinstance(account.get("code"), str), "backtest report has invalid account identity")
+        key = account["kind"], account["code"]
+        require(key not in observed, f"backtest report repeats account {key}")
+        require(key in expected_accounts, f"backtest report includes a non-frozen account: {key}")
+        checks = account.get("accounting_checks")
+        require(account.get("status") == "complete" and isinstance(checks, dict)
+                and all(checks.get(name) is True for name in ACCOUNT_CHECKS),
+                f"backtest report account did not complete and reconcile: {key}")
+        observed.add(key)
+    require(observed == expected_accounts, "backtest report does not match the frozen account universe")
+
+
+def verify_manifest(manifest, path, commit, snapshot, profile, snapshot_root):
     require(manifest.get("status") == "complete" and isinstance(manifest.get("run_id"), str),
             "backtest manifest is not completed")
     require(manifest.get("source_identity") == {"commit": commit, "dirty": False},
@@ -89,6 +132,7 @@ def verify_manifest(manifest, path, commit, snapshot, profile):
     report_path = Path((manifest.get("artifacts") or {}).get("json_path") or "")
     require(report_path.resolve() == (path.parent / "daily-research.json").resolve()
             and report_path.is_file(), "backtest report corresponding to the manifest is missing")
+    verify_report_accounts(read_json(report_path), manifest, frozen_accounts(snapshot_root, snapshot))
     return evidence
 
 
@@ -109,12 +153,14 @@ def check_scan(job, result, commit, profile):
     require(job.get("status") == "completed" and job.get("total") == 1
             and job.get("scanned") == 1 and job.get("result_count") == 1 and not job.get("error"),
             "the one-instrument market scan did not complete successfully")
-    versions = job.get("versions") or {}
+    versions = job.get("versions")
+    require(isinstance(versions, dict), "saved scan job has invalid versions")
     require(versions.get("source_identity") == {"commit": commit, "dirty": False},
             "saved scan job did not record the expected commit")
     check_profile(versions, profile)
-    items = result.get("items") or []
-    require(result.get("total") == 1 and len(items) == 1 and items[0].get("code")
+    items = result.get("items")
+    require(result.get("total") == 1 and isinstance(items, list) and len(items) == 1
+            and isinstance(items[0], dict) and items[0].get("code")
             and items[0].get("action") != "INSUFFICIENT_DATA", "the scan did not save one usable instrument result")
 
 
@@ -214,7 +260,9 @@ def request_json(endpoint, data=None):
     serialized = json.dumps(data).encode() if data is not None else None
     request = Request(ORIGIN + endpoint, data=serialized, headers={"Content-Type": "application/json"})
     with urlopen(request, timeout=6) as response:
-        return json.load(response)
+        payload = json.load(response)
+    require(isinstance(payload, dict), f"expected a JSON object from {endpoint}")
+    return payload
 
 
 class LocalService:
@@ -238,20 +286,21 @@ class LocalService:
         checkout = Path(service["checkout"])
         require(git_identity(checkout) == (service["commit"], False), "service checkout is no longer the approved commit")
         log = self.artifacts / ("rollback.service.log" if recovery else "candidate.service.log")
-        with log.open("ab") as stream:
-            child = subprocess.Popen([service["python"], "scripts/serve.py"], cwd=checkout,
-                                     env={**child_env(service["snapshot_root"]), "CAISEN_DB": service["database"]},
-                                     stdin=subprocess.DEVNULL,
-                                     stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
-        self.children[child.pid] = child
+        child = None
         try:
+            with log.open("ab") as stream:
+                child = subprocess.Popen([service["python"], "scripts/serve.py"], cwd=checkout,
+                                         env={**child_env(service["snapshot_root"]), "CAISEN_DB": service["database"]},
+                                         stdin=subprocess.DEVNULL,
+                                         stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
+            self.children[child.pid] = child
             started, _, _ = process_description(child.pid)
-        except (OSError, subprocess.SubprocessError, ReleaseError):
-            if child.poll() is None:
+            return {**service, "pid": child.pid, "started": started, "log": str(log)}
+        except (OSError, subprocess.SubprocessError, ReleaseError, KeyboardInterrupt):
+            if child is not None and child.poll() is None:
                 child.terminate()
                 child.wait(timeout=10)
             raise
-        return {**service, "pid": child.pid, "started": started, "log": str(log)}
 
     def stop(self, service):
         pid = service["pid"]
@@ -312,37 +361,51 @@ class LocalService:
 
 
 def switch_service(controller, running, previous, candidate, active_path, receipt):
-    if running is not None:
-        controller.stop(running)
-    # Do not leave a stopped service recorded as the active service.
-    active_path.unlink(missing_ok=True)
     started = None
+    previous_stopped = running is None
     try:
+        if running is not None:
+            controller.stop(running)
+            previous_stopped = True
         started = controller.start(candidate)
         receipt["candidate_health"] = controller.health(started)
         receipt["small_scan"] = controller.small_scan(started)
         write_json(active_path, started)
     except (OSError, ValueError, subprocess.SubprocessError, ReleaseError, KeyboardInterrupt) as error:
-        receipt["candidate_error"] = str(error)
+        detail = str(error) or type(error).__name__
+        receipt["candidate_error"] = detail
         restored = None
+        keep_active_record = not previous_stopped
         try:
-            if started is not None:
-                controller.stop(started)
-            if previous is None:
-                receipt["recovery"] = {"status": "no_previous_version"}
+            if not previous_stopped and listener_pid() == running["pid"]:
+                # A failed stop may have left the original listener untouched.
+                # Do not signal it again or overwrite its active record.
+                controller.validate_owner(running)
+                receipt["recovery"] = {"status": "previous_service_retained", "pid": running["pid"]}
             else:
-                restored = controller.start(previous, recovery=True)
-                receipt["recovery"] = {"status": "restored", "service": restored,
-                                       "health": controller.health(restored)}
-                write_json(active_path, restored)
-        except (OSError, ValueError, subprocess.SubprocessError, ReleaseError) as recovery_error:
-            receipt["recovery"] = {"status": "failed", "error": str(recovery_error)}
+                keep_active_record = False
+                if started is not None:
+                    controller.stop(started)
+                if previous is None:
+                    receipt["recovery"] = {"status": "no_previous_version"}
+                else:
+                    restored = controller.start(previous, recovery=True)
+                    health = controller.health(restored)
+                    write_json(active_path, restored)
+                    receipt["recovery"] = {"status": "restored", "service": restored, "health": health}
+        except (OSError, ValueError, subprocess.SubprocessError, ReleaseError, KeyboardInterrupt) as recovery_error:
+            receipt["recovery"] = {"status": "failed", "error": str(recovery_error) or type(recovery_error).__name__}
             if restored is not None:
                 try:
                     controller.stop(restored)
                 except (OSError, ValueError, subprocess.SubprocessError, ReleaseError) as cleanup_error:
                     receipt["recovery"]["cleanup_error"] = str(cleanup_error)
-        raise ReleaseError(str(error)) from error
+        if not keep_active_record and receipt["recovery"]["status"] in {"failed", "no_previous_version"}:
+            try:
+                active_path.unlink(missing_ok=True)
+            except OSError as cleanup_error:
+                receipt["recovery"]["record_cleanup_error"] = str(cleanup_error)
+        raise ReleaseError(detail) from error
     return started
 
 
@@ -368,7 +431,8 @@ def perform_release(args, release_root, artifact_dir, receipt):
     else:
         manifest_path = args.manifest.resolve()
     receipt["backtest_manifest"] = str(manifest_path)
-    evidence = verify_manifest(read_json(manifest_path), manifest_path, ref, target["snapshot"], target["profile"])
+    evidence = verify_manifest(read_json(manifest_path), manifest_path, ref, target["snapshot"], target["profile"],
+                               snapshot)
     receipt["backtest_evidence"] = evidence
     require(git_identity(checkout) == (ref, False), "candidate checkout changed during backtest")
     active_path = release_root / "active-service.json"

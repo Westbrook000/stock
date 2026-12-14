@@ -1,3 +1,5 @@
+import hashlib
+import io
 import json
 import subprocess
 from types import SimpleNamespace
@@ -16,13 +18,18 @@ ACCOUNTS = {"cash_plus_position_equals_equity": True, "realized_pnl_matches_endi
 
 def manifest(tmp_path):
     report = tmp_path / "daily-research.json"
-    report.write_text("{}")
-    return {
+    universe = {"stocks": [f"{i:06d}" for i in range(800)],
+                "etfs": [f"{i + 500000:06d}" for i in range(200)]}
+    universe_bytes = json.dumps(universe).encode()
+    (tmp_path / "universe.json").write_bytes(universe_bytes)
+    snapshot_manifest = json.dumps({"files": {"universe.json": hashlib.sha256(universe_bytes).hexdigest()}}).encode()
+    (tmp_path / "snapshot-manifest.json").write_bytes(snapshot_manifest)
+    document = {
         "status": "complete",
         "run_id": "run",
         "source_identity": {"commit": SHA, "dirty": False},
         "recognition_experiment": PROFILE.copy(),
-        "input_snapshot": SNAPSHOT.copy(),
+        "input_snapshot": {**SNAPSHOT, "manifest_sha256": hashlib.sha256(snapshot_manifest).hexdigest()},
         "parameters": {"date_to": SNAPSHOT["date_to"], "trade_start": None},
         "artifacts": {"json_path": str(report)},
         "release_evidence": {
@@ -31,12 +38,21 @@ def manifest(tmp_path):
             "wall_seconds": 900, "source_unchanged": True,
         },
     }
+    report.write_text(json.dumps({
+        **document,
+        "account_summaries": [
+            {"kind": kind, "code": code, "status": "complete", "accounting_checks": ACCOUNTS.copy()}
+            for kind, key in (("stock", "stocks"), ("etf", "etfs")) for code in universe[key]
+        ],
+    }))
+    return document
 
 
 def test_release_threshold_is_inclusive_and_checks_exact_identity(tmp_path):
     doc = manifest(tmp_path)
     path = tmp_path / "run-manifest.json"
-    assert release.verify_manifest(doc, path, SHA, SNAPSHOT, PROFILE)["wall_seconds"] == 900
+    expected_snapshot = doc["input_snapshot"].copy()
+    assert release.verify_manifest(doc, path, SHA, expected_snapshot, PROFILE, tmp_path)["wall_seconds"] == 900
     for what in ("different_checkout", "different_snapshot", "different_profile", "dirty", "late",
                  "missing_account", "failed_account", "bad_accounting", "not_full_history", "source_changed"):
         bad = manifest(tmp_path)
@@ -61,7 +77,41 @@ def test_release_threshold_is_inclusive_and_checks_exact_identity(tmp_path):
         else:
             bad["parameters"]["trade_start"] = "2026-01-01"
         with pytest.raises(release.ReleaseError):
-            release.verify_manifest(bad, path, SHA, SNAPSHOT, PROFILE)
+            release.verify_manifest(bad, path, SHA, expected_snapshot, PROFILE, tmp_path)
+
+
+@pytest.mark.parametrize(("mismatch", "message"), [
+    ("duplicate_account", "repeats account"),
+    ("outside_universe", "non-frozen account"),
+    ("missing_account", "incomplete account summaries"),
+    ("failed_account", "did not complete and reconcile"),
+    ("other_run", "differs from manifest: run_id"),
+    ("other_commit", "differs from manifest: source_identity"),
+    ("changed_universe", "does not match the snapshot manifest"),
+])
+def test_release_checks_companion_report_and_frozen_account_cohort(tmp_path, mismatch, message):
+    doc = manifest(tmp_path)
+    path = tmp_path / "run-manifest.json"
+    report_path = tmp_path / "daily-research.json"
+    report = json.loads(report_path.read_text())
+    accounts = report["account_summaries"]
+    if mismatch == "duplicate_account":
+        accounts[0] = accounts[1]
+    elif mismatch == "outside_universe":
+        accounts[0]["code"] = "999999"
+    elif mismatch == "missing_account":
+        del accounts[0]
+    elif mismatch == "failed_account":
+        accounts[0]["accounting_checks"]["cash_plus_position_equals_equity"] = False
+    elif mismatch == "other_run":
+        report["run_id"] = "other"
+    elif mismatch == "other_commit":
+        report["source_identity"]["commit"] = "c" * 40
+    else:
+        (tmp_path / "universe.json").write_text("{}")
+    report_path.write_text(json.dumps(report))
+    with pytest.raises(release.ReleaseError, match=message):
+        release.verify_manifest(doc, path, SHA, doc["input_snapshot"], PROFILE, tmp_path)
 
 
 def test_release_rejects_old_process_or_wrong_scan_identity():
@@ -83,7 +133,8 @@ def test_release_rejects_old_process_or_wrong_scan_identity():
         release.check_scan(scan, result, SHA, PROFILE)
 
 
-def test_failed_scan_restores_previous_service(tmp_path):
+@pytest.mark.parametrize("malformed", [None, b"[]", b"null"])
+def test_failed_scan_restores_previous_service(tmp_path, monkeypatch, malformed):
     old = {"commit": "c" * 40, "pid": 101}
     candidate = {"commit": SHA}
     operations = []
@@ -101,11 +152,15 @@ def test_failed_scan_restores_previous_service(tmp_path):
             return {"pid": service["pid"]}
 
         def small_scan(self, service):
+            if malformed:
+                return release.request_json("/api/v1/scans")
             raise release.ReleaseError("small scan failed")
 
     receipt = {}
     state = tmp_path / "active.json"
-    with pytest.raises(release.ReleaseError, match="small scan failed"):
+    if malformed:
+        monkeypatch.setattr(release, "urlopen", lambda *args, **kwargs: io.BytesIO(malformed))
+    with pytest.raises(release.ReleaseError, match="expected a JSON object" if malformed else "small scan failed"):
         release.switch_service(Controller(), old, old, candidate, state, receipt)
     assert operations == [
         ("stop", old["commit"]), ("start", SHA), ("health", SHA), ("stop", SHA),
@@ -113,6 +168,30 @@ def test_failed_scan_restores_previous_service(tmp_path):
     ]
     assert receipt["recovery"]["status"] == "restored"
     assert json.loads(state.read_text())["pid"] == 103
+
+
+@pytest.mark.parametrize("still_listening", [True, False])
+def test_interrupted_stop_preserves_or_restores_previous_service(tmp_path, monkeypatch, still_listening):
+    old = {"commit": "c" * 40, "pid": 101}
+    state = tmp_path / "active.json"
+    state.write_text(json.dumps(old))
+    receipt = {}
+    monkeypatch.setattr(release, "listener_pid", lambda: old["pid"] if still_listening else None)
+
+    def stop(service):
+        assert service == old
+        raise KeyboardInterrupt
+
+    def start(service, *, recovery=False):
+        assert not still_listening and recovery and service == old
+        return {**old, "pid": 103}
+
+    controller = SimpleNamespace(stop=stop, start=start, validate_owner=lambda service: service == old,
+                                 health=lambda service: {"pid": service["pid"]})
+    with pytest.raises(release.ReleaseError, match="KeyboardInterrupt"):
+        release.switch_service(controller, old, old, {"commit": SHA}, state, receipt)
+    assert receipt["recovery"]["status"] == ("previous_service_retained" if still_listening else "restored")
+    assert json.loads(state.read_text())["pid"] == (101 if still_listening else 103)
 
 
 def test_unstarted_candidate_records_no_recoverable_service(tmp_path):
@@ -178,7 +257,7 @@ def test_overlong_reused_result_never_queries_or_restarts_service(tmp_path, monk
     monkeypatch.setattr(release, "command", lambda *args, **kwargs: SHA)
     monkeypatch.setattr(release, "prepare_worktree", lambda *args: tmp_path)
     monkeypatch.setattr(release, "read_candidate", lambda *args, **kwargs: {
-        "profile": PROFILE, "snapshot": SNAPSHOT,
+        "profile": PROFILE, "snapshot": doc["input_snapshot"],
     })
 
     def unexpected_listener():

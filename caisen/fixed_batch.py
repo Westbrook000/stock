@@ -1,7 +1,7 @@
 """Read-only aggregation helpers for saved historical backtest reports."""
 from collections import defaultdict
 import pandas as pd
-from .fixed_backtest import STARTING_CASH, calculate_metrics
+from .fixed_backtest import STARTING_CASH, calculate_metrics, calculate_trade_quality_metrics
 
 
 def summarize_batch(results):
@@ -38,7 +38,8 @@ def summarize_batch(results):
         grouped.append({"dimension": dimension, "value": value, "trade_count": len(rows),
                         "win_rate": wins / len(rows) if rows else None,
                         "net_pnl": sum(pnls),
-                        "profit_factor": sum(pnl for pnl in pnls if pnl > 0) / gross_loss if gross_loss else None})
+                        "profit_factor": sum(pnl for pnl in pnls if pnl > 0) / gross_loss if gross_loss else None,
+                        **calculate_trade_quality_metrics(rows)})
     pattern_rows = [{"code": key[0], "kind": key[1], "timeframe": key[2], "pattern_id": key[3],
                      "pattern_type": value} for key, value in sorted(signal_patterns.items())]
     portfolio = _equal_initial_cash_portfolio(results)

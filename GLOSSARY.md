@@ -100,6 +100,14 @@ _Avoid_: live data, cutoff date alone
 The set of enabled shapes a market scan evaluates and uses to decide its results. A result filter selects rows from a completed scan.
 _Avoid_: result filter, all shapes by default regardless of selection
 
+**Independent Pattern Trade**:
+A backtest trade opened 1:1 for a single confirmed pattern instance using a fixed per-trade notional, with its own stop and target independent of any concurrent open positions on the same security.
+_Avoid_: single-position account trade, multi-tag merged trade, shared-cash position
+
+**Fixed-Notional Evaluation**:
+A backtest accounting model in which every **Independent Pattern Trade** is sized against a constant notional baseline without cash contention or compounding from prior trades.
+_Avoid_: all-in compounding account, shared capital pool
+
 ## Proposed terminology
 
 **下飘旗形 (Bull Flag)**:

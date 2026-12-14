@@ -5,6 +5,7 @@ import pytest
 from pathlib import Path
 
 from caisen.main_bottoms import _neckline_decline_check, _neckline_formation_coverage
+from tests.local_inputs import require_local_input
 
 
 @pytest.mark.parametrize('family', ['w_bottom', 'inverse_head_shoulders'])
@@ -45,7 +46,7 @@ def test_reported_600108_w_neckline_is_too_steep(date, end):
 
 
 def test_reported_600108_ihs_neckline_does_not_cover_the_formation():
-    bars = pd.read_csv(Path(__file__).parents[1] / 'data/stocks/600108.csv')
+    bars = pd.read_csv(require_local_input(Path(__file__).parents[1] / 'data/stocks/600108.csv'))
     dates = pd.to_datetime(bars.date)
     end = int(np.flatnonzero(dates == pd.Timestamp('2021-07-26'))[0])
     h, l, c = (bars[k].to_numpy(float) for k in ('high', 'low', 'close'))

@@ -42,6 +42,7 @@ from .market import (ALIASES, TICK_RULE_VERSION, TICK_SIZE_SOURCE_URLS,
 from .main_bottoms import MAIN_RULES
 from .daily_incremental import ENGINE_VERSION as DAILY_ENGINE_VERSION
 from .daily_incremental import BOUNDARY_FIRST_ENGINE_VERSION
+from .runtime_identity import LOADED_SOURCE_IDENTITY, capture_source_identity
 
 
 UNIVERSE_ID = "daily_800_stock_200_etf_v1"
@@ -952,6 +953,7 @@ def run_daily_research(universe_path, output_dir, date_to=DEFAULT_DATE_TO, trade
             raise ValueError("date_to must match the frozen research snapshot")
         date_to = snapshot["date_to"]
         universe_path = root / UNIVERSE
+    release_started = time.perf_counter()
     universe = _load_universe(universe_path, allow_test=allow_test_universe)
     client_date = _client_date()
     if snapshot is None:
@@ -985,6 +987,7 @@ def run_daily_research(universe_path, output_dir, date_to=DEFAULT_DATE_TO, trade
                                else ENGINE_VERSION)
     metadata = {
         "run_id": run_id,
+        "source_identity": dict(LOADED_SOURCE_IDENTITY),
         "strategy_version": STRATEGY_VERSION,
         "recognizer_version": RECOGNIZER_VERSION,
         "engine_version": selected_engine_version,
@@ -1245,9 +1248,27 @@ def run_daily_research(universe_path, output_dir, date_to=DEFAULT_DATE_TO, trade
     _atomic_write(html_path, _report_html(report))
     report["timings"]["write_seconds"] = time.perf_counter() - write_started
     _atomic_write(json_path, json.dumps(report, ensure_ascii=False, indent=2, default=_json_default))
+    release_wall_seconds = time.perf_counter() - release_started
+    successful_accounts = report["summary"]["successful_account_count"]
+    release_evidence = {
+        "schema_version": 1,
+        "account_count": len(account_summaries),
+        "successful_account_count": successful_accounts,
+        "failed_account_count": len(account_summaries) - successful_accounts,
+        "error_count": len(errors),
+        "accounting_checks": {
+            key: bool(account_summaries) and all(
+                account.get("accounting_checks", {}).get(key) is True for account in account_summaries
+            )
+            for key in ("cash_plus_position_equals_equity", "realized_pnl_matches_ending_equity")
+        },
+        "wall_seconds": release_wall_seconds,
+        "source_unchanged": (LOADED_SOURCE_IDENTITY["commit"] is not None
+                             and capture_source_identity() == LOADED_SOURCE_IDENTITY),
+    }
     manifest.update(status=report["status"], completed=completed, total=total,
                     finished_at=datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(), artifacts=report["artifacts"],
-                    summary=report["summary"])
+                    summary=report["summary"], release_evidence=release_evidence)
     _atomic_write(manifest_path, json.dumps(manifest, ensure_ascii=False, indent=2, default=_json_default))
     progress_state.update(status=report["status"], stage="report_written", completed=completed,
                           total=total, elapsed_seconds=time.perf_counter() - started,

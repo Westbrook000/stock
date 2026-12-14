@@ -870,6 +870,7 @@ def _run_isolated_pattern_trade(frame, signal, cash, lot_size, flag_accounts, pe
     item_broker_events = [] if pending_broker_events is not None else None
     sim = _simulate_single_sleeve(
         frame, [signal], cash=cash, lot_size=lot_size,
+        sleeve=("support_spring" if _is_support_spring_only_signal(signal) else "main"),
         flag_accounts=snapshot_accounts, flag_broker_events=item_broker_events,
         split_date=split_date, stop_on_exit=True, fixed_notional=cash,
         feed_start_index=feed_start_index, prepared=prepared,

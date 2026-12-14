@@ -10,13 +10,13 @@ Last reviewed: 2026-10-27. User decision: additional quality dimensions are reco
 - Preserve causal time boundaries: a pattern detected from an input prefix may use only bars in that prefix; appending future bars must not rewrite already-known pivots or events.
 - Human-label calibration tools and records are retired; do not add blind-review pages, export human labels, or claim accuracy from deleted calibration records.
 - Do not trigger full-universe network refreshes as a build or verification step.
-- When a 1000-symbol full-history backtest is expected or measured to exceed 60 minutes, prioritize diagnosing and optimizing performance bottlenecks before continuing feature work or parameter tuning.
+- Use the executable [market release checks](docs/agents/market-release.md) for full-history performance and local server verification.
 
 ## Enforced checks
 
 | Dimension | Rule | Check | When |
 |---|---|---|---|
-| Regression behavior | All tests pass; new behavior has focused tests | `.venv/bin/python -m pytest -q caisen-system/tests` | Task end |
+| Regression behavior | All tests pass; new behavior has focused tests | `scripts/check_tests.sh` | Task end and CI |
 | Browser script syntax | Changed JavaScript parses | `node --check <changed-file.js>` | After frontend changes |
 | Calibration retirement | No human-label calibration runtime, UI, or stored label artifacts remain after the approved migration | `SPEC-manual-review-retirement.md` | Any future change to pattern-evaluation workflow |
 
@@ -24,12 +24,16 @@ Last reviewed: 2026-10-27. User decision: additional quality dimensions are reco
 
 | Metric | Current baseline | Direction |
 |---|---|---|
-| Full test count | 132 passing after approved feature retirement | Must not decrease by deleting or skipping tests |
+| Full test count | See the test gate result | Deletions and skips require recorded scope and authorization |
 | Coverage | Not currently collected | Measure before setting a gate |
 | External security scan | Not configured | Record findings if run; do not block work |
 | Performance / accessibility | Not currently measured | Record findings; do not block work |
 
 ## Exceptions
+
+2026-12-14 user-approved gate migration. Base commit `1479090d5e87593a1f2c68f3efe73d050f0119b7`, command `python -m pytest -q --tb=no`. The recorded baseline has 693 passes, 3 skips and 27 failures. Remove the 27 failing test functions and 12 additional functions dedicated to the older A1, V2 or max-touch flag profiles. Retain the shared OHLC builders and current unified flag execution, reentry, dynamic exit and API regressions.
+
+The clean-checkout CI suite omits historical market cases only when their individual local CSV input is missing. Three archival audit modules likewise require their untracked research script. These tests execute normally in workspaces with those inputs. The official XSHG calendar and the two self-contained case fixture CSVs are versioned so calendar and portable case tests run in CI.
 
 2026-10-27 user-approved feature retirement: remove tests exclusively covering deleted manual review, calibration, arbitrary cutoff replay, refresh recovery, old refresh hash/coverage validation, and pre-scan filters. Replace retained behavior assertions with current API/calendar/ambiguity tests; preserve prefix-causality and trading arithmetic assertions. Test-count decrease from retiring these features is authorized and is not evidence of lower detection quality.
 

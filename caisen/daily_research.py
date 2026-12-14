@@ -42,6 +42,7 @@ from .market import (ALIASES, TICK_RULE_VERSION, TICK_SIZE_SOURCE_URLS,
 from .main_bottoms import MAIN_RULES
 from .daily_incremental import ENGINE_VERSION as DAILY_ENGINE_VERSION
 from .daily_incremental import BOUNDARY_FIRST_ENGINE_VERSION
+from .runtime_identity import LOADED_SOURCE_IDENTITY, capture_source_identity
 
 
 UNIVERSE_ID = "daily_800_stock_200_etf_v1"
@@ -515,6 +516,13 @@ def _recognition_experiment_metadata(recognition_config):
         result["bull_flag_v2_mode"] = True
     if triangle_top_mode:
         result["triangle_top_mode"] = True
+    if getattr(recognition_config, "complete_flag_pole", False):
+        result["complete_flag_pole"] = True
+        result["bull_flag_v2_pole_min_gain_atr"] = float(recognition_config.bull_flag_v2_pole_min_gain_atr)
+    if getattr(recognition_config, "dynamic_flag_exit", False):
+        result["dynamic_flag_exit"] = True
+    if getattr(recognition_config, "flag_stop_reentry", False):
+        result["flag_stop_reentry"] = True
     result["cache_key"] = cache_key
     return result
 
@@ -659,10 +667,31 @@ def _prepare_account(instrument, root, date_to, trade_start, progress_callback=N
                 "load_seconds": load_seconds, "recognition_seconds": 0.0,
                 "recognition_stats": {}, "recognizer": recognizer,
                 "recognition_config": recognition_config}
-    from .daily_incremental import generate_daily_signals
     if progress_callback:
         progress_callback({"phase": "recognition", "bars_completed": 0, "bars_total": len(bars)})
     recognized = time.perf_counter()
+    if getattr(recognition_config, "flag_stop_reentry", False):
+        from .fixed_backtest import simulate_flag_reentry_history
+
+        options = {"trade_start": trade_start, "recognizer": recognizer, "cash": STARTING_CASH,
+                   "recognition_config": recognition_config, "progress_callback": progress_callback}
+        if include_pattern_history:
+            options["include_pattern_history"] = True
+        replay = simulate_flag_reentry_history(bars, instrument.code, instrument.kind, **options)
+        elapsed = time.perf_counter() - recognized
+        recognition_seconds = replay.get("recognition_seconds", elapsed)
+        patterns = []
+        if include_pattern_history:
+            from .paired_replay import compact_pattern_history
+            patterns = [summary for pattern in replay["patterns"]
+                        if (summary := compact_pattern_history(pattern)) is not None]
+        return {"code": instrument.code, "kind": instrument.kind, "status": "ready", "bars": bars,
+                "signals": replay["signals"], "patterns": patterns, "provenance": provenance,
+                "load_seconds": load_seconds, "recognition_seconds": recognition_seconds,
+                "backtrader_seconds": max(0.0, elapsed - recognition_seconds),
+                "recognition_stats": replay.get("recognition_stats", {}), "recognizer": recognizer,
+                "recognition_config": recognition_config, "causal_replay": replay}
+    from .daily_incremental import generate_daily_signals
     recognition_stats = {}
     patterns = []
     cache_path = None
@@ -751,10 +780,14 @@ def _account_from_prepared(prepared, code, kind):
                                      "realized_pnl_matches_ending_equity": True}}
     _stamp_recognition_experiment(account, prepared.get("recognition_config"))
     if prepared["status"] == "ready":
-        replay_started = time.perf_counter()
-        replay = simulate_fixed_trades(prepared["bars"], prepared["signals"],
-                                       cash=STARTING_CASH, lot_size=LOT_SIZE)
-        account["timings"]["backtrader_seconds"] = time.perf_counter() - replay_started
+        replay = prepared.get("causal_replay")
+        if replay is None:
+            replay_started = time.perf_counter()
+            replay = simulate_fixed_trades(prepared["bars"], prepared["signals"],
+                                           cash=STARTING_CASH, lot_size=LOT_SIZE)
+            account["timings"]["backtrader_seconds"] = time.perf_counter() - replay_started
+        else:
+            account["timings"]["backtrader_seconds"] = prepared["backtrader_seconds"]
         account.update({"status": "complete", "trades": replay["trades"],
                         "rejections": replay["rejections"], "daily_equity": replay["daily_equity"],
                         "ending_equity": replay["ending_equity"],
@@ -903,6 +936,10 @@ def run_daily_research(universe_path, output_dir, date_to=DEFAULT_DATE_TO, trade
     if recognition_config is None:
         from .research_config import current_recognition_experiment
         recognition_config = current_recognition_experiment()
+    if getattr(recognition_config, "flag_stop_reentry", False):
+        if require_signal_cache:
+            raise ValueError("flag stop reentry requires causal recognition and cannot use a required signal cache")
+        signal_cache_dir = None
     if require_signal_cache and signal_cache_dir is None:
         raise ValueError("signal_cache_dir is required when require_signal_cache is true")
     if include_pattern_history and signal_cache_dir is not None:
@@ -916,6 +953,7 @@ def run_daily_research(universe_path, output_dir, date_to=DEFAULT_DATE_TO, trade
             raise ValueError("date_to must match the frozen research snapshot")
         date_to = snapshot["date_to"]
         universe_path = root / UNIVERSE
+    release_started = time.perf_counter()
     universe = _load_universe(universe_path, allow_test=allow_test_universe)
     client_date = _client_date()
     if snapshot is None:
@@ -949,6 +987,7 @@ def run_daily_research(universe_path, output_dir, date_to=DEFAULT_DATE_TO, trade
                                else ENGINE_VERSION)
     metadata = {
         "run_id": run_id,
+        "source_identity": dict(LOADED_SOURCE_IDENTITY),
         "strategy_version": STRATEGY_VERSION,
         "recognizer_version": RECOGNIZER_VERSION,
         "engine_version": selected_engine_version,
@@ -1209,9 +1248,27 @@ def run_daily_research(universe_path, output_dir, date_to=DEFAULT_DATE_TO, trade
     _atomic_write(html_path, _report_html(report))
     report["timings"]["write_seconds"] = time.perf_counter() - write_started
     _atomic_write(json_path, json.dumps(report, ensure_ascii=False, indent=2, default=_json_default))
+    release_wall_seconds = time.perf_counter() - release_started
+    successful_accounts = report["summary"]["successful_account_count"]
+    release_evidence = {
+        "schema_version": 1,
+        "account_count": len(account_summaries),
+        "successful_account_count": successful_accounts,
+        "failed_account_count": len(account_summaries) - successful_accounts,
+        "error_count": len(errors),
+        "accounting_checks": {
+            key: bool(account_summaries) and all(
+                account.get("accounting_checks", {}).get(key) is True for account in account_summaries
+            )
+            for key in ("cash_plus_position_equals_equity", "realized_pnl_matches_ending_equity")
+        },
+        "wall_seconds": release_wall_seconds,
+        "source_unchanged": (LOADED_SOURCE_IDENTITY["commit"] is not None
+                             and capture_source_identity() == LOADED_SOURCE_IDENTITY),
+    }
     manifest.update(status=report["status"], completed=completed, total=total,
                     finished_at=datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(), artifacts=report["artifacts"],
-                    summary=report["summary"])
+                    summary=report["summary"], release_evidence=release_evidence)
     _atomic_write(manifest_path, json.dumps(manifest, ensure_ascii=False, indent=2, default=_json_default))
     progress_state.update(status=report["status"], stage="report_written", completed=completed,
                           total=total, elapsed_seconds=time.perf_counter() - started,

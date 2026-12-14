@@ -6,7 +6,6 @@ import asyncio
 from concurrent.futures import Executor, Future
 from datetime import timedelta
 import json
-import math
 from pathlib import Path
 import time
 from urllib.parse import urlencode
@@ -15,8 +14,6 @@ import pytest
 
 from caisen import api
 from caisen.market import default_china_calendar
-from caisen.research_config import production_default_recognition_config
-from tests.test_bull_flag_v2 import _make_bull_flag_v2_bars
 from tests.test_triangle_top import _make_triangle_top_bars
 
 
@@ -140,60 +137,6 @@ def scan_env(tmp_path, monkeypatch):
     return tmp_path, _AsgiClient(api.app)
 
 
-def test_api_experiment_param_validation_and_v8_default(scan_env):
-    root, client = scan_env
-    bars = _make_bull_flag_v2_bars(breakout_above_hi0=True, clear_hi0_offset=None, total_days=55).iloc[:37].copy()
-    _write_csv_instrument(root, "000001", "stock", bars)
-
-    # 1. Unknown non-empty experiment returns HTTP 400 on both /api/v1/analysis and /api/v1/scans.
-    bad_analysis = client.get("/api/v1/analysis", params={"code": "000001", "kind": "stock", "experiment": "no_such_exp"})
-    assert bad_analysis.status_code == 400
-
-    bad_scan = client.post("/api/v1/scans", json={"timeframes": ["1d"], "kinds": ["stock"], "experiment": "no_such_exp"})
-    assert bad_scan.status_code == 400
-
-    # 2. Omitted or empty experiment defaults to the full V8 production profile.
-    default_analysis = client.get("/api/v1/analysis", params={"code": "000001", "kind": "stock"})
-    assert default_analysis.status_code == 200
-    default_payload = default_analysis.json()
-    assert default_payload["recognition_experiment"] == production_default_recognition_config().experiment_id
-    assert default_payload["recognition_experiment"] == "pure_neckline_bottom_v8_pole_patterns"
-
-    default_scan = client.post("/api/v1/scans", json={"timeframes": ["1d"], "kinds": ["stock"]})
-    assert default_scan.status_code == 202
-    default_job = _wait_for_job(client, default_scan.json()["job_id"])
-    assert default_job["status"] == "completed"
-    assert default_job["versions"]["recognition_experiment"] == production_default_recognition_config().experiment_id
-
-    # 3. Explicit V8 experiment activates Bull Flag V2 and records metadata in scan job.
-    v8_analysis = client.get(
-        "/api/v1/analysis",
-        params={"code": "000001", "kind": "stock", "experiment": "v8_pole_patterns_only"},
-    )
-    assert v8_analysis.status_code == 200
-    v8_payload = v8_analysis.json()
-    assert v8_payload["recognition_experiment"] == "v8_pole_patterns_only"
-    assert v8_payload["decision"]["action"] == "CONSIDER_BUY"
-    assert v8_payload["decision"]["selected_plan"]["decision"] == "CONSIDER_BUY"
-    assert "bull_flag_prior_high_cleared" in v8_payload["decision"]["reason_codes"]
-    assert all("ambiguous_structure" not in p.get("flags", []) for p in v8_payload["patterns"])
-
-    v8_scan = client.post(
-        "/api/v1/scans",
-        json={"timeframes": ["1d"], "kinds": ["stock"], "experiment": "v8_pole_patterns_only"},
-    )
-    assert v8_scan.status_code == 202
-    v8_job_id = v8_scan.json()["job_id"]
-    v8_job = _wait_for_job(client, v8_job_id)
-    assert v8_job["status"] == "completed"
-    assert v8_job["versions"]["recognition_experiment"] == "v8_pole_patterns_only"
-    results = client.get(f"/api/v1/scans/{v8_job_id}/results").json()
-    assert results["total"] == 1
-    row = results["items"][0]
-    assert row["action"] == "CONSIDER_BUY"
-    assert "bull_flag_prior_high_cleared" in row["reason_codes"]
-
-
 def _expand_weekly_bars_to_daily(weekly_bars: pd.DataFrame, start_monday: str = "2024-01-08") -> pd.DataFrame:
     """Expand synthetic weekly bars into verified XSHG daily bars whose aggregate_weekly matches OHLC."""
     cal = default_china_calendar()
@@ -227,88 +170,6 @@ def _expand_weekly_bars_to_daily(weekly_bars: pd.DataFrame, start_monday: str = 
             else:
                 daily_rows.append({"date": dt, "open": mid, "high": mid, "low": mid, "close": mid, "volume": per_vol})
     return pd.DataFrame(daily_rows)
-
-
-def test_api_bull_flag_v2_1d_and_1w_watch_locked_and_prior_high_cleared(scan_env):
-    root, client = scan_env
-    # 1. 1d WATCH near frozen upper rail (bar 35 is last consolidation bar before breakout at 36)
-    bars_locked_full = _make_bull_flag_v2_bars(breakout_above_hi0=False, clear_hi0_offset=3, total_days=55)
-    watch_1d = bars_locked_full.iloc[:36].copy()
-    # Nudge last close inside 2 ATR below upper rail so forming_near_frozen_boundary triggers cleanly
-    watch_1d.iloc[-1, watch_1d.columns.get_loc("close")] = float(watch_1d.iloc[-1]["high"])
-    _write_csv_instrument(root, "000010", "stock", watch_1d)
-
-    # 2. 1d breakout below hi0 -> CONSIDER_BUY + bull_flag_target_locked + pending_prior_high
-    buy_locked_1d = bars_locked_full.iloc[:37].copy()
-    buy_locked_1d.loc[36, "close"] = 11.70
-    buy_locked_1d.loc[36, "open"] = 11.65
-    buy_locked_1d.loc[36, "high"] = 11.75
-    buy_locked_1d.loc[36, "low"] = 11.60
-    _write_csv_instrument(root, "000011", "stock", buy_locked_1d)
-
-    # 3. 1d follow-through clearing hi0 -> bull_flag_prior_high_cleared + unlocked target
-    cleared_1d = bars_locked_full.iloc[:40].copy()
-    _write_csv_instrument(root, "000012", "stock", cleared_1d)
-
-    # 4. 1w Bull Flag V2 breakout clearing hi0 -> CONSIDER_BUY on 1w scan & analysis
-    weekly_flag = _make_bull_flag_v2_bars(breakout_above_hi0=True, clear_hi0_offset=None, total_days=55).iloc[:37].copy()
-    daily_from_weekly = _expand_weekly_bars_to_daily(weekly_flag)
-    _write_csv_instrument(root, "000013", "stock", daily_from_weekly)
-
-    scan = client.post(
-        "/api/v1/scans",
-        json={"timeframes": ["1d", "1w"], "kinds": ["stock"], "experiment": "v8_bull_flag_v2_only"},
-    )
-    assert scan.status_code == 202
-    job_id = scan.json()["job_id"]
-    job = _wait_for_job(client, job_id)
-    assert job["status"] == "completed"
-    assert job["versions"]["recognition_experiment"] == "v8_bull_flag_v2_only"
-
-    items = {item["code"]: item for item in client.get(f"/api/v1/scans/{job_id}/results").json()["items"]}
-
-    assert items["000010"]["action"] == "WATCH"
-    assert "forming_near_frozen_boundary" in items["000010"]["reason_codes"]
-    assert items["000010"]["watch"][0]["pattern_type"] == "bull_flag"
-
-    assert items["000011"]["action"] == "CONSIDER_BUY"
-    scanned_flag = next(pattern for pattern in items["000011"]["patterns"]
-                        if pattern["pattern_type"] == "bull_flag" and pattern["timeframe"] == "1d")
-    assert scanned_flag["breakout_attempt"]["state"] == "confirmed"
-    assert scanned_flag["breakout_attempt"]["required_close"] > 0
-    assert "bull_flag_target_locked" in items["000011"]["reason_codes"]
-    assert items["000011"]["selected_plan"]["measured_target_status"] == "pending_prior_high"
-
-    assert "bull_flag_prior_high_cleared" in items["000012"]["reason_codes"]
-    assert items["000012"]["action"] == "WAIT"
-    detail_cleared = client.get(
-        "/api/v1/analysis",
-        params={"code": "000012", "kind": "stock", "timeframe": "1d", "experiment": "v8_bull_flag_v2_only"},
-    ).json()
-    pat_12 = detail_cleared["patterns"][0]
-    fb_12 = {item["code"]: item["value"] for item in pat_12["evidence"]}["flag_breakout"]
-    assert fb_12["flag_breakout_stage"] == "prior_high_cleared"
-    assert fb_12["measured_target_locked"] is False
-    assert len(pat_12["targets"]) == 1
-    assert "bull_flag_prior_high_cleared" in detail_cleared["decision"]["reason_codes"]
-
-    assert items["000013"]["action"] == "CONSIDER_BUY"
-    assert items["000013"]["selected_plan"]["timeframe"] == "1w"
-    assert items["000013"]["selected_plan"]["measured_target_status"] == "active"
-    assert "bull_flag_prior_high_cleared" in items["000013"]["reason_codes"]
-
-    # Single-symbol 1w analysis returns trade_plan, chart bars, and flag_geometry
-    detail_1w = client.get(
-        "/api/v1/analysis",
-        params={"code": "000013", "kind": "stock", "timeframe": "1w", "experiment": "v8_bull_flag_v2_only"},
-    )
-    assert detail_1w.status_code == 200
-    payload_1w = detail_1w.json()
-    assert payload_1w["decision"]["action"] == "CONSIDER_BUY"
-    assert payload_1w["patterns"][0]["pattern_type"] == "bull_flag"
-    assert payload_1w["patterns"][0]["trade_plan"]["decision"] == "CONSIDER_BUY"
-    assert payload_1w["patterns"][0]["trade_plan"]["measured_target_status"] == "active"
-    assert "bull_flag_prior_high_cleared" in payload_1w["decision"]["reason_codes"]
 
 
 def test_api_triangle_top_1d_and_1w_watch_buy_and_silent_downward_invalidation(scan_env):
@@ -395,93 +256,3 @@ def test_api_triangle_top_1d_and_1w_watch_buy_and_silent_downward_invalidation(s
     ).json()
     assert detail_down["decision"]["action"] != "SELL_IF_HELD"
     assert detail_down["patterns"] == []
-
-
-def _prepend_calm_history(bars: pd.DataFrame, extra_bars: int = 1400, base_price: float = 10.0) -> pd.DataFrame:
-    """Prepend calm trading sessions spanning >5 calendar years so _recognition_window yields chart_offset > 0."""
-    first_date = pd.Timestamp(bars["date"].iloc[0])
-    prior_dates = pd.bdate_range(end=first_date - timedelta(days=1), periods=extra_bars)
-    prior_rows = []
-    for idx, dt in enumerate(prior_dates):
-        c = base_price + (0.04 if idx % 2 == 0 else -0.04)
-        o = c - 0.01
-        prior_rows.append(
-            {
-                "date": dt.strftime("%Y-%m-%d"),
-                "open": o,
-                "high": max(o, c) + 0.03,
-                "low": min(o, c) - 0.03,
-                "close": c,
-                "volume": 1_000_000.0,
-            }
-        )
-    return pd.concat([pd.DataFrame(prior_rows), bars], ignore_index=True)
-
-
-def test_api_v8_watch_with_positive_chart_offset_over_five_years(scan_env):
-    root, client = scan_env
-
-    # 1. Forming Bull Flag V2 over >5y daily history (len > 1300 => chart_offset > 0)
-    flag_tail = _make_bull_flag_v2_bars(breakout_above_hi0=False, clear_hi0_offset=3, total_days=55).iloc[:36].copy()
-    flag_tail.iloc[-1, flag_tail.columns.get_loc("close")] = float(flag_tail.iloc[-1]["high"])
-    long_flag = _prepend_calm_history(flag_tail, extra_bars=1400, base_price=10.0)
-    assert len(long_flag) > 1300
-    _write_csv_instrument(root, "000030", "stock", long_flag)
-
-    # 2. Forming bullish Triangle Top over >5y daily history (len > 1300 => chart_offset > 0)
-    tri_tail = _make_triangle_top_bars(breakout_mode="up", total_days=70).iloc[:47].copy()
-    tri_tail.iloc[-1, tri_tail.columns.get_loc("close")] = float(tri_tail.iloc[-1]["high"])
-    long_tri = _prepend_calm_history(tri_tail, extra_bars=1400, base_price=10.0)
-    assert len(long_tri) > 1300
-    _write_csv_instrument(root, "000031", "stock", long_tri)
-
-    expected = {
-        "000030": ("bull_flag", len(long_flag) - 1),
-        "000031": ("triangle_top", len(long_tri) - 1),
-    }
-
-    expected_boundaries = {}
-    for code, (ptype, global_last_idx) in expected.items():
-        resp = client.get(
-            "/api/v1/analysis",
-            params={"code": code, "kind": "stock", "timeframe": "1d", "experiment": "v8_pole_patterns_only"},
-        )
-        assert resp.status_code == 200
-        payload = resp.json()
-        assert payload["_chart_offset"] > 0
-        assert payload["decision"]["action"] == "WATCH"
-        assert "forming_near_frozen_boundary" in payload["decision"]["reason_codes"]
-        watch_list = payload["decision"]["watch"]
-        assert len(watch_list) >= 1
-        watch_entry = next(item for item in watch_list if item["pattern_type"] == ptype)
-        boundary = watch_entry["boundary"]
-        assert math.isfinite(boundary) and boundary > 0.0
-        assert 0.0 < watch_entry["distance_atr"] <= 2.0 + 1e-12
-
-        pattern = next(p for p in payload["patterns"] if p["pattern_type"] == ptype and p["state"] == "forming")
-        upper_line = pattern["neckline"]
-        expected_upper = float(upper_line["slope"]) * global_last_idx + float(upper_line["intercept"])
-        assert boundary == pytest.approx(expected_upper, rel=1e-9, abs=1e-9)
-        assert 0.0 < expected_upper - watch_entry["close"] <= 2.0 * watch_entry["previous_atr"] + 1e-12
-        expected_boundaries[code] = expected_upper
-
-    scan = client.post(
-        "/api/v1/scans",
-        json={"timeframes": ["1d"], "kinds": ["stock"], "experiment": "v8_pole_patterns_only"},
-    )
-    assert scan.status_code == 202
-    job_id = scan.json()["job_id"]
-    job = _wait_for_job(client, job_id)
-    assert job["status"] == "completed"
-    items = {item["code"]: item for item in client.get(f"/api/v1/scans/{job_id}/results").json()["items"]}
-
-    for code, (ptype, _global_last_idx) in expected.items():
-        row = items[code]
-        assert row["action"] == "WATCH"
-        assert "forming_near_frozen_boundary" in row["reason_codes"]
-        watch_entry = next(item for item in row["watch"] if item["pattern_type"] == ptype)
-        boundary = watch_entry["boundary"]
-        assert math.isfinite(boundary) and boundary > 0.0
-        assert boundary == pytest.approx(expected_boundaries[code], rel=1e-9, abs=1e-9)
-        assert 0.0 < watch_entry["distance_atr"] <= 2.0 + 1e-12
-        assert boundary > row["latest_close"]

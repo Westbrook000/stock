@@ -2,15 +2,19 @@ import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from caisen.schemas import Pattern
 
 
 RUNNER = (Path(__file__).resolve().parents[1] / "research" / "experiments"
           / "structure_boundary_losses_20261112"
           / "validate_600108_positive_oct8_oct9_attempt06.py")
-SPEC = importlib.util.spec_from_file_location("positive_attempt06", RUNNER)
-MODULE = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(MODULE)
+pytestmark = pytest.mark.skipif(not RUNNER.is_file(), reason="local archival research runner is unavailable")
+if RUNNER.is_file():
+    SPEC = importlib.util.spec_from_file_location("positive_attempt06", RUNNER)
+    MODULE = importlib.util.module_from_spec(SPEC)
+    SPEC.loader.exec_module(MODULE)
 
 
 def _pattern(pattern_id, instance_id):

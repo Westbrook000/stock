@@ -81,6 +81,10 @@ class RecognitionExperimentConfig:
     support_spring_max_base_duration_days: int = 0
     support_spring_min_base_duration_weekly_days: int = 0
     support_spring_max_base_duration_weekly_days: int = 0
+    unified_bull_flag: bool = False
+    complete_flag_pole: bool = False
+    dynamic_flag_exit: bool = False
+    flag_stop_reentry: bool = False
     bull_flag_v2_mode: bool = False
     bull_flag_v2_pole_min_bars: int = 4
     bull_flag_v2_pole_max_bars: int = 25
@@ -117,6 +121,8 @@ class RecognitionExperimentConfig:
     def __post_init__(self):
         if not self.experiment_id:
             raise ValueError("experiment_id is required")
+        if self.unified_bull_flag and self.triangle_top_mode:
+            raise ValueError("unified_bull_flag replaces triangle_top")
         if self.minimum_neckline_tests is not None and self.minimum_neckline_tests < 1:
             raise ValueError("minimum_neckline_tests must be positive")
         if self.admission_types is not None:
@@ -344,6 +350,14 @@ class RecognitionExperimentConfig:
             tuple(sorted(self.admission_types)) if self.admission_types is not None else None,
             self.require_internal_rebound_coverage, self.require_minimum_anchor_span,
         )
+        if self.unified_bull_flag:
+            base += ("unified_bull_flag_v2",)
+        if self.complete_flag_pole:
+            base += ("complete_flag_pole_v1",)
+        if self.dynamic_flag_exit:
+            base += ("dynamic_flag_exit_v1",)
+        if self.flag_stop_reentry:
+            base += ("flag_stop_reentry_v1",)
         if not self.pure_neckline_mode:
             key = base
             if self.bull_flag_v2_mode:
@@ -794,7 +808,7 @@ def pure_neckline_bottom_v8_pole_patterns_experiment() -> RecognitionExperimentC
 
 
 def production_default_recognition_config() -> RecognitionExperimentConfig:
-    """Full V8 production configuration used by market scans and backtests."""
+    """Historical full V8 reference retained for named ablations."""
     return pure_neckline_bottom_v8_pole_patterns_experiment()
 
 
@@ -867,11 +881,37 @@ PRODUCTION_SCAN_PATTERN_TYPES = (
 )
 
 
+MARKET_RECOGNITION_EXPERIMENT = "unified_bull_flag_market"
+
+
+UNIFIED_BULL_FLAG_EXPERIMENTS = frozenset({
+    MARKET_RECOGNITION_EXPERIMENT,
+    "unified_bull_flag",
+    "unified_bull_flag_complete_pole",
+    "unified_bull_flag_dynamic_exit",
+    "unified_bull_flag_pole_gain_2atr",
+    "unified_bull_flag_stop_reentry",
+})
+
+
 def resolve_named_experiment(name: Optional[str]) -> Optional[RecognitionExperimentConfig]:
     """Resolve a named CLI/research recognition experiment profile."""
     if name is None or str(name).strip() == "":
         return None
     normalized = str(name).strip().lower()
+    if normalized in UNIFIED_BULL_FLAG_EXPERIMENTS:
+        return replace(
+            production_default_recognition_config(),
+            experiment_id=normalized,
+            unified_bull_flag=True,
+            triangle_top_mode=False,
+            complete_flag_pole=normalized != "unified_bull_flag",
+            dynamic_flag_exit=normalized in {"unified_bull_flag_dynamic_exit", "unified_bull_flag_stop_reentry", MARKET_RECOGNITION_EXPERIMENT},
+            flag_stop_reentry=normalized in {"unified_bull_flag_stop_reentry", MARKET_RECOGNITION_EXPERIMENT},
+            bull_flag_v2_pole_min_gain_atr=2.0 if normalized in {"unified_bull_flag_pole_gain_2atr", MARKET_RECOGNITION_EXPERIMENT} else 4.0,
+            bull_flag_v2_pole_max_bars=60,
+            bull_flag_v2_flag_max_bars=60,
+        )
     if normalized == "baseline":
         return None
     if normalized == "pure_neckline_bottom_v1":
@@ -958,6 +998,14 @@ def recognition_context_snapshot():
         "require_minimum_anchor_span": config.require_minimum_anchor_span,
         "cache_key": list(config.cache_key()),
     }
+    if config.unified_bull_flag:
+        payload["unified_bull_flag"] = True
+    if config.complete_flag_pole:
+        payload["complete_flag_pole"] = True
+    if config.dynamic_flag_exit:
+        payload["dynamic_flag_exit"] = True
+    if config.flag_stop_reentry:
+        payload["flag_stop_reentry"] = True
     if config.pure_neckline_mode:
         payload["pure_neckline_mode"] = True
         payload["pure_neckline_params"] = {

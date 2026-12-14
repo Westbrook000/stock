@@ -28,7 +28,7 @@ from caisen.market import discover_instruments  # noqa: E402
 from caisen.research_snapshot import default_snapshot_root  # noqa: E402
 from caisen.research_config import (  # noqa: E402
     pole_pattern_experiment_for_shape,
-    production_default_recognition_config,
+    MARKET_RECOGNITION_EXPERIMENT,
     resolve_named_experiment,
 )
 
@@ -101,11 +101,8 @@ def main():
             print(json.dumps(snapshot, ensure_ascii=False), flush=True)
             last_print[0] = now
 
-    recognition_config = (
-        production_default_recognition_config()
-        if args.experiment is None
-        else resolve_named_experiment(args.experiment)
-    )
+    recognition_config = resolve_named_experiment(
+        MARKET_RECOGNITION_EXPERIMENT if args.experiment is None else args.experiment)
     symbols = None
     if args.symbols_from is not None:
         try:

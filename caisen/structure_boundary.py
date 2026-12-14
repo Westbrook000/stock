@@ -123,11 +123,20 @@ class FrozenConfirmationAttempt:
 def start_confirmation_attempt(candidate_id, slope, intercept, index, date,
                                previous_close, previous_boundary, close,
                                previous_atr, tick_size, buffer_multiple=1.0,
-                               minimum_ticks=2.0, direct_confirmation_price=None):
-    """Start only on a fresh close cross and freeze its buffered price."""
+                               minimum_ticks=2.0, direct_confirmation_price=None, *,
+                               previous_close_above_refitted_rail=False):
+    """Freeze the buffered price on a fresh cross or a qualified refit continuation.
+
+    The caller may opt in to continuation only for the bar immediately after
+    recording a close above this same refitted rail.
+    """
     import math
     index = int(index)
-    if not (float(previous_close) <= float(previous_boundary)
+    previous_close = float(previous_close)
+    previous_boundary = float(previous_boundary)
+    fresh_cross = previous_close <= previous_boundary
+    refit_continuation = previous_close_above_refitted_rail and previous_close > previous_boundary
+    if not ((fresh_cross or refit_continuation)
             and float(close) > float(slope) * index + float(intercept)):
         return None, []
     previous_atr = float(previous_atr)
@@ -142,6 +151,8 @@ def start_confirmation_attempt(candidate_id, slope, intercept, index, date,
         "candidate_id": str(candidate_id), "boundary": boundary,
         "required_close": attempt.required_close, "atr14_previous": previous_atr,
         "buffer": buffer}
+    if refit_continuation:
+        event["crossing_basis"] = "close_above_refitted_rail"
     attempt.events.append(event)
     events = [event]
     direct = direct_confirmation_price is not None and float(close) > float(direct_confirmation_price)
@@ -711,6 +722,18 @@ def confirmation_snapshot(pattern):
         elif code in {"structure_invalidation", "neckline_invalidation", "structure_window_invalidation", "target_reached"}:
             if isinstance(value, dict) and value.get("date", "") > cutoff:
                 item["value"] = None
+        elif code == "flag_breakout" and isinstance(value, dict) and "pullback_low_at_confirmation" in value:
+            value["pullback_low"] = value["pullback_low_at_confirmation"]
+            if not value.get("target_unlocked_date") or value["target_unlocked_date"] > cutoff:
+                value.update({"measured_target_locked": True, "flag_breakout_stage": "channel_breakout",
+                              "target": None, "target_unlocked_date": None})
+                snapshot.targets = []
+        elif code == "flag_lifecycle" and isinstance(value, dict) and any(
+                item.get("code") == "flag_breakout"
+                and "structure_exit_price" in (item.get("value") or {}) for item in snapshot.evidence):
+            value["events"] = [event for event in value.get("events", []) if event.get("date", "") <= cutoff]
+            value["state"] = "confirmed"
+            value["target"] = snapshot.targets[0] if snapshot.targets else None
         elif code == "weak_crossings" and isinstance(value, list):
             item["value"] = [entry for entry in value
                              if isinstance(entry, dict) and entry.get("date", "") <= cutoff]

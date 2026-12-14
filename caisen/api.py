@@ -31,9 +31,11 @@ from .fixed_backtest import (STRATEGY_VERSION as FIXED_STRATEGY_VERSION,
                              TARGET_METHOD as FIXED_TARGET_METHOD,
                              _signal_pattern_payloads)
 from .plans import BUY_CANDIDATE_PATTERN_TYPES, build_trade_plan
-from .research_config import (PRODUCTION_SCAN_PATTERN_TYPES, production_default_recognition_config,
+from .research_config import (MARKET_RECOGNITION_EXPERIMENT, PRODUCTION_SCAN_PATTERN_TYPES,
+                              UNIFIED_BULL_FLAG_EXPERIMENTS,
                               recognition_experiment, resolve_named_experiment)
 from .research_snapshot import SNAPSHOT_DATE, SNAPSHOT_ID, default_snapshot_root
+from .runtime_identity import LOADED_SOURCE_IDENTITY
 from .structure_boundary import JOINT_LIFECYCLE_SCHEMA_VERSION
 from .store import (beijing_now_iso, beijing_now_str, connect, create_scan_run, get_scan_run, interrupt_active_scan_runs,
                     import_legacy_scan_jobs, list_scan_runs, query_scan_results, rank_saved_scan_results,
@@ -47,7 +49,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 WEB = os.path.join(os.path.dirname(__file__), "static")
 LIFECYCLE_SCHEMA_VERSION = JOINT_LIFECYCLE_SCHEMA_VERSION
 DISPLAY_DERIVATION_VERSION = "scan_decision_v4_watch_2atr"
-DEFAULT_MARKET_RECOGNITION_EXPERIMENT = "pole_rails_flag_fit_lower_gap2"
+DEFAULT_MARKET_RECOGNITION_EXPERIMENT = MARKET_RECOGNITION_EXPERIMENT
+MARKET_SCAN_PATTERN_TYPES = tuple(shape for shape in PRODUCTION_SCAN_PATTERN_TYPES if shape != "triangle_top")
 
 
 def _resolve_recognition_config(experiment: Optional[str] = None):
@@ -61,6 +64,7 @@ def _scan_version_metadata(experiment: Optional[str] = None):
     """Version tags for new scans; RULE_VERSION remains the legacy app label."""
     cfg = _resolve_recognition_config(experiment)
     return {"application_rule_version": RULE_VERSION,
+            "source_identity": dict(LOADED_SOURCE_IDENTITY),
             "engine_version": DAILY_ENGINE_VERSION,
             "source_rule_version": DAILY_SOURCE_RULE_VERSION,
             "lifecycle_schema_version": LIFECYCLE_SCHEMA_VERSION,
@@ -315,8 +319,10 @@ def _analyze_scan_instrument(instrument, params, root=None):
     root = ROOT if root is None else root
     recognition_cfg = _resolve_recognition_config(params.get("experiment"))
     selected_shapes = params.get("pattern_types")
+    available_shapes = (MARKET_SCAN_PATTERN_TYPES if getattr(recognition_cfg, "unified_bull_flag", False)
+                        else PRODUCTION_SCAN_PATTERN_TYPES)
     scope = ({"scan_pattern_types": selected_shapes}
-             if selected_shapes and set(selected_shapes) != set(PRODUCTION_SCAN_PATTERN_TYPES) else {})
+             if selected_shapes and set(selected_shapes) != set(available_shapes) else {})
     kind,code=instrument.kind,instrument.code
     failure_rank = {"action_priority":5,"confirmed_timeframes":0,"reward_risk":0,
                     "risk_pct":1,"confirmation_ordinal":0}
@@ -506,8 +512,12 @@ def home():
 
 @app.get("/api/v1/health")
 def health():
+    versions = _scan_version_metadata()
     return {"status":"ok","system":"caisen-volume-price","rule_version":RULE_VERSION,"app_version":__version__,
-            "broker_orders":False,"scan_pattern_types":PRODUCTION_SCAN_PATTERN_TYPES,
+            "broker_orders":False,"scan_pattern_types":MARKET_SCAN_PATTERN_TYPES,
+            "recognition_experiment":versions["recognition_experiment"],
+            "recognition_config":versions["recognition_config"],
+            "source_identity":versions["source_identity"],"pid":os.getpid(),
             "research_snapshot_date":SNAPSHOT_DATE}
 
 
@@ -770,13 +780,19 @@ def start_scan(params: dict):
         if (not isinstance(shape_types, list) or not shape_types
                 or any(shape not in PRODUCTION_SCAN_PATTERN_TYPES for shape in shape_types)):
             raise HTTPException(400, "请选择至少一种当前启用的形态")
-        experiment = params.get("experiment")
-        if experiment not in (None, "", DEFAULT_MARKET_RECOGNITION_EXPERIMENT,
-                              "v8", "pure_neckline_bottom_v8_pole_patterns"):
-            raise HTTPException(400, "指定扫描形态需要使用默认市场识别配置或 V8 配置")
+        requested_experiment = params.get("experiment")
+        if requested_experiment is not None and not isinstance(requested_experiment, str):
+            raise HTTPException(400, "experiment must be a string")
+        experiment = requested_experiment.strip().lower() if requested_experiment else requested_experiment
+        if experiment not in UNIFIED_BULL_FLAG_EXPERIMENTS and experiment not in (
+            None, "", "pole_rails_flag_fit_lower_gap2", "v8", "pure_neckline_bottom_v8_pole_patterns",
+        ):
+            raise HTTPException(400, "当前识别配置不支持限定扫描形态")
+        if (experiment or DEFAULT_MARKET_RECOGNITION_EXPERIMENT) in UNIFIED_BULL_FLAG_EXPERIMENTS and "triangle_top" in shape_types:
+            raise HTTPException(400, "统一下飘旗形实验请使用 bull_flag 扫描整理中继形态")
         params["pattern_types"] = list(dict.fromkeys(shape_types))
     elif not params.get("experiment"):
-        params["pattern_types"] = list(PRODUCTION_SCAN_PATTERN_TYPES)
+        params["pattern_types"] = list(MARKET_SCAN_PATTERN_TYPES)
     try:
         version_metadata = _scan_version_metadata(params.get("experiment"))
     except ValueError as exc:
@@ -905,7 +921,7 @@ def _daily_backtest_worker(job_id, params):
             progress_callback=on_progress,recognizer=params["recognizer"],
             execution_mode=params["execution_mode"],
             signal_cache_dir=PROJECT_ROOT/"state"/"signal_cache",
-            recognition_config=production_default_recognition_config(),
+            recognition_config=resolve_named_experiment(params["recognition_experiment"]),
             worker_source_override=params["worker_source"], snapshot_root=params["snapshot_root"])
         for field in ("strategy_version","recognizer_version","engine_version","source_rule_version","versions"):
             if result.get(field) != params.get(field):
@@ -964,8 +980,11 @@ def _daily_job_or_404(job_id):
 
 @app.post("/api/v1/backtests",status_code=202)
 def start_daily_backtest(params: dict):
-    if params:
-        raise HTTPException(400,"daily backtest configuration is fixed")
+    experiment = params.get("experiment")
+    if params and (params.keys() != {"experiment"} or not isinstance(experiment, str)
+                   or experiment not in UNIFIED_BULL_FLAG_EXPERIMENTS):
+        raise HTTPException(400, "daily backtest configuration is fixed")
+    recognition_config = _resolve_recognition_config(experiment)
     import sys
     from .daily_research import resolve_daily_research_config
     daily_research_mod = sys.modules.get(__package__ + ".daily_research")
@@ -985,14 +1004,13 @@ def start_daily_backtest(params: dict):
                 effective = {**effective, "workers": fb_workers, "worker_source": "default_multiprocess_fallback"}
     job_id=uuid.uuid4().hex
     output_dir=PROJECT_ROOT/"state"/"daily_backtests"/job_id
-    default_rec_cfg = production_default_recognition_config()
     snapshot_root = default_snapshot_root().resolve()
     normalized={"universe_id":"daily_800_stock_200_etf_v1",
                 "date_to":SNAPSHOT_DATE,"snapshot_id":SNAPSHOT_ID,"snapshot_root":str(snapshot_root),
                 "trade_start":None,"trade_start_policy":"all_history",
                 **effective,
-                "recognition_experiment":default_rec_cfg.experiment_id,
-                "recognition_config":list(default_rec_cfg.cache_key()),
+                "recognition_experiment":recognition_config.experiment_id,
+                "recognition_config":list(recognition_config.cache_key()),
                 "strategy":effective["strategy_version"],
                 "initial_cash_per_symbol":effective["trading_rules"]["initial_cash_per_symbol"],
                 "stop_pct":effective["trading_rules"]["stop_fraction"],

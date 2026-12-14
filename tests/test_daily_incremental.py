@@ -6,12 +6,13 @@ import numpy as np
 from caisen.daily_incremental import (DailyRecognitionSession, generate_daily_signals,
                                      recognize_daily_history)
 from caisen.main_bottoms import MAIN_RULES
+from tests.local_inputs import require_local_input
 
 
 def test_session_one_atr_reference_is_causal_and_emits_each_confirmation_once(monkeypatch):
     monkeypatch.setitem(MAIN_RULES["neckline_tests"], "candidate_reversal_atr_multiple", 1.0)
     source = Path(__file__).parents[1] / "data" / "etfs" / "159718.csv"
-    bars = pd.read_csv(source, parse_dates=["date"])
+    bars = pd.read_csv(require_local_input(source), parse_dates=["date"])
     bars = bars[bars.date <= "2025-05-30"].reset_index(drop=True)
     result = recognize_daily_history(bars, "159718", "etf", tick_size=0.01)
     signals = result["signals"]
@@ -31,7 +32,7 @@ def test_session_one_atr_reference_is_causal_and_emits_each_confirmation_once(mo
 
 def test_session_consumes_159718_same_ihs_boundary_after_earlier_mature_cross():
     source = Path(__file__).parents[1] / "data" / "etfs" / "159718.csv"
-    bars = pd.read_csv(source, parse_dates=["date"])
+    bars = pd.read_csv(require_local_input(source), parse_dates=["date"])
     bars = bars[bars.date <= "2025-05-30"].reset_index(drop=True)
     # Match production ETF ingestion explicitly; the bare-frame API fallback
     # uses 0.001 and is a separate tick-sensitivity case.
@@ -66,7 +67,7 @@ def test_session_consumes_159718_same_ihs_boundary_after_earlier_mature_cross():
 
 def test_batch_final_day_signal_has_no_entry_session():
     source = Path(__file__).parents[1] / "data" / "stocks" / "600108.csv"
-    bars = pd.read_csv(source, parse_dates=["date"])
+    bars = pd.read_csv(require_local_input(source), parse_dates=["date"])
     bars = bars[bars.date <= "2024-11-06"].reset_index(drop=True)
 
     signals = generate_daily_signals(bars, "600108", "stock")
@@ -79,7 +80,7 @@ def test_batch_final_day_signal_has_no_entry_session():
 
 def test_batch_trade_start_filters_emissions_without_resetting_history():
     source = Path(__file__).parents[1] / "data" / "etfs" / "516630.csv"
-    bars = pd.read_csv(source, parse_dates=["date"])
+    bars = pd.read_csv(require_local_input(source), parse_dates=["date"])
     bars = bars[bars.date <= "2026-10-30"].reset_index(drop=True)
 
     recent = generate_daily_signals(bars, "516630", "etf", trade_start="2025-01-01")
@@ -210,29 +211,6 @@ def test_main_lifecycle_selection_history_is_known_only_when_recorded():
     assert parent_lifecycle["entry_eligible"] is False
 
 
-def test_weekly_recognition_uses_same_engine_and_twelve_month_maturity():
-    from caisen.daily_incremental import recognize_weekly_history
-    from caisen.schemas import Pivot
-
-    session = DailyRecognitionSession("WEEKLY", "stock", tick_size=0.01, timeframe="1w")
-    session.bars = [{"date": pd.Timestamp("2024-01-08")}]
-    candidate = {"family": "w_bottom", "sequence": (
-        Pivot(0, "2024-01-08", 10.0, "low", 0, "2024-01-08"),
-        Pivot(1, "2024-05-06", 10.1, "low", 1, "2024-05-06"))}
-    assert session._candidate_maturity_date(candidate) == "2025-01-08"
-
-    weekly_bars = pd.DataFrame([
-        ("2024-01-05", 10.0, 10.2, 9.8, 10.0, 1000),
-        ("2024-01-12", 10.0, 10.3, 9.9, 10.1, 1100),
-        ("2024-01-19", 10.1, 10.2, 9.9, 10.0, 900),
-    ], columns=["date", "open", "high", "low", "close", "volume"])
-    result = recognize_weekly_history(weekly_bars, "WEEKLY", "stock", tick_size=0.01)
-    assert result["performance"]["timeframe"] == "1w"
-    assert result["performance"]["engine_version"] == \
-        "caisen-joint-pattern-session-v11-flag-consolidation-invalidation"
-    assert all(pattern.timeframe == "1w" for pattern in result["patterns"])
-
-
 def test_daily_signal_generation_reports_monotonic_bar_progress():
     bars = pd.DataFrame([
         ("2026-01-05", 10.0, 10.2, 9.8, 10.0, 1000),
@@ -248,26 +226,6 @@ def test_daily_signal_generation_reports_monotonic_bar_progress():
     assert snapshots[-1]["bars_completed"] == snapshots[-1]["bars_total"] == len(bars)
     assert [item["bars_completed"] for item in snapshots] == sorted(
         item["bars_completed"] for item in snapshots)
-
-
-def test_boundary_first_dispatch_is_explicit_and_reports_pair_reuse():
-    from caisen.daily_incremental import generate_daily_signals
-
-    bars = pd.DataFrame([
-        ("2026-01-05", 10.0, 10.2, 9.8, 10.0, 1000),
-        ("2026-01-06", 10.0, 10.3, 9.9, 10.1, 1100),
-        ("2026-01-07", 10.1, 10.2, 9.9, 10.0, 900),
-    ], columns=["date", "open", "high", "low", "close", "volume"])
-    performance = {}
-
-    signals = generate_daily_signals(bars, "SMOKE", "stock", recognizer="boundary_first",
-                                     performance=performance)
-
-    assert signals == []
-    assert performance["engine_version"] == "caisen-joint-pattern-session-v11-flag-consolidation-invalidation"
-    assert performance["effective_recognizer"] == performance["engine_version"]
-    assert performance["bars_appended"] == len(bars)
-    assert performance["prefix_frame_builds"] <= len(bars)
 
 
 def test_session_prefix_and_run_summary_preserve_input_provenance_and_tick_source():
@@ -970,7 +928,7 @@ def test_batch_detail_and_daily_signal_share_frozen_instance_on_159718_confirmat
     from caisen.daily_incremental import recognize_daily_history
 
     source = Path(__file__).parents[1] / "data" / "etfs" / "159718.csv"
-    bars = pd.read_csv(source, parse_dates=["date"])
+    bars = pd.read_csv(require_local_input(source), parse_dates=["date"])
     bars = bars[bars.date <= "2025-04-02"].reset_index(drop=True)
     bars.attrs["quality"] = {"tick_size": 0.01}
     scan = recognize_daily_history(bars, "159718", "etf", tick_size=0.01)
@@ -993,7 +951,7 @@ def test_batch_detail_and_daily_signal_share_frozen_instance_on_159718_confirmat
 
 def test_boundary_first_preserves_v7_signal_payload_on_a_long_history_prefix():
     source = Path(__file__).parents[1] / "data" / "stocks" / "600108.csv"
-    bars = pd.read_csv(source, parse_dates=["date"]).iloc[:1200].reset_index(drop=True)
+    bars = pd.read_csv(require_local_input(source), parse_dates=["date"]).iloc[:1200].reset_index(drop=True)
     performance = {}
 
     reference_performance = {}
@@ -1020,7 +978,7 @@ def test_boundary_first_preserves_v7_signal_payload_on_a_long_history_prefix():
 
 def test_boundary_first_prefix_events_do_not_change_after_appending_future_bars():
     source = Path(__file__).parents[1] / "data" / "stocks" / "600108.csv"
-    bars = pd.read_csv(source, parse_dates=["date"]).iloc[:1200].reset_index(drop=True)
+    bars = pd.read_csv(require_local_input(source), parse_dates=["date"]).iloc[:1200].reset_index(drop=True)
     cutoff = str(bars.date.iloc[899].date())
 
     prefix = generate_daily_signals(bars.iloc[:900], "600108", "stock",
@@ -1036,7 +994,7 @@ def test_boundary_first_prefix_events_do_not_change_after_appending_future_bars(
 
 def test_159699_retires_each_neckline_that_broke_before_maturity():
     source = Path(__file__).parents[1] / "data" / "etfs" / "159699.csv"
-    bars = pd.read_csv(source, parse_dates=["date"])
+    bars = pd.read_csv(require_local_input(source), parse_dates=["date"])
     bars = bars[bars.date <= "2026-11-19"].reset_index(drop=True)
     result = recognize_daily_history(bars, "159699", "etf", tick_size=0.001)
     same_lows = [

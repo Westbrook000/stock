@@ -153,6 +153,10 @@ def _at(line, index):
     return line["slope"] * index + line["intercept"]
 
 
+def flag_structure_exit_buffer(previous_atr, tick_size):
+    return max(2.0 * tick_size, previous_atr)
+
+
 def _valid_projection_geometry(seq, neck, targets, direction, end):
     """Reject impossible boundary geometry and rules without a positive first target."""
     last_pivot = seq[-1]

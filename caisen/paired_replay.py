@@ -25,9 +25,15 @@ _EVENT_KIND = {
     "attempt_expired": "expired",
     "expired": "expired",
 }
+_ARCHIVED_EVENT_KINDS = set(_EVENT_KIND) | {
+    "rail_refitted", "refit_above_rail", "pole_terminated", "target_unlocked",
+    "broker_entry_filled", "broker_exit_filled",
+}
 _EVENT_FIELDS = ("kind", "index", "date", "candidate_id", "attempt_started_at",
                  "attempt_started_index", "boundary", "required_close", "close",
-                 "atr14_previous", "buffer", "reason", "boundary_version_id")
+                 "atr14_previous", "buffer", "reason", "boundary_version_id",
+                 "attempt_id", "pole_id", "price", "shares", "threshold", "atr_buffer",
+                 "trigger_date", "crossing_basis")
 
 
 def _pattern_snapshots(signal):
@@ -41,16 +47,16 @@ def _pattern_snapshots(signal):
     return list(snapshots.values())
 
 
-def _events(value):
+def _events(value, kinds=_EVENT_KIND):
     """Yield lifecycle-shaped dicts at any depth in pattern evidence."""
     if isinstance(value, dict):
-        if value.get("kind") in _EVENT_KIND:
+        if value.get("kind") in kinds:
             yield value
         for child in value.values():
-            yield from _events(child)
+            yield from _events(child, kinds)
     elif isinstance(value, (list, tuple)):
         for child in value:
-            yield from _events(child)
+            yield from _events(child, kinds)
 
 
 def _confirmation_threshold(event):
@@ -72,9 +78,10 @@ def compact_pattern_history(pattern):
         return None
     events = []
     seen = set()
-    for event in _events(pattern.get("evidence", ())):
+    for event in _events(pattern.get("evidence", ()), _ARCHIVED_EVENT_KINDS):
         identity = (event.get("kind"), event.get("date"), event.get("index"),
-                    event.get("candidate_id"), event.get("attempt_started_at"))
+                    event.get("candidate_id"), event.get("attempt_started_at"),
+                    event.get("attempt_id"))
         if identity in seen:
             continue
         seen.add(identity)

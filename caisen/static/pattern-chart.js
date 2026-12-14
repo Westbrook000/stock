@@ -115,6 +115,11 @@
     }
     if(isFlagV2&&values.flag_breakout){
       const fb=values.flag_breakout;
+      const exit=values.flag_lifecycle?.events?.find(event=>event.reason==='close_below_dynamic_structure_exit');
+      const exitIndex=byDate.get(exit?.date);
+      if(exitIndex!==undefined&&Number.isFinite(exit.threshold)){
+        markers.push({index:exitIndex,price:exit.threshold,name:'动态结构退出 · 收盘触发'});
+      }
       if(fb.flag_breakout_stage==='prior_high_cleared'||fb.measured_target_locked===false){
         const unlockDate=fb.target_unlocked_date||fb.date;
         const unlockIdx=unlockDate?byDate.get(unlockDate):undefined;
@@ -207,6 +212,29 @@
         const hi0Idx=(fg.pole_hi0_date?byDate.get(fg.pole_hi0_date):undefined)??anchors[1]?.index??start;
         boundaries.push(buildRail(hi0Idx,'旗形上轨',pattern.neckline,'#176b87','solid'));
         boundaries.push(buildRail(hi0Idx,'旗形下轨',fg.lower_rail,'#5d4eaa','dashed'));
+        const breakout=values.flag_breakout;
+        const dynamicExit=breakout?.dynamic_structure_exit;
+        if(dynamicExit){
+          const confirmedIndex=byDate.get(breakout.date);
+          const projectionEnd=pattern.state==='confirmed'?Math.min(bars.length-1,end+pad):railEnd;
+          const upper=dynamicExit.upper_rail;
+          let atr=dynamicExit.confirmation_atr14,previousClose=dynamicExit.confirmation_close;
+          const points=[];
+          for(let index=confirmedIndex+1;index<=projectionEnd;index++){
+            const railIndex=dynamicExit.confirmation_index+index-confirmedIndex;
+            const price=upper.slope*railIndex+upper.intercept-Math.max(2*dynamicExit.tick_size,atr);
+            points.push({index,price});
+            const {high,low,close}=bars[index];
+            const trueRange=Math.max(high-low,Math.abs(high-previousClose),Math.abs(low-previousClose));
+            atr+=(trueRange-atr)/14;
+            previousClose=close;
+          }
+          if(points.length)boundaries.push({name:'动态结构退出价',color:'#b45309',width:2,type:'dashed',points});
+        }else if(Number.isFinite(breakout?.structure_exit_price)){
+          const attemptIdx=byDate.get(breakout.attempt_started_at)??hi0Idx;
+          boundaries.push(buildRail(attemptIdx,'固定结构退出价',
+            {slope:0,intercept:breakout.structure_exit_price},'#b45309','dashed'));
+        }
       }else{
         const tg=values.triangle_geometry;
         const triStart=Math.min(...anchors.map(a=>a.index));
@@ -229,6 +257,7 @@
     const from=Math.max(first,a.index),to=Math.min(last,b.index);
     if(to<from)return [];
     if(a.index===b.index)return [a];
+    if(points.length===b.index-a.index+1)return points.slice(from-a.index,to-a.index+1);
     const at=index=>({index,price:a.price+(b.price-a.price)*(index-a.index)/(b.index-a.index)});
     const sampled=[];
     for(let index=from;index<=to;++index)sampled.push(at(index));

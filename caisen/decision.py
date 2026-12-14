@@ -94,6 +94,8 @@ def _label(pattern):
     ptype = _value(pattern, "pattern_type")
     if ptype == "triangle_top" and _value(pattern, "direction") == "bullish":
         name = "收敛三角形"
+    elif ptype == "bull_flag" and (_evidence_value(pattern, "flag_geometry") or {}).get("version") == "unified_v1":
+        name = "下飘旗形"
     else:
         name = PATTERN_LABELS.get(ptype, ptype or "形态")
     state = _value(pattern, "state")

@@ -102,6 +102,12 @@ _Avoid_: result filter, all shapes by default regardless of selection
 
 ## Proposed terminology
 
+**下飘旗形 (Bull Flag)**:
+上涨推动波之后的多头中继整理。整理上下轨可以近似平行或收敛，收敛时允许下轨走高。
+
+**旗形前高确认 (Flag Prior-High Confirmation)**:
+已确认的**下飘旗形**首次收盘严格站上前置上涨高点的事件，用于解锁等幅目标。
+
 **Frozen Confirmation Price**:
 The fixed price that a close must exceed to confirm a breakout or reclaim attempt. The first eligible close beyond the boundary fixes this price at that bar's boundary level plus its ATR buffer. Each new attempt establishes its own price.
 _Avoid_: frozen neckline, moving ATR threshold

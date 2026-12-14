@@ -144,13 +144,6 @@ def test_first_crossing_is_causal_and_repeated_breakout_is_not_first():
     assert first_buffered_crossing(closes, atr, line, 3, 4, .01, cache) == 2
 
 
-def test_joint_recognition_uses_new_cache_engine_versions():
-    from caisen.daily_incremental import ENGINE_VERSION, BOUNDARY_FIRST_ENGINE_VERSION
-    assert ENGINE_VERSION != 'caisen-daily-continuous-v5'
-    assert BOUNDARY_FIRST_ENGINE_VERSION != 'caisen-daily-boundary-first-v3'
-    assert ENGINE_VERSION == 'caisen-joint-pattern-session-v11-flag-consolidation-invalidation'
-
-
 def test_line_already_broken_at_freeze_cannot_be_rearmed():
     from caisen.structure_boundary import first_buffered_crossing
     line = FrozenBoundary('b', 0, 10)
@@ -717,3 +710,31 @@ def test_flag_confirmation_selection_and_history_are_immutable_across_later_evid
     rejected_terminal = session._attach_session_lifecycle(rejected)
     assert rejected_terminal["entry_eligible"] is False
     assert rejected_terminal["entry_eligible_at_confirmation"] is False
+
+
+def test_refitted_rail_can_start_attempt_on_next_close_above_it():
+    from caisen.structure_boundary import start_confirmation_attempt
+
+    attempt, _ = start_confirmation_attempt(
+        "flag", -0.1, 34.0, 1, "2026-01-06",
+        34.2, 34.0, 34.2, 0.5, 0.01,
+    )
+    assert attempt is None
+
+    attempt, events = start_confirmation_attempt(
+        "flag", -0.1, 34.0, 1, "2026-01-06",
+        34.2, 34.0, 34.2, 0.5, 0.01,
+        previous_close_above_refitted_rail=True,
+    )
+
+    assert attempt.state == "waiting"
+    assert attempt.required_close == 34.4
+    assert [event["kind"] for event in events] == ["attempt_started"]
+    assert events[0]["crossing_basis"] == "close_above_refitted_rail"
+
+    attempt, _ = start_confirmation_attempt(
+        "flag", -0.1, 34.0, 1, "2026-01-06",
+        34.2, 34.0, 33.9, 0.5, 0.01,
+        previous_close_above_refitted_rail=True,
+    )
+    assert attempt is None

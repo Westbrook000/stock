@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const {patternGeometry} = require('../../caisen/static/pattern-chart.js');
+const {patternGeometry,visibleBoundaryPoints} = require('../../caisen/static/pattern-chart.js');
 const bars=Array.from({length:300},(_,i)=>({date:new Date(Date.UTC(2025,0,1+i)).toISOString().slice(0,10),close:10}));
 const shape={pattern_type:'w_bottom',state:'target_reached',key_points:{pivot_1_index:4,pivot_1:8,pivot_2_index:20,pivot_2:12,pivot_3_index:34,pivot_3:9},neckline:{slope:.01,intercept:12},confirmation_date:bars[60].date,targets:[16],evidence:[{code:'target_reached',value:{index:70,price:16,date:bars[90].date}}]};
 const before=JSON.stringify(shape),g=patternGeometry({ _bars:bars,_chart_offset:20},shape);
@@ -277,6 +277,24 @@ for(const first of [0,3500]){
  assert(fg.boundaries.some(b=>b.name==='旗形下轨'));
  assert.equal(fg.boundaries.find(b=>b.name==='旗形上轨').points[0].index,27);
  assert(fg.markers.some(m=>m.name==='站上前高 · 目标解锁'&&m.index===39));
+ const breakout=flagV2.evidence.find(item=>item.code==='flag_breakout').value;
+ breakout.structure_exit_price=11.2;
+ breakout.dynamic_structure_exit={upper_rail:flagV2.neckline,confirmation_index:36,
+   confirmation_atr14:0.42,confirmation_close:10.2,tick_size:0.01};
+ const triggerDate=v2Bars[39].date;
+ flagV2.state='invalidated';
+ flagV2.evidence.push({code:'flag_lifecycle',value:{events:[
+   {date:triggerDate,kind:'invalidated',reason:'close_below_dynamic_structure_exit',threshold:10.79142857142857}
+ ]}});
+ const dynamicChart=patternGeometry({_bars:v2Bars},flagV2);
+ assert(!dynamicChart.boundaries.some(b=>b.name==='固定结构退出价'));
+ const dynamic=dynamicChart.boundaries.find(b=>b.name==='动态结构退出价');
+ const points=visibleBoundaryPoints(dynamic.points,37,39);
+ assert.equal(points[0].index,37);
+ assert(Math.abs(points[0].price-10.93)<1e-10);
+ assert(Math.abs(points[1].price-10.86)<1e-10);
+ assert(Math.abs(points[2].price-10.79142857142857)<1e-10);
+ assert(dynamicChart.markers.some(m=>m.name==='动态结构退出 · 收盘触发'&&m.index===39));
 }
 
 // Bullish Triangle Top renders touch labels, Prior Rally markers, and dual QP upper+lower rails.

@@ -5,6 +5,7 @@ import pandas as pd
 
 from .fixed_backtest import (STOP_FRACTION, STRATEGY_VERSION, SUPPORT_SPRING_TARGET_METHOD,
                              TARGET_METHOD, _select_measured_target, _signal_global_index)
+from .patterns import _at, flag_structure_exit_buffer
 
 BUY_CANDIDATE_PATTERN_TYPES = frozenset({
     'w_bottom', 'inverse_head_shoulders', 'triangle_bottom', 'pure_neckline_bottom', 'bull_flag',
@@ -99,6 +100,25 @@ def build_trade_plan(pattern, entry_price, cash=100000, lot_size=100, bars=None,
     if shares == 0:
         reasons.append('insufficient_cash_or_liquidity')
     active_target = measured.get('price') if measured.get('status') == 'active' else None
+    structure_exit = measured.get("structure_exit_price")
+    dynamic_exit = (evidence.get('flag_breakout') or {}).get('dynamic_structure_exit')
+    exit_plan = {}
+    if dynamic_exit:
+        exit_plan = {
+            'structure_exit_basis': 'close_below_projected_entry_upper_rail_minus_previous_atr_or_two_ticks',
+            'dynamic_structure_exit': {
+                'upper_rail': dynamic_exit['upper_rail'],
+                'tick_size': dynamic_exit['tick_size'],
+            },
+        }
+        if latest is not None and str(confirmation_date)[:10] == latest:
+            next_price = _at(dynamic_exit['upper_rail'], dynamic_exit['confirmation_index'] + 1)
+            next_buffer = flag_structure_exit_buffer(dynamic_exit['confirmation_atr14'],
+                                                     dynamic_exit['tick_size'])
+            exit_plan['dynamic_structure_exit']['next_session_price'] = next_price - next_buffer
+    elif structure_exit is not None:
+        exit_plan = {'structure_exit_price': structure_exit,
+                     'structure_exit_basis': 'close_below_buffered_frozen_breakout_support'}
     risk_per_share = entry * STOP_FRACTION if valid_entry else None
     reward_risk = ((active_target - entry) / risk_per_share
                    if active_target is not None and risk_per_share else None)
@@ -111,6 +131,7 @@ def build_trade_plan(pattern, entry_price, cash=100000, lot_size=100, bars=None,
         'structure_level': structure_level,
         'structure_level_basis': 'confirmation_day_frozen_boundary',
         'shape_targets': p.get('targets', []), 'stop_basis': 'actual_entry_fixed_fraction',
+        **exit_plan,
         'planned_risk_pct': STOP_FRACTION, 'net_reward_risk': reward_risk,
         'reward_risk': reward_risk, 'reward_risk_basis': 'latest_close_reference_indicative',
         'highest_allowed_entry': None, 'shares': shares,

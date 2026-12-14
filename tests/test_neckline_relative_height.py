@@ -5,6 +5,7 @@ import pandas as pd
 import pytest
 
 from caisen import main_bottoms as bottoms
+from tests.local_inputs import require_local_input
 
 
 @pytest.mark.parametrize("family", ["w_bottom", "inverse_head_shoulders", "triangle_bottom"])
@@ -63,7 +64,7 @@ def test_relative_height_filters_each_boundary_before_formation_checks(monkeypat
 ])
 def test_real_w_bottom_neckline_relative_height(code, folder, cutoff, left, right, expected_date):
     source = Path(__file__).parents[1] / "data" / folder / f"{code}.csv"
-    bars = pd.read_csv(source, parse_dates=["date"])
+    bars = pd.read_csv(require_local_input(source), parse_dates=["date"])
     patterns = bottoms.detect_main_bottoms(bars[bars.date <= cutoff].reset_index(drop=True), code)
     matches = []
     for pattern in patterns:

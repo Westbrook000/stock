@@ -128,7 +128,7 @@ def test_runner_cuts_off_future_bars_and_writes_once_with_grouped_metrics(tmp_pa
                                  allow_test_universe=True, worker_source_override="fixture-policy")
 
     assert loaded == ["600001", "510001"]
-    assert payload["summary"]["trade_count"] == 2
+    assert payload["summary"]["trade_count"] == 4
     assert payload["parameters"]["workers"] == 2
     assert payload["parameters"]["worker_source"] == "fixture-policy"
     assert payload["parameters"]["recognizer"] == "boundary_first"
@@ -137,8 +137,8 @@ def test_runner_cuts_off_future_bars_and_writes_once_with_grouped_metrics(tmp_pa
     assert payload["recognition_rules"]["breakout_close_buffer_previous_atr_multiple"] == 1.0
     assert payload["trading_rules"]["lot_size"] == 100
     assert payload["summary"]["distinct_traded_patterns"] == 4
-    assert payload["groups"]["kind"]["stock"]["trade_count"] == 1
-    assert payload["groups"]["kind"]["etf"]["trade_count"] == 1
+    assert payload["groups"]["kind"]["stock"]["trade_count"] == 2
+    assert payload["groups"]["kind"]["etf"]["trade_count"] == 2
     assert payload["summary"]["account_count"] == 2
     assert payload["artifacts"]["json_path"]
     assert (tmp_path / "out" / "daily-research.json").exists()

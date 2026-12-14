@@ -35,6 +35,7 @@ from .fixed_backtest import (
     STOP_FRACTION,
     TARGET_FRACTION,
     calculate_metrics,
+    calculate_trade_quality_metrics,
     simulate_fixed_trades,
 )
 from .market import (ALIASES, TICK_RULE_VERSION, TICK_SIZE_SOURCE_URLS,
@@ -904,7 +905,8 @@ def _group_metrics(rows):
     losses = -sum(pnl for pnl in pnls if pnl < 0)
     return {"trade_count": len(rows), "net_pnl": sum(pnls),
             "win_rate": len(wins) / len(pnls) if pnls else None,
-            "profit_factor": sum(wins) / losses if losses else None}
+            "profit_factor": sum(wins) / losses if losses else None,
+            **calculate_trade_quality_metrics(rows)}
 
 
 def _report_html(payload):

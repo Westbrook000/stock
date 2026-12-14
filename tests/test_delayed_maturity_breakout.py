@@ -12,6 +12,7 @@ import pandas as pd
 from caisen.daily_incremental import generate_daily_signals
 from caisen.daily_research import load_research_bars
 from caisen.main_bottoms import detect_main_bottoms
+from tests.local_inputs import require_local_input
 
 
 SCRIPT = Path(__file__).parents[1] / "scripts" / "build_research_review_20261105.py"
@@ -63,7 +64,7 @@ def test_159122_audit_reports_first_pre_maturity_cross_and_later_emitted_recross
 
 def _159122_bars_through_june_2026():
     stock_root = Path(__file__).parents[1]
-    path = stock_root / "data" / "etfs" / "159122.csv"
+    path = require_local_input(stock_root / "data" / "etfs" / "159122.csv")
     loaded = load_research_bars(SimpleNamespace(code="159122", kind="etf", path=str(path)),
                                 root=stock_root)
     bars = loaded["bars"]

@@ -11,7 +11,7 @@ from caisen.research_config import (
     recognition_experiment,
     resolve_named_experiment,
 )
-from tests.test_bull_flag_a1 import _make_bull_flag_bars
+from tests.flag_bars import _make_bull_flag_bars
 from tests.test_support_spring import _make_spring_bars
 
 

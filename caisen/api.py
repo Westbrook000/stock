@@ -35,6 +35,7 @@ from .research_config import (MARKET_RECOGNITION_EXPERIMENT, PRODUCTION_SCAN_PAT
                               UNIFIED_BULL_FLAG_EXPERIMENTS,
                               recognition_experiment, resolve_named_experiment)
 from .research_snapshot import SNAPSHOT_DATE, SNAPSHOT_ID, default_snapshot_root
+from .runtime_identity import LOADED_SOURCE_IDENTITY
 from .structure_boundary import JOINT_LIFECYCLE_SCHEMA_VERSION
 from .store import (beijing_now_iso, beijing_now_str, connect, create_scan_run, get_scan_run, interrupt_active_scan_runs,
                     import_legacy_scan_jobs, list_scan_runs, query_scan_results, rank_saved_scan_results,
@@ -63,6 +64,7 @@ def _scan_version_metadata(experiment: Optional[str] = None):
     """Version tags for new scans; RULE_VERSION remains the legacy app label."""
     cfg = _resolve_recognition_config(experiment)
     return {"application_rule_version": RULE_VERSION,
+            "source_identity": dict(LOADED_SOURCE_IDENTITY),
             "engine_version": DAILY_ENGINE_VERSION,
             "source_rule_version": DAILY_SOURCE_RULE_VERSION,
             "lifecycle_schema_version": LIFECYCLE_SCHEMA_VERSION,
@@ -510,9 +512,12 @@ def home():
 
 @app.get("/api/v1/health")
 def health():
+    versions = _scan_version_metadata()
     return {"status":"ok","system":"caisen-volume-price","rule_version":RULE_VERSION,"app_version":__version__,
             "broker_orders":False,"scan_pattern_types":MARKET_SCAN_PATTERN_TYPES,
-            "recognition_experiment":DEFAULT_MARKET_RECOGNITION_EXPERIMENT,
+            "recognition_experiment":versions["recognition_experiment"],
+            "recognition_config":versions["recognition_config"],
+            "source_identity":versions["source_identity"],"pid":os.getpid(),
             "research_snapshot_date":SNAPSHOT_DATE}
 
 

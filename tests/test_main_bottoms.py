@@ -20,6 +20,7 @@ from caisen.main_bottoms import (
 )
 from caisen.research_config import RecognitionExperimentConfig, recognition_experiment
 from caisen.schemas import Pattern, Pivot
+from tests.local_inputs import require_local_input
 
 
 def synthetic_w_bars():
@@ -119,7 +120,7 @@ def test_pair_first_topology_enumerator_preserves_candidate_order_and_anchors():
 
 def test_real_600108_does_not_use_external_33_pressure_as_the_2024_w_neckline():
     source = Path(__file__).parents[1] / "data" / "stocks" / "600108.csv"
-    bars = pd.read_csv(source, parse_dates=["date"])
+    bars = pd.read_csv(require_local_input(source), parse_dates=["date"])
     bars = bars[bars.date <= "2026-01-09"].reset_index(drop=True)
     found = detect_main_bottoms(bars, code="600108", timeframe="1d")
     bottoms = [item for item in main_events(found)
@@ -142,7 +143,7 @@ def test_real_600108_does_not_use_external_33_pressure_as_the_2024_w_neckline():
 
 def test_600108_w_neckline_must_match_the_intervening_rebound_not_external_33_pressure():
     source = Path(__file__).parents[1] / "data" / "stocks" / "600108.csv"
-    bars = pd.read_csv(source, parse_dates=["date"])
+    bars = pd.read_csv(require_local_input(source), parse_dates=["date"])
     bars = bars[bars.date <= "2024-10-08"].reset_index(drop=True)
     found = detect_main_bottoms(bars, code="600108", timeframe="1d", tick_size=0.01)
 
@@ -170,7 +171,7 @@ def test_600108_w_neckline_must_match_the_intervening_rebound_not_external_33_pr
 
 def test_600108_main_w_uses_rim_occurrence_atr_and_confirms_on_october_8():
     source = Path(__file__).parents[1] / "data" / "stocks" / "600108.csv"
-    bars = pd.read_csv(source, parse_dates=["date"])
+    bars = pd.read_csv(require_local_input(source), parse_dates=["date"])
     bars = bars[bars.date <= "2024-10-08"].reset_index(drop=True)
     found = detect_main_bottoms(bars, code="600108", kind="stock", timeframe="1d",
                                 tick_size=0.01, background_bars=bars)
@@ -190,7 +191,7 @@ def test_600108_main_w_uses_rim_occurrence_atr_and_confirms_on_october_8():
 
 def test_516630_weekly_ihs_necklines_do_not_exceed_the_5pct_rise_gate():
     source = Path(__file__).parents[1] / "data" / "etfs" / "516630.csv"
-    daily = pd.read_csv(source, parse_dates=["date"])
+    daily = pd.read_csv(require_local_input(source), parse_dates=["date"])
     from caisen.market import aggregate_weekly, default_china_calendar
 
     weekly = aggregate_weekly(daily, calendar=default_china_calendar())
@@ -216,7 +217,7 @@ def test_516630_weekly_ihs_necklines_do_not_exceed_the_5pct_rise_gate():
 
 def test_516630_full_daily_history_uses_current_w_neckline_tests_as_of_2024_10_08():
     source = Path(__file__).parents[1] / "data" / "etfs" / "516630.csv"
-    daily = pd.read_csv(source, parse_dates=["date"])
+    daily = pd.read_csv(require_local_input(source), parse_dates=["date"])
     daily = daily[daily.date <= "2024-10-08"].reset_index(drop=True)
     found = detect_main_bottoms(daily, code="516630", kind="etf", timeframe="1d",
                                 background_bars=daily)
@@ -245,7 +246,7 @@ def test_516630_full_daily_history_uses_current_w_neckline_tests_as_of_2024_10_0
 def test_159718_one_atr_session_confirms_same_ihs_once_before_later_w_signal(monkeypatch):
     monkeypatch.setitem(MAIN_RULES["neckline_tests"], "candidate_reversal_atr_multiple", 1.0)
     source = Path(__file__).parents[1] / "data" / "etfs" / "159718.csv"
-    bars = pd.read_csv(source, parse_dates=["date"])
+    bars = pd.read_csv(require_local_input(source), parse_dates=["date"])
     bars = bars[bars.date <= "2025-05-30"].reset_index(drop=True)
     from caisen.daily_incremental import recognize_daily_history
     result = recognize_daily_history(bars, "159718", "etf", tick_size=0.01)
@@ -274,7 +275,7 @@ def test_159718_one_atr_session_confirms_same_ihs_once_before_later_w_signal(mon
 
 def test_159718_two_atr_session_does_not_reissue_consumed_ihs_as_a_may_21_buy():
     source = Path(__file__).parents[1] / "data" / "etfs" / "159718.csv"
-    bars = pd.read_csv(source, parse_dates=["date"])
+    bars = pd.read_csv(require_local_input(source), parse_dates=["date"])
     bars = bars[bars.date <= "2025-05-28"].reset_index(drop=True)
     from caisen.daily_incremental import recognize_daily_history
     result = recognize_daily_history(bars, "159718", "etf", tick_size=0.01)

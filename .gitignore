@@ -9,7 +9,12 @@ venv/
 
 # --- 行情数据与产出（本地生成，约1GB，不入库）---
 data/
+!/caisen/data/
+/caisen/data/*
+!/caisen/data/xshg-official-closures.json
 *.csv
+!/tests/fixtures/delayed_maturity_159122/159122-through-2026-06-22.csv
+!/tests/fixtures/main_bottoms/R02-000008.csv
 /*.png
 
 # --- 版权材料：原书 PDF 与整本提取文本，禁止入库 ---

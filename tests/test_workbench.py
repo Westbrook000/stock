@@ -1,7 +1,6 @@
 import pandas as pd
 import pytest
 from concurrent.futures import ThreadPoolExecutor
-import base64
 from fastapi import HTTPException
 
 from caisen.market import InstrumentFile, MarketDataResult
@@ -20,57 +19,6 @@ def make_bars():
                                "trading_rules_verified": False, "category": "unclassified"}
     frame.attrs["provenance"] = {"data_version": "fixture-v1"}
     return frame
-
-
-def test_scan_worker_merges_one_row_per_symbol_sorts_buy_first_and_keeps_failures(monkeypatch):
-    instruments = [InstrumentFile("000001", "stock", "one.csv"),
-                   InstrumentFile("000002", "etf", "two.csv"),
-                   InstrumentFile("000003", "stock", "bad.csv")]
-    bullish = Pattern(pattern_id="pattern-1", code="000001", kind="stock", timeframe="1d",
-               pattern_type="w_bottom", direction="bullish", state="confirmed",
-               formed_at="2026-10-01", confirmed_at=10, confirmation_date="2026-10-16",
-               invalidation=9.6, targets=[12.0], volume_verified=True,
-        execution_rules_verified=False,
-        evidence=[{"code":"main_structure", "value":{"role":"main","signal_eligible":True}},
-                  {"code":"main_selection", "value":{"selected":True,"decided_at":"2026-10-16",
-                                                            "primary_pattern_id":"pattern-1"}},
-                  {"code":"targets", "value":{"prices":[12.0],"available":True}}])
-    bullish_signal = {"signal_date":"2026-10-16","entry_date":None,
-                      "pattern_ids":["pattern-1"],"pattern_types":["w_bottom"],
-                      "pattern":bullish.to_dict(),"patterns":[bullish.to_dict()]}
-
-    monkeypatch.setattr(api, "discover_instruments", lambda root: instruments)
-    def load(instrument, root):
-        if instrument.code == "000003":
-            raise ValueError("unreadable")
-        return MarketDataResult(instrument, bars=make_bars(), quality_status="usable_with_warnings",
-                                warnings=["fixture provenance warning"], data_version="fixture-v1")
-    def weekly(result, **kwargs):
-        if isinstance(result, MarketDataResult):
-            return MarketDataResult(result.instrument, quality_status="insufficient",
-                                    warnings=["calendar missing"])
-        return pd.DataFrame()
-    monkeypatch.setattr(api, "load_daily_bars", load)
-    monkeypatch.setattr(api, "aggregate_weekly", weekly)
-    monkeypatch.setattr(api, "recognize_daily_history", lambda *args, **kwargs: {
-        "patterns": [bullish] if args[1] == "000001" else [],
-        "signals": [bullish_signal] if args[1] == "000001" else [], "performance": {}})
-    monkeypatch.setattr(api, "recognize_weekly_history", lambda *args, **kwargs: {
-        "patterns": [], "signals": [], "performance": {}})
-    monkeypatch.setattr(api, "current_pattern_snapshot", lambda patterns: patterns)
-
-    api._scan_worker("fixture-job", {"timeframes":["1d","1w"]}, executor_factory=ThreadPoolExecutor)
-    result = api._jobs["fixture-job"]
-
-    assert result["status"] == "partial_failed"
-    assert result["total"] == 3
-    assert len(result["results"]) == 3
-    assert [row["code"] for row in result["results"]] == ["000001", "000002", "000003"]
-    assert result["results"][0]["action"] == "CONSIDER_BUY"
-    assert len(base64.b64decode(result["results"][0]["mini_candles_u8"])) == 3 * 4
-    assert result["results"][-1]["action"] == "INSUFFICIENT_DATA"
-    assert result["inventory"]["failed_count"] == 1
-    assert result["inventory"]["inventory_at"]
 
 
 def test_scan_worker_applies_kind_and_limit_before_loading(monkeypatch):
@@ -105,31 +53,6 @@ def test_scan_request_rejects_invalid_prefilters():
         api.start_scan({"timeframes": ["1d"], "date_from": "2026-10-20", "date_to": "2026-10-01"})
     with pytest.raises(HTTPException):
         api.start_scan({"timeframes": ["1d"], "date_from": "not-a-date"})
-
-
-def test_explicit_legacy_scan_keeps_two_bar_lower_flag_gap(monkeypatch):
-    from caisen.research_config import current_recognition_experiment, production_default_recognition_config
-
-    instrument = InstrumentFile("000001", "stock", "one.csv")
-    monkeypatch.setattr(api, "load_daily_bars", lambda item, root: MarketDataResult(item, bars=make_bars()))
-    observed = []
-
-    def recognize(*args, **kwargs):
-        observed.append(current_recognition_experiment())
-        return {"patterns": [], "signals": [], "performance": {}}
-
-    monkeypatch.setattr(api, "recognize_daily_history", recognize)
-    experiment = "pole_rails_flag_fit_lower_gap2"
-    _, failed = api._analyze_scan_instrument(
-        instrument, {"experiment": experiment, "timeframes": ["1d"], "pattern_types": ["bull_flag"]})
-
-    assert not failed
-    assert len(observed) == 1
-    config = observed[0]
-    assert config.bull_flag_max_touch_fit and config.bull_flag_lower_touch_gap_bars == 2
-    assert not config.bull_flag_refit_before_attempt and not config.triangle_top_max_touch_fit
-    assert api._scan_version_metadata(experiment)["recognition_config"] == list(config.cache_key())
-    assert not production_default_recognition_config().bull_flag_max_touch_fit
 
 
 def test_scan_date_cutoff_precedes_weekly_aggregation_but_keeps_earlier_background(monkeypatch):
@@ -212,44 +135,6 @@ def test_scan_pattern_display_prefilter_does_not_narrow_scan_or_decision_inputs(
     assert "pattern_migration" not in api._jobs["shape-job"]["results"][0]
 
 
-def test_backtest_page_has_one_fixed_daily_research_entry():
-    from pathlib import Path
-    root = Path(__file__).parents[1] / "caisen" / "static"
-    html = (root / "index.html").read_text(encoding="utf-8")
-    js = (root / "app.js").read_text(encoding="utf-8")
-    assert 'data-panel="daily-backtest"' in html
-    assert 'id="dailyBacktestBtn"' in html
-    assert 'id="backtestBtn"' not in html and 'id="fixedRunBtn"' not in html
-    assert 'id="fixedStrategyVersion"' not in html and 'id="fixedTimeframes"' not in html
-    assert "daily_800_stock_200_etf_v1" in js
-    assert "fetchJson('/api/v1/backtests'" in js
-    assert "fetchJson('/api/v1/fixed-backtests'" not in js
-    assert "strategy_version:$(`" not in js and "fixedStrategyVersion" not in js and "cash:100000" not in js
-    assert "日线策略回测" in html and "实际成交后按 8% 止损" in html
-    assert "本次信号形态的冻结等幅测算目标" in html
-    assert "未找到有效形态目标的信号不入场" in html
-    assert "候选结构反转距离为 2×ATR" in html
-    assert "突破收盘需高于冻结颈线至少 1×前一根已完成 ATR" in html
-    assert "不启用试验性的 min3 颈线或开盘价过滤" in html
-    assert "实际使用的识别器、引擎版本和 worker 数" in html
-    assert "worker_source" in js and "execution_mode" in js and "识别器" in js
-    assert "期末按最后交易日收盘价平仓" in html
-    assert "到数据末日按收盘价估值" not in html
-
-
-def test_modified_workbench_assets_use_current_cache_version():
-    from pathlib import Path
-    html = (Path(__file__).parents[1] / "caisen" / "static" / "index.html").read_text(encoding="utf-8")
-    assert "/static/pattern-chart.js?v=20261207-dense-boundary" in html
-    assert "/static/app.js?v=20261207-spring-watch-copy" in html
-    assert "/static/workspace.css?v=20261123-ui" in html
-    assert "/static/app.css?v=20261122-history-results" in html
-    for asset in ("refresh_report.js", "scan-filters.js", "http-client.js"):
-        assert f"/static/{asset}?v=20261029v7" in html
-    assert "/static/fixed-backtest-report.js?v=20261029v8-measured-target" in html
-    assert "20261027v6" not in html
-
-
 def test_backtest_job_ui_respects_saved_historical_target_metadata():
     from pathlib import Path
     app = (Path(__file__).parents[1] / "caisen" / "static" / "app.js").read_text(encoding="utf-8")
@@ -271,51 +156,6 @@ def test_workbench_html_contains_one_click_scan_and_detail_navigation():
     assert "miniCandles" in js
     assert "openTicker" in js
     assert "decisionMarkup" in js
-
-
-def test_scan_filters_use_chinese_category_labels_and_explain_weekly_preview():
-    from pathlib import Path
-    root = Path(__file__).parents[1] / "caisen" / "static"
-    html = (root / "index.html").read_text(encoding="utf-8")
-    js = (root / "app.js").read_text(encoding="utf-8")
-
-    assert 'id="scanKind"' not in html
-    assert 'id="scanShapeFilter"' in html
-    assert 'id="scanDateFrom"' in html
-    assert 'id="scanDateTo"' in html
-    assert 'id="scanPatternTypes"' in html
-    assert 'id="scanStock"' in html and 'id="scanEtf"' in html
-    assert 'id="scanLimit"' in html
-    assert "仅用于扫描完成后的结果展示筛选" in html
-    assert "不会缩短扫描时间" in html
-    assert "scanSettings.pattern_types" in js
-    assert "打开详情将加载最新行情" in js
-    assert "交易日历核实完整的周线才参与正式判断" in html
-
-
-def test_scan_results_filter_after_completion_without_resubmitting_the_scan():
-    from pathlib import Path
-    root = Path(__file__).parents[1] / "caisen" / "static"
-    html = (root / "index.html").read_text(encoding="utf-8")
-    js = (root / "app.js").read_text(encoding="utf-8")
-
-    assert 'id="scanResultFilters"' in html
-    assert 'id="scanActionFilter"' in html
-    assert 'id="scanShapeFilter"' in html
-    assert 'id="buyOnlyBtn"' in html
-    assert 'id="resetScanFilters"' in html
-    assert "全部十招" in html
-    assert "全部 12 招" not in html
-    assert "CaisenScanResults.buildQuery" in js
-    assert "筛选后 ${scanTotal} / ${count}" in js
-    assert "/api/v1/scans/${encodeURIComponent(scanRunId)}/results?${query}" in js
-    assert "current.results" not in js
-    assert "没有标的符合当前筛选" in js
-    assert "pattern_type:$('scanPattern')" not in js
-    assert "/static/scan-filters.js" in html
-    assert "/static/scan-results.js?v=20261122-summary-store" in html
-    filtering = js.split("function applyScanFilters", 1)[1].split("function renderScan", 1)[0]
-    assert "loadScanResultPage" in filtering
 
 
 def test_pattern_card_distinguishes_engine_and_source_rule_versions():

@@ -14,6 +14,19 @@ jobs:
     name: Caisen tests
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: caisen_test
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d caisen_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -31,4 +44,5 @@ jobs:
       - name: Run Python and JavaScript regression tests
         env:
           CAISEN_REQUIRE_TOOLCHAIN: '1'
+          CAISEN_TEST_DATABASE_URL: postgresql+psycopg://postgres:test@localhost:5432/caisen_test
         run: scripts/check_tests.sh -q

@@ -147,6 +147,7 @@ ignore = [
 # Add newly refactored deep modules here as they are introduced in subsequent slices.
 strict = [
     "caisen/api",
+    "caisen/market_data",
     "caisen/pattern_engine/primitives.py",
     "caisen/storage",
 ]

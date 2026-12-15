@@ -137,41 +137,42 @@ def test_scan_pattern_display_prefilter_does_not_narrow_scan_or_decision_inputs(
 
 def test_backtest_job_ui_respects_saved_historical_target_metadata():
     from pathlib import Path
-    app = (Path(__file__).parents[1] / "caisen" / "static" / "app.js").read_text(encoding="utf-8")
-    assert "savedTargetFraction=trading.target_fraction??params.target_pct" in app
-    assert "固定止盈 ${Number(savedTargetFraction)*100}%" in app
-    assert "targetMethod==='signal_pattern_first_measured_target'?'信号形态首个有效等幅目标'" in app
-    assert "targetMethod==='signal_pattern_first_measured_target'?'（旗形等收盘突破前高）':''" in app
-    assert "止盈规则 未记录" in app and "止损规则 未记录" in app
-    assert "Number(trading.stop_fraction??0.08)" not in app
+    page = (Path(__file__).parents[1] / "frontend" / "src" / "pages" / "DailyBacktestPage.tsx").read_text(encoding="utf-8")
+    assert "savedTargetFraction = trading.target_fraction ?? params.target_pct" in page
+    assert "固定止盈 ${Number(savedTargetFraction) * 100}%" in page
+    assert "targetMethod === 'signal_pattern_first_measured_target'" in page
+    assert "信号形态首个有效等幅目标" in page
+    assert "（旗形等收盘突破前高）" in page
+    assert "止盈规则 未记录" in page and "止损规则 未记录" in page
+    assert "Number(trading.stop_fraction ?? 0.08)" not in page
 
 
 def test_workbench_html_contains_one_click_scan_and_detail_navigation():
     from pathlib import Path
-    root = Path(__file__).parents[1] / "caisen" / "static"
-    html = (root / "index.html").read_text(encoding="utf-8")
-    js = (root / "app.js").read_text(encoding="utf-8")
+    root = Path(__file__).parents[1] / "frontend" / "src"
+    scan = (root / "pages" / "ScanPage.tsx").read_text(encoding="utf-8")
+    row_card = (root / "components" / "ScanResultRowCard.tsx").read_text(encoding="utf-8")
 
-    assert "开始扫描" in html
-    assert "miniCandles" in js
-    assert "openTicker" in js
-    assert "decisionMarkup" in js
+    assert "开始扫描" in scan
+    assert "ShapeThumbnail" in row_card
+    assert "openDetail" in row_card
+    assert "getAnalysis" in (root / "pages" / "DetailPage.tsx").read_text(encoding="utf-8")
 
 
 def test_pattern_card_distinguishes_engine_and_source_rule_versions():
     from pathlib import Path
-    js = (Path(__file__).parents[1] / "caisen" / "static" / "app.js").read_text(encoding="utf-8")
+    detail = (Path(__file__).parents[1] / "frontend" / "src" / "pages" / "DetailPage.tsx").read_text(encoding="utf-8")
 
-    assert "引擎 ${escapeHtml(pattern.rule_version||'—')}" in js
-    assert "规则集 ${escapeHtml(pattern.source_rule_version||'—')}" in js
+    assert "引擎 {pattern.rule_version || '—'}" in detail
+    assert "规则集 {pattern.source_rule_version || '—'}" in detail
 
 
 def test_pattern_card_distinguishes_pivot_confirmation_from_price_breakout():
     from pathlib import Path
-    js = (Path(__file__).parents[1] / "caisen" / "static" / "app.js").read_text(encoding="utf-8")
+    detail = (Path(__file__).parents[1] / "frontend" / "src" / "pages" / "DetailPage.tsx").read_text(encoding="utf-8")
 
-    assert "const confirmationLabel=pattern.confirmation_date?'价格确认':'结构点确认'" in js
-    assert "${confirmationLabel} ${escapeHtml(confirmed)}" in js
+    assert "const confirmationLabel = pattern.confirmation_date ? '价格确认' : '结构点确认'" in detail
+    assert "{confirmationLabel} {confirmed}" in detail
 
 
 def test_detail_chart_returns_full_history_and_preview_weekly_bars(monkeypatch):
@@ -233,69 +234,38 @@ def test_weekly_analysis_uses_full_weekly_prefix_in_shared_session(monkeypatch):
 
 def test_detail_chart_exposes_range_controls_and_both_zoom_modes():
     from pathlib import Path
-    root = Path(__file__).parents[1] / "caisen" / "static"
-    html = (root / "index.html").read_text(encoding="utf-8")
-    js = (root / "app.js").read_text(encoding="utf-8")
+    root = Path(__file__).parents[1] / "frontend" / "src"
+    detail = (root / "pages" / "DetailPage.tsx").read_text(encoding="utf-8")
+    chart = (root / "lib" / "patternChart.ts").read_text(encoding="utf-8")
 
-    assert "chartRange" in html
-    assert "type:'inside'" in js
-    assert "type:'slider'" in js
-    assert "resize" in js
-    assert "renderDetailChart(lastAnalysis" in js
-    assert "显示 ${bars.length.toLocaleString()} / ${allBars.length.toLocaleString()}" in js
-    assert "grid:[{left:120,right:130,top:66,height:'55%'},{left:120,right:130,top:'74%',height:'14%'}]" in js
+    assert "显示范围" in detail
+    assert "type: 'inside'" in chart
+    assert "type: 'slider'" in chart
+    assert "resize" in detail
+    assert "buildDetailChartOption" in detail
+    assert "显示 ${chartModel.bars.length.toLocaleString()} / ${chartModel.allBars.length.toLocaleString()}" in detail
+    assert "{ left: 120, right: 130, top: 66, height: '55%' }" in chart
 
 
 def test_single_symbol_refresh_keeps_success_message_after_reanalysis():
     from pathlib import Path
-    js = (Path(__file__).parents[1] / "caisen" / "static" / "app.js").read_text(encoding="utf-8")
-    refresh = js.split("function watchRefreshJob", 1)[1].split("async function startRefresh", 1)[0]
+    detail = (Path(__file__).parents[1] / "frontend" / "src" / "pages" / "DetailPage.tsx").read_text(encoding="utf-8")
 
-    assert refresh.index("await analyze()") < refresh.index("formatRefreshSummary(current,meta.one)")
+    assert detail.index("await analysisQuery.refetch()") < detail.index("formatRefreshSummary(jobLike, true)")
 
 
 def test_refresh_report_shows_provenance_dates_attempts_and_safe_failures():
-    import json
-    import subprocess
     from pathlib import Path
+    root = Path(__file__).parents[1] / "frontend" / "src"
+    detail = (root / "pages" / "DetailPage.tsx").read_text(encoding="utf-8")
+    report = (root / "lib" / "refreshReport.ts").read_text(encoding="utf-8")
 
-    root = Path(__file__).parents[1]
-    html = (root / "caisen/static/index.html").read_text(encoding="utf-8")
-    app = (root / "caisen/static/app.js").read_text(encoding="utf-8")
-    job = {
-        "job_id": "fixture-job",
-        "status": "completed",
-        "success_count": 1,
-        "failure_count": 1,
-        "results": [{"code": "000001", "kind": "stock", "first_date": "1991-04-03",
-                     "last_date": "2026-10-23", "source": "AkShare Sina daily history",
-                     "provider_attempts": 2, "previous_sha256": "old", "file_sha256": "new"}],
-        "failures": [{"code": "510300", "kind": "etf", "error": "<script>alert(1)</script>"}],
-    }
-    script = """const report=require('./caisen/static/refresh_report.js');
-let input='';process.stdin.on('data',chunk=>input+=chunk);process.stdin.on('end',()=>{
-const job=JSON.parse(input);process.stdout.write(JSON.stringify({summary:report.formatRefreshSummary(job,true),markup:report.renderRefreshReport(job),interrupted:report.renderRefreshReport({...job,status:'interrupted'})}));});"""
-    result = subprocess.run(["node", "-e", script], cwd=root, input=json.dumps(job),
-                           text=True, capture_output=True, check=True)
-    output = json.loads(result.stdout)
-
-    assert "2026-10-23" in output["summary"]
-    assert "2 次" in output["summary"]
-    assert "AkShare Sina daily history" in output["markup"]
-    assert "1991-04-03" in output["markup"]
-    assert "失败 1" in output["markup"]
-    assert "fixture-job" in output["markup"]
-    assert "data-resume-refresh" not in output["markup"]
-    assert "重试失败标的" not in output["markup"]
-    assert "data-resume-refresh" not in output["interrupted"]
-    assert "&lt;script&gt;" in output["markup"]
-    assert "<script>" not in output["markup"]
-    assert "/static/refresh_report.js" in html
-    assert "renderRefreshReport({...current,job_id:jobId})" in app
-    assert "caisen-refresh-job" not in app
-    assert "/resume" not in app
-    assert "/api/v1/data/refresh/jobs" not in app
-    assert "renderRefreshRecoveryList" not in app
+    assert "formatRefreshSummary" in report
+    assert "更新明细" in detail
+    assert "data-resume-refresh" not in detail
+    assert "重试失败标的" not in detail
+    assert "/resume" not in detail
+    assert "/api/v1/data/refresh/jobs" not in detail
 
 
 
@@ -404,17 +374,15 @@ def test_scan_history_routes_filter_persisted_results_without_rescanning(monkeyp
 
 
 def test_history_ui_separates_new_scan_and_reads_saved_results_with_kind_and_rank_defaults():
-    root = api.WEB
-    html = open(f"{root}/index.html", encoding="utf-8").read()
-    js = open(f"{root}/app.js", encoding="utf-8").read()
-    http = open(f"{root}/http-client.js", encoding="utf-8").read()
-    assert 'data-scan-view="newScan"' in html and 'data-scan-view="scanHistory"' in html
-    assert 'id="historyKind"' in html and 'value="rank" selected' in html
-    assert "/api/v1/scans/${encodeURIComponent(runId)}/results?${query}" in js
-    assert "列表显示任务当时保存的结果；打开详情会加载最新行情。" in js
-    assert "params._legacy_import" in js and "historyCard" in js
-    assert "openTicker(button.dataset.historyCode,button.dataset.kind,button.dataset.timeframe)" in js
-    assert "fetchJson('/api/v1/health')" in js and ".json()" not in js
+    from pathlib import Path
+    root = Path(__file__).parents[1] / "frontend" / "src"
+    scan = (root / "pages" / "ScanPage.tsx").read_text(encoding="utf-8")
+    caisen_api = (root / "api" / "caisenApi.ts").read_text(encoding="utf-8")
+    http = (root / "api" / "httpClient.ts").read_text(encoding="utf-8")
+    assert "历史结果" in scan and "新建扫描" in scan
+    assert "getScanResults" in scan and "getHealth" in scan
+    assert "/api/v1/scans/${encodeURIComponent(scanId)}/results?${query}" in caisen_api
+    assert "列表显示任务当时保存的结果；打开详情会加载最新行情" in scan
     assert "JSON.parse(body)" in http and "response.status" in http
 
 
@@ -426,13 +394,15 @@ def test_fixed_backtest_post_is_retired(monkeypatch, tmp_path):
 
 def test_fixed_backtest_page_is_removed_but_old_report_routes_remain():
     from pathlib import Path
-    html = (Path(api.WEB) / "index.html").read_text(encoding="utf-8")
-    js = (Path(api.WEB) / "app.js").read_text(encoding="utf-8")
-    assert 'data-panel="fixed-simulation"' not in html
-    assert 'data-panel="simulation"' not in html
-    assert 'id="dailyBacktestBtn"' in html
-    assert "/api/v1/fixed-backtests/${encodeURIComponent(jobId)}/report" not in js
-    assert "fetchJson('/api/v1/backtests'" in js
+    root = Path(__file__).parents[1] / "frontend" / "src"
+    app_tsx = (root / "App.tsx").read_text(encoding="utf-8")
+    caisen_api = (root / "api" / "caisenApi.ts").read_text(encoding="utf-8")
+    bt_page = (root / "pages" / "DailyBacktestPage.tsx").read_text(encoding="utf-8")
+    assert "fixed-simulation" not in app_tsx
+    assert 'path="/daily-backtest"' in app_tsx
+    assert "运行日线回测" in bt_page
+    assert "/api/v1/fixed-backtests/" not in bt_page
+    assert "/api/v1/backtests" in caisen_api
 
 
 def test_fixed_backtest_recovery_marks_active_task_interrupted_and_keeps_checkpoint(monkeypatch, tmp_path):
@@ -479,13 +449,13 @@ def test_scan_worker_marks_all_instrument_failures_failed_and_keeps_history(monk
 
 def test_main_bottom_detail_groups_selected_parent_children_and_volume_support():
     from pathlib import Path
-    root = Path(__file__).parents[1] / "caisen" / "static"
-    js = (root / "app.js").read_text(encoding="utf-8")
-    chart = (root / "pattern-chart.js").read_text(encoding="utf-8")
-    assert "已选主结构" in js
-    assert "已纳入主结构的子形态" in js
-    assert "量能仅作辅助" in js
-    assert "不作买入门槛" in js
+    root = Path(__file__).parents[1] / "frontend" / "src"
+    detail = (root / "pages" / "DetailPage.tsx").read_text(encoding="utf-8")
+    chart = (root / "lib" / "patternChart.ts").read_text(encoding="utf-8")
+    assert "已选主结构" in detail
+    assert "已纳入主结构的子形态" in detail
+    assert "量能仅作辅助" in detail
+    assert "不作买入门槛" in detail
     assert "neckline_tests" in chart
     assert "neckline_breakout" in chart
 

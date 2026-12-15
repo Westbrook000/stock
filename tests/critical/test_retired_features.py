@@ -37,9 +37,11 @@ def test_retired_routes_and_cutoff_interfaces_are_absent():
 
 def test_product_only_exposes_scan_and_detail_and_no_calibration_modules():
     root=Path(__file__).parents[2]
-    html=(root/'caisen/static/index.html').read_text()
-    for fragment in ('data-panel="review"','data-panel="replay"','id="asof"','id="scanKind"','id="scanPatternOptions"'):
-        assert fragment not in html
+    app_tsx=(root/'frontend/src/App.tsx').read_text(encoding="utf-8")
+    layout_tsx=(root/'frontend/src/components/WorkbenchLayout.tsx').read_text(encoding="utf-8")
+    for fragment in ('/review','/replay','asof=','calibration'):
+        assert fragment not in app_tsx
+        assert fragment not in layout_tsx
     assert not (root/'caisen/calibration.py').exists()
     assert not (root/'caisen/calibration_pack.py').exists()
     assert not (root/'calibration').exists()

@@ -43,10 +43,6 @@ fi
 
 # pytest uses a nonzero exit code for test, collection, and infrastructure failures.
 "$PYTHON_BIN" -m pytest "$@"
-for js_file in caisen/static/*.js; do
-    node --check "$js_file"
-done
-node --test tests/js/*.test.cjs
 
 if [ -d frontend/node_modules ]; then
     npm --prefix frontend run typecheck

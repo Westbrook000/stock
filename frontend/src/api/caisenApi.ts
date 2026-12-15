@@ -13,6 +13,18 @@ export type ScanResultsResponse = components['schemas']['ScanResultsResponse'];
 export type JobStatusResponse = components['schemas']['JobStatusResponse'];
 export type DataRefreshRequest = components['schemas']['DataRefreshRequest'];
 export type DataRefreshResponse = components['schemas']['DataRefreshResponse'];
+export type AnalysisResponse = components['schemas']['AnalysisResponse'];
+export type AnalysisPattern = components['schemas']['AnalysisPattern'];
+export type DecisionPayload = components['schemas']['DecisionPayload'];
+export type TradePlan = components['schemas']['TradePlan'];
+export type ApiChartBar = components['schemas']['ChartBar'];
+export type DailyBacktestCreateRequest = components['schemas']['DailyBacktestCreateRequest'];
+export type DailyBacktestCreateResponse = components['schemas']['DailyBacktestCreateResponse'];
+export type DailyBacktestListItem = components['schemas']['DailyBacktestListItem'];
+export type DailyBacktestListResponse = components['schemas']['DailyBacktestListResponse'];
+export type DailyBacktestDetailResponse = components['schemas']['DailyBacktestDetailResponse'];
+export type DailyBacktestSummary = components['schemas']['DailyBacktestSummary'];
+export type ShapePerformanceMetrics = components['schemas']['ShapePerformanceMetrics'];
 
 export function getHealth(): Promise<HealthResponse> {
   return fetchJson<HealthResponse>('/api/v1/health');
@@ -50,4 +62,43 @@ export function startDataRefresh(payload: DataRefreshRequest): Promise<DataRefre
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
+}
+
+export interface AnalysisQueryParams {
+  code: string;
+  kind?: string;
+  timeframe?: string;
+  experiment?: string | null;
+}
+
+export function getAnalysis(params: AnalysisQueryParams): Promise<AnalysisResponse> {
+  const query = new URLSearchParams({
+    code: params.code,
+    kind: params.kind || 'stock',
+    timeframe: params.timeframe || '1d',
+  });
+  if (params.experiment) query.set('experiment', params.experiment);
+  return fetchJson<AnalysisResponse>(`/api/v1/analysis?${query.toString()}`);
+}
+
+export function createDailyBacktest(
+  payload: DailyBacktestCreateRequest = {},
+): Promise<DailyBacktestCreateResponse> {
+  return fetchJson<DailyBacktestCreateResponse>('/api/v1/backtests', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listDailyBacktests(page = 1): Promise<DailyBacktestListResponse> {
+  return fetchJson<DailyBacktestListResponse>(
+    `/api/v1/backtests?page=${encodeURIComponent(String(page))}`,
+  );
+}
+
+export function getDailyBacktest(jobId: string): Promise<DailyBacktestDetailResponse> {
+  return fetchJson<DailyBacktestDetailResponse>(
+    `/api/v1/backtests/${encodeURIComponent(jobId)}`,
+  );
 }

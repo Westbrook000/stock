@@ -1,5 +1,6 @@
 import { useNavigate } from 'react-router-dom';
 import type { ScanResultRow } from '../api/caisenApi';
+import type { ScanRowLike } from '../lib/scanResults';
 import {
   dataWarningLabel,
   formatNumber,
@@ -24,11 +25,15 @@ export function ScanResultRowCard({
 }) {
   const navigate = useNavigate();
   const timeframeList = selectedTimeframe ? [selectedTimeframe] : ['1d', '1w'];
-  const shapes = historyPatterns(row, {
+  const shapes = historyPatterns(row as unknown as ScanRowLike & { patterns?: NonNullable<ScanResultRow['patterns']> }, {
     patternTypes: selectedPatternTypes,
     timeframes: timeframeList,
   });
-  const thumbPattern = thumbnailPattern(row, selectedPatternTypes, selectedTimeframe);
+  const thumbPattern = thumbnailPattern(
+    row as unknown as ScanRowLike & { patterns?: NonNullable<ScanResultRow['patterns']> },
+    selectedPatternTypes,
+    selectedTimeframe,
+  );
   const activePatterns = (row.patterns ?? []).filter((p) => !isTerminalPattern(p));
   const watch = row.action === 'WATCH' ? row.watch?.[0] : undefined;
   const plan = row.selected_plan;
@@ -37,7 +42,9 @@ export function ScanResultRowCard({
   const hasDistinctName =
     Boolean(rawName) && !(/^\d+$/.test(rawName) && rawName.padStart(6, '0') === row.code);
 
-  const warnings = [...(row.data_warnings ?? []), ...(plan?.data_warnings ?? [])]
+  const rowWarnings = Array.isArray(row.data_warnings) ? row.data_warnings : [];
+  const planWarnings = Array.isArray(plan?.data_warnings) ? plan.data_warnings : [];
+  const warnings = [...rowWarnings, ...planWarnings]
     .map(dataWarningLabel)
     .filter(Boolean);
 
@@ -48,7 +55,11 @@ export function ScanResultRowCard({
     row.patterns?.[0]?.timeframe ||
     defaultTimeframe;
 
-  const cutoff = row.analysis_window?.to || row.latest_date;
+  const analysisWindow =
+    row.analysis_window && typeof row.analysis_window === 'object'
+      ? (row.analysis_window as { to?: string })
+      : undefined;
+  const cutoff = analysisWindow?.to || row.latest_date;
 
   const openDetail = () => {
     const params = new URLSearchParams({

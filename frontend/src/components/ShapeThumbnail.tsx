@@ -55,6 +55,13 @@ function MiniCandlesSvg({ bars }: { bars: MiniCandle[] }) {
   );
 }
 
+interface ThumbnailGeometry {
+  close: [number, number][];
+  lines: [number, number][][];
+  anchors: [number, number][];
+  events: [number, number][];
+}
+
 export function ShapeThumbnail({
   row,
   pattern,
@@ -62,10 +69,10 @@ export function ShapeThumbnail({
   row: ScanResultRow;
   pattern?: ScanPatternSummary;
 }) {
-  const geometry = pattern?.thumbnail;
+  const geometry = pattern?.thumbnail as unknown as ThumbnailGeometry | undefined;
   const status = breakoutStatus(pattern);
 
-  if (!geometry) {
+  if (!geometry || !pattern) {
     if (row.summary_version === 2) {
       return (
         <span className="text-xs text-slate-400">
@@ -73,7 +80,9 @@ export function ShapeThumbnail({
         </span>
       );
     }
-    const bars = row.mini_bars ?? decodeMiniCandles(row.mini_candles_u8);
+    const bars = Array.isArray(row.mini_bars)
+      ? (row.mini_bars as MiniCandle[])
+      : decodeMiniCandles(row.mini_candles_u8);
     return <MiniCandlesSvg bars={bars} />;
   }
 

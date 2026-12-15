@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import os
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -24,7 +23,7 @@ from .services._legacy import (
     interrupt_active_scan_runs,
 )
 from .services.backtest import _recover_daily_backtests, _recover_fixed_backtests  # pyright: ignore[reportPrivateUsage]
-from .services.state import PROJECT_ROOT, WEB, _stop_scan_executors  # pyright: ignore[reportPrivateUsage]
+from .services.state import PROJECT_ROOT, _stop_scan_executors  # pyright: ignore[reportPrivateUsage]
 
 FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
 
@@ -45,7 +44,10 @@ def _resolve_index_html() -> str:
     built_index = FRONTEND_DIST / "index.html"
     if built_index.is_file():
         return str(built_index)
-    return os.path.join(WEB, "index.html")
+    raise HTTPException(
+        status_code=503,
+        detail="Frontend build not found; run 'npm --prefix frontend run build'.",
+    )
 
 
 def home() -> FileResponse:
@@ -60,7 +62,6 @@ def create_app() -> FastAPI:
         description="市场扫描、形态图表和模拟，不提供券商下单。",
         lifespan=_lifespan,
     )
-    application.mount("/static", StaticFiles(directory=WEB), name="static")
     assets_dir = FRONTEND_DIST / "assets"
     if assets_dir.is_dir():
         application.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")

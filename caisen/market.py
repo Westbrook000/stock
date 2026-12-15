@@ -54,6 +54,11 @@ class MarketDataResult:
     normalized_rows: int = 0
 
 
+def _instruments_registry_path(root: str | Path) -> Path:
+    """Resolve the instrument registry path from CAISEN_INSTRUMENTS or repo config."""
+    return Path(os.environ.get("CAISEN_INSTRUMENTS", Path(root) / "config" / "instruments.json"))
+
+
 def resolve_instrument_tick(root: str | Path, instrument: InstrumentFile, registry_entry=None):
     """Resolve registry overrides, then the instrument-kind exchange tick rule.
 
@@ -61,8 +66,7 @@ def resolve_instrument_tick(root: str | Path, instrument: InstrumentFile, regist
     reconstruct historical tick schedules or adjustment-basis changes.
     """
     if registry_entry is None:
-        registry_path = Path(os.environ.get(
-            "CAISEN_INSTRUMENTS", Path(root) / "caisen-system" / "config" / "instruments.json"))
+        registry_path = _instruments_registry_path(root)
         try:
             entries = json.loads(registry_path.read_text(encoding="utf-8")).get("instruments", {})
             registry_entry = entries.get("%s:%s" % (instrument.kind, instrument.code), {})
@@ -263,7 +267,7 @@ def _instrument_metadata(root, instrument, raw_hash):
             source_api = basis.get("source_apis", {}).get(instrument.kind, source_api)
         except (OSError, ValueError):
             pass
-    registry_path = Path(os.environ.get("CAISEN_INSTRUMENTS", root_path / "caisen-system" / "config" / "instruments.json"))
+    registry_path = _instruments_registry_path(root_path)
     entry = {}
     if registry_path.is_file():
         try:
@@ -334,7 +338,7 @@ def load_local_history(code: str, kind: str, root: str = ".") -> Optional[pd.Dat
     with open(path, "rb") as handle:
         out.attrs["provenance"]["file_sha256"] = hashlib.sha256(handle.read()).hexdigest()
     out.attrs["provenance"]["cutoff"] = str(out["date"].max().date()) if len(out) else None
-    registry=os.environ.get("CAISEN_INSTRUMENTS",os.path.join(root,"caisen-system","config","instruments.json"))
+    registry = str(_instruments_registry_path(root))
     instrument = InstrumentFile(str(code), kind, path)
     entry = {}
     if os.path.isfile(registry):

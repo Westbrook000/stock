@@ -12,7 +12,7 @@ def _write_bars(path):
 
 
 def test_kind_defaults_match_exchange_price_increment_and_registry_overrides(tmp_path):
-    registry = tmp_path / "caisen-system/config/instruments.json"
+    registry = tmp_path / "config/instruments.json"
     registry.parent.mkdir(parents=True)
     registry.write_text(json.dumps({"instruments": {
         "etf:510050": {"tick_size": 0.005},
@@ -40,7 +40,7 @@ def test_market_scan_and_daily_backtest_use_same_etf_tick_and_source(tmp_path):
     assert scanned.bars.attrs["quality"]["tick_size"] == replayed["tick_size"] == 0.001
     assert scanned.bars.attrs["quality"]["tick_size_source"] == replayed["tick_size_source"] == "exchange_asset_class"
 
-    registry = tmp_path / "caisen-system/config/instruments.json"
+    registry = tmp_path / "config/instruments.json"
     registry.parent.mkdir(parents=True, exist_ok=True)
     registry.write_text(json.dumps({"instruments": {"etf:510051": {"tick_size": 0.01}}}))
     overridden = load_daily_bars(instrument, root=tmp_path)

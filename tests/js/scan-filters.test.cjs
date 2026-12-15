@@ -37,3 +37,12 @@ test('filters active support_spring rows and excludes invalidated ones', () => {
   const filtered = filterScanRows(springRows, { patternType: 'support_spring' });
   assert.deepEqual(filtered.map(r => r.code), ['000010', '000011']);
 });
+
+test('excludes expired terminal patterns when filtering by patternType', () => {
+  const expiredRows = [
+    { code: '000020', action: 'CONSIDER_BUY', patterns: [{ pattern_type: 'bull_flag', state: 'confirmed' }] },
+    { code: '000021', action: 'WAIT', patterns: [{ pattern_type: 'bull_flag', state: 'expired' }] },
+  ];
+  const filtered = filterScanRows(expiredRows, { patternType: 'bull_flag' });
+  assert.deepEqual(filtered.map(r => r.code), ['000020']);
+});

@@ -17,7 +17,7 @@ Last reviewed: 2026-10-27. User decision: additional quality dimensions are reco
 | Dimension | Rule | Check | When |
 |---|---|---|---|
 | Regression behavior | All tests pass; new behavior has focused tests | `scripts/check_tests.sh` | Task end and CI |
-| Browser script syntax | Changed JavaScript parses | `node --check <changed-file.js>` | After frontend changes |
+| Browser script syntax | All static JavaScript files parse | `scripts/check_tests.sh` (`node --check caisen/static/*.js`) | Task end and CI |
 | Calibration retirement | No human-label calibration runtime, UI, or stored label artifacts remain after the approved migration | `SPEC-manual-review-retirement.md` | Any future change to pattern-evaluation workflow |
 
 ## Measured, not enforced

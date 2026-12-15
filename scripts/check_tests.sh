@@ -47,3 +47,14 @@ for js_file in caisen/static/*.js; do
     node --check "$js_file"
 done
 node --test tests/js/*.test.cjs
+
+if [ -d frontend/node_modules ]; then
+    npm --prefix frontend run typecheck
+    npm --prefix frontend test
+    npm --prefix frontend run build
+elif [ "${CAISEN_REQUIRE_TOOLCHAIN:-0}" = "1" ]; then
+    echo "ERROR: frontend/node_modules is required but not installed (run 'npm --prefix frontend install')." >&2
+    exit 1
+else
+    echo "WARN: frontend/node_modules not found; skipping frontend typecheck, vitest, and vite build." >&2
+fi

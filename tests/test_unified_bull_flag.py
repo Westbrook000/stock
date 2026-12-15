@@ -5,7 +5,7 @@ from caisen.fixed_backtest import simulate_fixed_trades
 from caisen.plans import build_trade_plan
 from caisen.research_config import recognition_experiment, resolve_named_experiment
 from caisen.structure_boundary import confirmation_snapshot
-from test_bull_flag_v2 import _make_bull_flag_v2_bars
+from tests.flag_bars import _make_bull_flag_v2_bars
 
 
 def _recognize(bars):

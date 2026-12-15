@@ -148,7 +148,9 @@ def test_primary_signal_target_is_not_borrowed_from_a_sibling_shape():
     signal = {**_signal_with_pattern(primary), "pattern_ids": ["primary", "sibling"],
               "patterns": [primary, sibling]}
     result = simulate_fixed_trades(frame, [signal])
-    assert result["trades"] == []
+    assert [trade["pattern_ids"] for trade in result["trades"]] == [["sibling"]]
+    assert result["trades"][0]["target_price"] == 15
+    assert result["rejections"][0]["pattern_ids"] == ["primary"]
     assert result["rejections"][0]["reason"] == "missing_measured_target"
 
 

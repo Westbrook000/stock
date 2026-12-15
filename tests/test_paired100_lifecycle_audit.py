@@ -1,10 +1,19 @@
-from research.experiments.structure_boundary_losses_20261112.audit_paired100_e1_lifecycle_attempt02 import (
-    _declared_run_counts,
-    _line_equal,
-    _historical_eligibility_matches_shape_evidence,
-    _scope_matches_declared_cohort,
-)
 import json
+from pathlib import Path
+
+import pytest
+
+
+ARCHIVE_RUNNER = (Path(__file__).resolve().parents[1] / "research" / "experiments"
+                  / "structure_boundary_losses_20261112" / "audit_paired100_e1_lifecycle_attempt02.py")
+pytestmark = pytest.mark.skipif(not ARCHIVE_RUNNER.is_file(), reason="local archival research runner is unavailable")
+if ARCHIVE_RUNNER.is_file():
+    from research.experiments.structure_boundary_losses_20261112.audit_paired100_e1_lifecycle_attempt02 import (
+        _declared_run_counts,
+        _line_equal,
+        _historical_eligibility_matches_shape_evidence,
+        _scope_matches_declared_cohort,
+    )
 
 
 def test_declared_run_counts_use_manifest_and_cross_check_summaries():

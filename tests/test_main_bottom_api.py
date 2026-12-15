@@ -1,4 +1,3 @@
-from concurrent.futures import ThreadPoolExecutor
 import json
 
 import pandas as pd
@@ -19,75 +18,6 @@ def _bars(dates):
     frame.attrs["quality"] = {"tick_size": 0.01, "lot_size": 100, "category": "equity"}
     frame.attrs["provenance"] = {"data_version": "fixture-v1"}
     return frame
-
-
-def test_scan_uses_full_prefixes_for_main_path_without_legacy_fallback(monkeypatch):
-    instrument = InstrumentFile("000001", "stock", "one.csv")
-    daily = _bars(pd.bdate_range("2010-01-04", "2026-10-28"))
-    weekly = _bars(pd.date_range("2014-01-03", "2026-10-23", freq="W-FRI"))
-    main = Pattern(
-        pattern_id="main", code="000001", kind="stock", timeframe="1d", pattern_type="w_bottom",
-        direction="bullish", state="confirmed", formed_at="2023-01-01", confirmed_at=300,
-        confirmation_date="2025-01-01", invalidation=8.0, targets=[14.0], volume_verified=False,
-        evidence=[{"code":"main_structure","value":{"role":"main","selected":True,
-                   "signal_eligible":True,"scale":"5y","first_trough_date":"2023-01-01",
-                   "frozen_at":"2023-01-01","structure_end_date":"2026-10-28"}},
-                  {"code":"main_selection","value":{"selected":True,"decided_at":"2026-10-28"}}],
-    )
-    ended_main = Pattern(
-        pattern_id="main-ended", code="000001", kind="stock", timeframe="1d", pattern_type="w_bottom",
-        direction="bullish", state="invalidated", formed_at="2021-01-01", confirmed_at=None,
-        evidence=[{"code":"main_structure","value":{"role":"main","signal_eligible":False}},
-                  {"code":"main_selection","value":{"selected":False,"decided_at":"2026-10-28"}}],
-    )
-    child = Pattern(
-        pattern_id="child", code="000001", kind="stock", timeframe="1d", pattern_type="bull_flag",
-        direction="bullish", state="confirmed", formed_at="2025-01-01", confirmed_at=480,
-        confirmation_date="2026-09-01", invalidation=9.0, targets=[13.0], volume_verified=True,
-        last_observed_date="2026-10-28",
-        key_points={"pivot_1_index":480,"pivot_1":9.8,"pivot_2_index":495,"pivot_2":10.2},
-    )
-    seen = {"daily_session": None, "weekly_session": None, "aggregate_calls": []}
-    monkeypatch.setattr(api, "discover_instruments", lambda root: [instrument])
-    monkeypatch.setattr(api, "load_daily_bars", lambda item, root: MarketDataResult(item, bars=daily))
-    def aggregate(result, **kwargs):
-        frame = result.bars if isinstance(result, MarketDataResult) else result
-        seen["aggregate_calls"].append((frame.date.min(), frame.date.max(), len(frame)))
-        if isinstance(result, MarketDataResult):
-            return MarketDataResult(result.instrument, bars=weekly, quality_status="usable")
-        return weekly
-    monkeypatch.setattr(api, "aggregate_weekly", aggregate)
-    def recognize_daily(frame, code, kind, **kwargs):
-        seen["daily_session"] = frame.date.min(), frame.date.max(), len(frame)
-        return {"patterns": [main, ended_main, child], "signals": [], "performance": {}}
-    def recognize_weekly(frame, code, kind, **kwargs):
-        seen["weekly_session"] = frame.date.min(), frame.date.max(), len(frame)
-        return {"patterns": [], "signals": [], "performance": {}}
-    monkeypatch.setattr(api, "detect_patterns", lambda *args, **kwargs: (_ for _ in ()).throw(
-        AssertionError("scan must not call the legacy recognizer")))
-    monkeypatch.setattr(api, "recognize_daily_history", recognize_daily)
-    monkeypatch.setattr(api, "recognize_weekly_history", recognize_weekly)
-    monkeypatch.setattr(api, "current_pattern_snapshot", lambda patterns: patterns)
-
-    api._scan_worker("main-bottom-fixture", {
-        "timeframes": ["1d", "1w"], "date_from": "2014-01-01", "date_to": "2026-10-28",
-    }, executor_factory=ThreadPoolExecutor)
-
-    result = api._jobs["main-bottom-fixture"]
-    assert [entry[:2] for entry in seen["aggregate_calls"]] == [
-        (pd.Timestamp("2010-01-04"), pd.Timestamp("2026-10-28"))]
-    daily_window = daily.loc[daily.date >= pd.Timestamp("2021-10-28")]
-    weekly_window = weekly.loc[weekly.date >= weekly.date.max() - pd.DateOffset(years=10)]
-    assert seen["daily_session"] == (daily_window.date.min(), daily_window.date.max(), len(daily_window))
-    assert seen["weekly_session"] == (weekly_window.date.min(), weekly_window.date.max(), len(weekly_window))
-    row = result["results"][0]
-    assert result["versions"]["engine_version"] == api.DAILY_ENGINE_VERSION
-    assert result["versions"]["source_rule_version"] == api.DAILY_SOURCE_RULE_VERSION
-    assert result["versions"]["lifecycle_schema_version"] == api.LIFECYCLE_SCHEMA_VERSION
-    assert "versions" not in row
-    assert [pattern["pattern_type"] for pattern in row["patterns"]] == [main.pattern_type]
-    assert row["patterns"][0]["formed_at"] == main.formed_at
-    assert not ({"main_structure_events", "selected_main_structures", "ended_patterns"} & row.keys())
 
 
 def test_main_bottom_chart_offset_uses_calendar_cutoff():

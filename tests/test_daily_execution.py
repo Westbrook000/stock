@@ -59,16 +59,3 @@ def test_only_fixed_execution_plan_uses_actual_entry_not_old_structure_or_target
     assert plan['highest_allowed_entry'] is None
     assert plan['stop_basis']=='actual_entry_fixed_fraction'
     assert plan['data_warnings'] == []
-
-
-def test_confirmed_flag_can_buy_before_old_measured_target_unlock():
-    from caisen.plans import build_trade_plan
-    candidate=dict(pattern_id='flag',pattern_type='bull_flag',direction='bullish',state='confirmed',
-                   confirmation_date='2024-01-03',key_points={'pivot_1':10,'pivot_2':12},
-                   evidence=[dict(code='flag_breakout',value={
-                       'prior_high':12,'pullback_low':11,'impulse_size':2})])
-    bars=pd.DataFrame([('2024-01-03',11.5,11.9,11.4,11.8,100)],
-                      columns=['date','open','high','low','close','volume'])
-    plan=build_trade_plan(candidate,11.8,bars=bars)
-    assert plan['decision']=='CONSIDER_BUY'
-    assert plan['measured_target_status']=='pending_prior_high'

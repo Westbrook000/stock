@@ -67,20 +67,6 @@ def test_locked_measured_flag_target_is_explanatory_only():
     assert 'confirmation_bars_unavailable' in p['reason_codes']
 
 
-def test_pending_flag_target_is_exposed_without_inventing_a_price():
-    candidate = pattern(pattern_type='bull_flag', confirmation_date='2025-01-10',
-                        key_points={'pivot_1': 5.0, 'pivot_2': 12.0, 'pivot_5': 9.0},
-                        evidence=[dict(code='flag_breakout', value={'prior_high': 12.0,
-                                                                     'impulse_size': 7.0})])
-    bars = pd.DataFrame({'date':['2025-01-09','2025-01-10'],
-                         'close':[10.0,11.0], 'high':[11.0,11.5], 'low':[9.5,10.5]})
-    p = build_trade_plan(candidate, 11.0, bars=bars)
-    assert p['decision'] == 'CONSIDER_BUY'
-    assert p['targets'] == []
-    assert p['measured_target_status'] == 'pending_prior_high'
-    assert p['measured_target_price'] is None
-
-
 def test_historical_confirmation_can_show_target_but_cannot_be_a_buy_plan():
     candidate = pattern(confirmation_date='2025-01-09',
                         evidence=[dict(code='targets', value=dict(available=True, prices=[13.0]))])

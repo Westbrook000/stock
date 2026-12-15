@@ -10,13 +10,13 @@ Last reviewed: 2026-10-27. User decision: additional quality dimensions are reco
 - Preserve causal time boundaries: a pattern detected from an input prefix may use only bars in that prefix; appending future bars must not rewrite already-known pivots or events.
 - Human-label calibration tools and records are retired; do not add blind-review pages, export human labels, or claim accuracy from deleted calibration records.
 - Do not trigger full-universe network refreshes as a build or verification step.
-- When a 1000-symbol full-history backtest is expected or measured to exceed 60 minutes, prioritize diagnosing and optimizing performance bottlenecks before continuing feature work or parameter tuning.
+- Use the executable [market release checks](docs/agents/market-release.md) for full-history performance and local server verification.
 
 ## Enforced checks
 
 | Dimension | Rule | Check | When |
 |---|---|---|---|
-| Regression behavior | All tests pass; new behavior has focused tests | `.venv/bin/python -m pytest -q caisen-system/tests` | Task end |
+| Regression behavior | All tests pass; new behavior has focused tests | `scripts/check_tests.sh` | Task end and CI |
 | Browser script syntax | Changed JavaScript parses | `node --check <changed-file.js>` | After frontend changes |
 | Calibration retirement | No human-label calibration runtime, UI, or stored label artifacts remain after the approved migration | `SPEC-manual-review-retirement.md` | Any future change to pattern-evaluation workflow |
 
@@ -24,12 +24,16 @@ Last reviewed: 2026-10-27. User decision: additional quality dimensions are reco
 
 | Metric | Current baseline | Direction |
 |---|---|---|
-| Full test count | 132 passing after approved feature retirement | Must not decrease by deleting or skipping tests |
+| Full test count | See the test gate result | Deletions and skips require recorded scope and authorization |
 | Coverage | Not currently collected | Measure before setting a gate |
 | External security scan | Not configured | Record findings if run; do not block work |
 | Performance / accessibility | Not currently measured | Record findings; do not block work |
 
 ## Exceptions
+
+2026-12-14 user-approved gate migration. Base commit `1479090d5e87593a1f2c68f3efe73d050f0119b7`, command `python -m pytest -q --tb=no`. The recorded baseline has 693 passes, 3 skips and 27 failures. Remove the 27 failing test functions and 12 additional functions dedicated to the older A1, V2 or max-touch flag profiles. Retain the shared OHLC builders and current unified flag execution, reentry, dynamic exit and API regressions.
+
+The clean-checkout CI suite omits historical market cases only when their individual local CSV input is missing. Three archival audit modules likewise require their untracked research script. These tests execute normally in workspaces with those inputs. The official XSHG calendar and the two self-contained case fixture CSVs are versioned so calendar and portable case tests run in CI.
 
 2026-10-27 user-approved feature retirement: remove tests exclusively covering deleted manual review, calibration, arbitrary cutoff replay, refresh recovery, old refresh hash/coverage validation, and pre-scan filters. Replace retained behavior assertions with current API/calendar/ambiguity tests; preserve prefix-causality and trading arithmetic assertions. Test-count decrease from retiring these features is authorized and is not evidence of lower detection quality.
 
@@ -42,3 +46,5 @@ Last reviewed: 2026-10-27. User decision: additional quality dimensions are reco
 2026-11-04 user-approved candidate pressure-pivot change: confirm candidate resistance pivots only after a causal close reversal of 2 ATR, in both batch and incremental recognition. This changes candidate dates and potentially pattern/signal dates; retain exact 1 ATR reference expectations as explicit reference tests where outputs differ, and add exact 2 ATR outcomes with the cause recorded. Independent neckline-test departure (1 ATR), breakout buffer (1 prior ATR), and formation coverage rules remain unchanged. Tag new candidate pressure points with the configured reversal scale; untagged structural pivots remain usable for geometry only. Bump rule/engine metadata so old performance qualifications cannot silently certify this rule version; preserve archived reports.
 
 2026-11-05 user-approved recross correction: a first buffered close above a frozen neckline consumes that same complete structure/boundary phase. If it occurs before the structure's maturity date, it is permanently rejected and a later recross of the equivalent frozen line cannot produce a buy; if it is the first eligible mature breakout, retain that confirmation and suppress repeat signals from the same phase. Distinct supported pressure lines and new complete structure anchors remain eligible. The corrected 600108 first-1200-bar regression intentionally changes from five v8 outputs to two: 1998-03-13 repeats the 1998-02-25 triangle boundary; 1999-06-28 is the first buffered cross before its six-month maturity; 1999-12-07 recrosses a boundary first crossed on 1999-06-21 before maturity. Retain 1998-02-25 and 2002-06-24. The 159718 direct-session regression uses production ETF tick 0.01 and consumes the 2023-09-22 / 2024-02-05 / 2024-11-22 IHS phase on 2025-04-01 (line slope -0.00024299065, intercept 0.91256075, 0.02 tolerance); the 2025-05-21 boundary projects within that frozen tolerance at the consumed phase's comparison indices and is suppressed in continuous streaming. Retain the distinct 2025-04-01 IHS and 2025-05-29 W. The bounded `detect_main_bottoms` batch replay still emits its 2025-05-21 IHS as the first buffered cross in its own prefix/ATR context; this pre-existing batch/stream history difference is documented and not forced into payload parity. Historical evidence from consumed phases is required; do not weaken the existing geometry, prefix-causality, weak-crossing, or batch/stream assertions.
+
+2026-12-14 user-approved independent per-pattern backtest (ADR 0006): replace the single-position-per-symbol `position_already_open` constraint and same-day `multi_tag` signal merging with **Independent Pattern Trade** execution under **Fixed-Notional Evaluation** (`100,000` fixed notional per `pattern_id`). `DailyRecognitionSession` signal payloads remain unchanged for market scanning; the backtest expands `signal["patterns"]` 1:1 by `pattern_id`, preserves **Consumed Boundary Phase** deduplication and `bull_flag` `flag_pole_accounts` post-stop re-entry rules, and adds `avg_return_pct`, `avg_r_multiple`, `take_profit_rate`, and `stop_loss_rate` to trade/shape metrics. Update `test_primary_signal_target_is_not_borrowed_from_a_sibling_shape` and `test_runner_cuts_off_future_bars_and_writes_once_with_grouped_metrics` to assert independent per-pattern trades while preserving causal-prefix, T+1, 8% stop, and target invariants.

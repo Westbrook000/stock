@@ -144,13 +144,6 @@ def test_first_crossing_is_causal_and_repeated_breakout_is_not_first():
     assert first_buffered_crossing(closes, atr, line, 3, 4, .01, cache) == 2
 
 
-def test_joint_recognition_uses_new_cache_engine_versions():
-    from caisen.daily_incremental import ENGINE_VERSION, BOUNDARY_FIRST_ENGINE_VERSION
-    assert ENGINE_VERSION != 'caisen-daily-continuous-v5'
-    assert BOUNDARY_FIRST_ENGINE_VERSION != 'caisen-daily-boundary-first-v3'
-    assert ENGINE_VERSION == 'caisen-joint-pattern-session-v11-flag-consolidation-invalidation'
-
-
 def test_line_already_broken_at_freeze_cannot_be_rearmed():
     from caisen.structure_boundary import first_buffered_crossing
     line = FrozenBoundary('b', 0, 10)

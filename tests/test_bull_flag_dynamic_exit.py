@@ -54,7 +54,7 @@ def test_scan_and_replay_share_the_confirmed_rail_and_dynamic_exit_close():
     from caisen.daily_incremental import recognize_daily_history
     from caisen.plans import build_trade_plan
     from caisen.research_config import recognition_experiment, resolve_named_experiment
-    from test_bull_flag_v2 import _make_bull_flag_v2_bars
+    from tests.flag_bars import _make_bull_flag_v2_bars
 
     frame = _make_bull_flag_v2_bars(osc_scale=2.3, clear_hi0_offset=None)
     frame.loc[38, ["open", "high", "low", "close"]] = [11.7, 11.75, 11.35, 11.4]
@@ -90,7 +90,7 @@ def test_scan_and_replay_share_the_confirmed_rail_and_dynamic_exit_close():
 def test_entry_day_target_touch_precedes_target_order_activation():
     from caisen.daily_incremental import recognize_daily_history
     from caisen.research_config import recognition_experiment, resolve_named_experiment
-    from test_bull_flag_v2 import _make_bull_flag_v2_bars
+    from tests.flag_bars import _make_bull_flag_v2_bars
 
     frame = _make_bull_flag_v2_bars(osc_scale=2.3, clear_hi0_offset=None)
     frame.loc[36, ["high", "close"]] = [12.2, 12.1]
@@ -115,7 +115,7 @@ def test_entry_day_target_touch_precedes_target_order_activation():
 def test_live_intraday_orders_take_priority_over_dynamic_close(high, low, expected_exit):
     from caisen.daily_incremental import recognize_daily_history
     from caisen.research_config import recognition_experiment, resolve_named_experiment
-    from test_bull_flag_v2 import _make_bull_flag_v2_bars
+    from tests.flag_bars import _make_bull_flag_v2_bars
 
     frame = _make_bull_flag_v2_bars(osc_scale=2.3, clear_hi0_offset=None)
     frame.loc[36, ["high", "close"]] = [12.2, 12.1]

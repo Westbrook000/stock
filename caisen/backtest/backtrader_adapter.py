@@ -15,13 +15,13 @@ from ..patterns import _at, flag_structure_exit_buffer  # pyright: ignore[report
 from .adapter import (
     LOT_SIZE,
     STARTING_CASH,
-    STOP_FRACTION,
     ExecutionResult,
     check_flag_reentry_eligibility,
     is_support_spring_only_signal,
     iso_date,
     select_measured_target,
 )
+from .metrics import STOP_FRACTION
 
 
 class _PreparedArrayData(bt.feed.DataBase):  # pyright: ignore[reportUntypedBaseClass]

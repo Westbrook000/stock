@@ -170,7 +170,10 @@ def instrument_tick(root: str | Path, instrument: Any) -> tuple[float, str]:
 
     root_path = Path(root)
     if (root_path / MANIFEST).is_file():
-        registry = json.loads((root_path / REGISTRY).read_text(encoding="utf-8"))
+        reg_path = root_path / REGISTRY
+        if not reg_path.is_file() and (root_path / "caisen-system" / REGISTRY).is_file():
+            reg_path = root_path / "caisen-system" / REGISTRY
+        registry = json.loads(reg_path.read_text(encoding="utf-8"))
         return resolve_instrument_tick(
             root_path,
             instrument,

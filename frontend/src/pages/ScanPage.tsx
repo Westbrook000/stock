@@ -11,6 +11,7 @@ import {
   type ScanRunItem,
 } from '../api/caisenApi';
 import { ScanResultRowCard } from '../components/ScanResultRowCard';
+import { JOB_TERMINAL_STATUSES } from '../lib/jobs';
 import {
   ACTION_LABELS,
   HISTORY_PATTERN_OPTIONS,
@@ -20,8 +21,6 @@ import {
   formatTimestamp,
   getScanPatternOptions,
 } from '../lib/patternCatalog';
-
-const JOB_TERMINAL_STATUSES = new Set(['completed', 'partial_failed', 'interrupted', 'failed']);
 
 function parseCsvParam(raw: string | null): string[] {
   if (!raw) return [];

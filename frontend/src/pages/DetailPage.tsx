@@ -34,10 +34,9 @@ import {
   type TradePlanLike,
   type WatchLike,
 } from '../lib/patternEvidence';
+import { JOB_TERMINAL_STATUSES } from '../lib/jobs';
 import { formatRefreshSummary, type RefreshJobLike } from '../lib/refreshReport';
 import { isTerminalPattern } from '../lib/scanFilters';
-
-const JOB_TERMINAL_STATUSES = new Set(['completed', 'partial_failed', 'interrupted', 'failed']);
 
 function chartVisibleCount(value: string, timeframe: string, total: number, customBars: number): number {
   if (total <= 0) return 0;

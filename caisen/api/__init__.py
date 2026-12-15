@@ -120,7 +120,6 @@ from .services.backtest import (
 from .services.state import (
     PROJECT_ROOT,
     ROOT,
-    WEB,
     _active_scan_executors,
     _daily_backtest_jobs,
     _fixed_backtest_jobs,
@@ -155,7 +154,6 @@ __all__ = [
     "SUPPORTED_NEW_PATH_TYPES",
     "TICK_RULE_VERSION",
     "UNIFIED_BULL_FLAG_EXPERIMENTS",
-    "WEB",
     "__version__",
     "_STANDALONE_NEW_PATH_TYPES",
     "_active_scan_executors",

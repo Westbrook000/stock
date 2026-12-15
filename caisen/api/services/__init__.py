@@ -58,7 +58,6 @@ from .scan import (
 from .state import (
     PROJECT_ROOT,
     ROOT,
-    WEB,
     _active_scan_executors,
     _daily_backtest_jobs,
     _fixed_backtest_jobs,
@@ -76,7 +75,6 @@ __all__ = [
     "MARKET_SCAN_PATTERN_TYPES",
     "PROJECT_ROOT",
     "ROOT",
-    "WEB",
     "_STANDALONE_NEW_PATH_TYPES",
     "_active_scan_executors",
     "_analyze_scan_instrument",

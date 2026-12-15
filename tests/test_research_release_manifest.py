@@ -35,7 +35,7 @@ def test_run_manifest_certifies_accounts_and_times_only_after_snapshot_verificat
     identity = {"commit": "a" * 40, "dirty": False}
     clock = [0.0]
     bars = pd.DataFrame([("2026-12-07", 10, 10, 10, 10, 100)],
-                        columns=["date", "open", "high", "low", "close", "volume"])
+                        columns=pd.Index(["date", "open", "high", "low", "close", "volume"]))
     (tmp_path / "universe.json").write_text(json.dumps({"stocks": ["600001"], "etfs": []}))
     instrument = InstrumentFile("600001", "stock", str(tmp_path / "600001.csv"))
 

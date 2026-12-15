@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 from urllib.parse import urlencode
 
@@ -260,3 +261,9 @@ def test_http_contract_scan_shape_scope_and_analysis(monkeypatch: Any) -> None:
         "WAIT",
         "INSUFFICIENT_DATA",
     }
+
+
+def test_frontend_openapi_schema_matches_app_openapi() -> None:
+    schema_path = Path(__file__).resolve().parents[1] / "frontend" / "openapi.json"
+    expected = json.loads(schema_path.read_text(encoding="utf-8"))
+    assert expected == api.app.openapi()

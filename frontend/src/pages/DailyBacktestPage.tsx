@@ -10,14 +10,13 @@ import {
   type DailyBacktestListItem,
   type ShapePerformanceMetrics,
 } from '../api/caisenApi';
+import { JOB_TERMINAL_STATUSES } from '../lib/jobs';
 import {
   PATTERN_NAMES,
   UNIFIED_FLAG_EXPERIMENTS,
   formatNumber,
   formatTimestamp,
 } from '../lib/patternCatalog';
-
-const JOB_TERMINAL_STATUSES = new Set(['completed', 'partial_failed', 'interrupted', 'failed']);
 
 const STATUS_LABELS: Record<string, string> = {
   queued: '排队中',

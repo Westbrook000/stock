@@ -6,7 +6,7 @@ from caisen.backtest import run_backtest
 
 
 def bars(rows):
-    return pd.DataFrame(rows,columns=['date','open','high','low','close','volume'])
+    return pd.DataFrame(rows, columns=pd.Index(['date', 'open', 'high', 'low', 'close', 'volume']))
 
 
 def signal(date):

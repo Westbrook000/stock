@@ -45,3 +45,7 @@ reports/*.pptx
 /state/
 /.scratch/
 /docs/superpowers/
+
+# --- Frontend build & dependencies ---
+frontend/node_modules/
+frontend/dist/

@@ -1,0 +1,154 @@
+[project]
+name = "caisen"
+version = "0.1.0"
+description = "Caisen volume-price pattern recognition and daily backtest research workbench"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+    "fastapi>=0.100",
+    "uvicorn[standard]>=0.23",
+    "pandas>=1.5",
+    "numpy>=1.23",
+    "backtrader>=1.9.78",
+    "akshare>=1.18,<2",
+    "exchange-calendars==4.5.6",
+    "psycopg[binary]>=3.2",
+    "sqlalchemy>=2.0",
+    "alembic>=1.14",
+    "pyarrow>=14.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.4,<9",
+    "ruff>=0.9",
+    "pyright>=1.1.390",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+target-version = "py39"
+line-length = 120
+extend-exclude = [
+    ".venv",
+    ".worktrees",
+    "caisen/static",
+    "docs",
+    "reports",
+    "research",
+    "third_party",
+    # Legacy files grandfathered until refactored by subsequent slices:
+    "caisen/daily_incremental.py",
+    "caisen/daily_research.py",
+    "caisen/fixed_backtest.py",
+    "caisen/indicators.py",
+    "caisen/main_bottoms.py",
+    "caisen/paired_replay.py",
+    "caisen/patterns.py",
+    "caisen/pole_patterns.py",
+    "caisen/pure_neckline.py",
+    "caisen/support_spring.py",
+    "caisen/v16_baseline",
+    "tests/test_data_refresh.py",
+    "tests/test_delayed_maturity_breakout.py",
+    "tests/test_fixed_backtest.py",
+    "tests/test_main_bottom_api.py",
+    "tests/test_neckline_envelope_guard.py",
+    "tests/test_pattern_quality_detection.py",
+    "tests/test_pure_neckline.py",
+    "tests/test_run_e1_lifecycle_replay.py",
+    "tests/test_scan_process_workers.py",
+    "tests/test_scan_windows_watch.py",
+    "tests/test_store.py",
+    "tests/test_structure_boundary.py",
+    "tests/test_structure_boundary_study.py",
+    "tests/test_support_spring.py",
+    "tests/test_support_spring_target_policy.py",
+    "tests/test_triangle_top.py",
+    "tests/test_workbench.py",
+]
+
+[tool.ruff.lint]
+# Baseline rules that catch syntax, undefined-name, and import bugs without
+# churn on legacy monoliths; tighten per newly refactored deep module.
+select = ["E4", "E7", "E9", "F"]
+
+[tool.pyright]
+pythonVersion = "3.9"
+include = ["caisen", "tests"]
+exclude = [
+    "**/__pycache__",
+    ".venv",
+    ".worktrees",
+    "caisen/v16_baseline",
+]
+typeCheckingMode = "basic"
+reportMissingImports = "warning"
+reportMissingModuleSource = "none"
+# Legacy files grandfathered until refactored by subsequent slices; all new modules are checked.
+ignore = [
+    "caisen/daily_incremental.py",
+    "caisen/daily_research.py",
+    "caisen/data_refresh.py",
+    "caisen/decision.py",
+    "caisen/fixed_backtest.py",
+    "caisen/main_bottoms.py",
+    "caisen/market.py",
+    "caisen/paired_replay.py",
+    "caisen/patterns.py",
+    "caisen/pole_patterns.py",
+    "caisen/pure_neckline.py",
+    "caisen/research_config.py",
+    "caisen/scan_summary.py",
+    "caisen/structure_boundary.py",
+    "caisen/support_spring.py",
+    "tests/critical/test_accel_parity.py",
+    "tests/critical/test_daily_incremental_guards.py",
+    "tests/critical/test_scan_backtest_strategy_parity.py",
+    "tests/test_benchmark_current_rule_workers.py",
+    "tests/test_bull_flag_reentry.py",
+    "tests/test_bull_flag_research_profiles.py",
+    "tests/test_daily_backtest_api.py",
+    "tests/test_daily_incremental.py",
+    "tests/test_daily_research.py",
+    "tests/test_daily_stream_primitives.py",
+    "tests/test_delayed_maturity_breakout.py",
+    "tests/test_fixed_backtest.py",
+    "tests/test_internal_rebound_coverage.py",
+    "tests/test_loss_five_cases_report.py",
+    "tests/test_main_bottom_api.py",
+    "tests/test_main_bottoms.py",
+    "tests/test_market.py",
+    "tests/test_neckline_relative_height.py",
+    "tests/test_paired_replay.py",
+    "tests/test_paired_research_inputs.py",
+    "tests/test_pattern_quality.py",
+    "tests/test_pattern_quality_detection.py",
+    "tests/test_patterns.py",
+    "tests/test_plans.py",
+    "tests/test_pole_touch_ranked_rails.py",
+    "tests/test_prior_thrust.py",
+    "tests/test_render_e1_lifecycle_comparison.py",
+    "tests/test_research_lifecycle_snapshot_collector.py",
+    "tests/test_scan_process_workers.py",
+    "tests/test_scan_summary_storage.py",
+    "tests/test_store.py",
+    "tests/test_strategy_experiments.py",
+    "tests/test_structure_boundary.py",
+    "tests/test_support_spring.py",
+    "tests/test_support_spring_scan_decision.py",
+    "tests/test_triangle_top.py",
+    "tests/test_unified_bull_flag.py",
+    "tests/test_v8_market_scan_api.py",
+    "tests/test_workbench.py",
+]
+# Add newly refactored deep modules here as they are introduced in subsequent slices.
+strict = [
+    "caisen/api",
+    "caisen/backtest",
+    "caisen/market_data",
+    "caisen/pattern_engine/primitives.py",
+    "caisen/storage",
+]

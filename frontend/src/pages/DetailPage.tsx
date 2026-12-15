@@ -1,0 +1,927 @@
+import { useMutation, useQuery } from '@tanstack/react-query';
+import * as echarts from 'echarts';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import {
+  getAnalysis,
+  getJob,
+  startDataRefresh,
+  type AnalysisPattern,
+  type AnalysisResponse,
+  type JobStatusResponse,
+} from '../api/caisenApi';
+import { ActionPill } from '../components/ActionPill';
+import {
+  UNIFIED_FLAG_EXPERIMENTS,
+  formatNumber,
+  isMainBottom,
+  patternName,
+  reasonLabel,
+  stateLabel,
+} from '../lib/patternCatalog';
+import {
+  buildDetailChartOption,
+  patternGeometry,
+  type ChartBar,
+  type PatternLike,
+} from '../lib/patternChart';
+import {
+  evidenceLabel,
+  formatTradePlanLines,
+  formatWatchSummary,
+  isInternalEvidence,
+  patternEndSummary,
+  type TradePlanLike,
+  type WatchLike,
+} from '../lib/patternEvidence';
+import { JOB_TERMINAL_STATUSES } from '../lib/jobs';
+import { formatRefreshSummary, type RefreshJobLike } from '../lib/refreshReport';
+import { isTerminalPattern } from '../lib/scanFilters';
+
+function chartVisibleCount(value: string, timeframe: string, total: number, customBars: number): number {
+  if (total <= 0) return 0;
+  if (value === 'all') return total;
+  if (value === 'custom') return Math.min(total, customBars);
+  const preset = Number(value) || 120;
+  return Math.min(total, timeframe === '1w' ? Math.max(13, Math.round(preset / 5)) : preset);
+}
+
+function isSelectedMain(pattern: PatternLike): boolean {
+  return (
+    isMainBottom(pattern) &&
+    (pattern.evidence ?? []).some(
+      (item) =>
+        item.code === 'main_selection' &&
+        item.value &&
+        typeof item.value === 'object' &&
+        (item.value as { selected?: boolean }).selected === true,
+    )
+  );
+}
+
+function toPatternLike(pattern: AnalysisPattern, overridePlan?: TradePlanLike | null): PatternLike & {
+  trade_plan?: TradePlanLike | null;
+  parent_id?: string | null;
+  rule_version?: string;
+  source_rule_version?: string;
+  data_version?: string;
+  flags?: string[];
+} {
+  return {
+    ...(pattern as unknown as PatternLike),
+    trade_plan: overridePlan ?? (pattern.trade_plan as unknown as TradePlanLike | null),
+    parent_id: pattern.parent_id,
+    rule_version: pattern.rule_version,
+    source_rule_version: pattern.source_rule_version,
+    data_version: pattern.data_version,
+    flags: pattern.flags,
+  };
+}
+
+export function DetailPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
+
+  const code = searchParams.get('code') || '000001';
+  const kind = searchParams.get('kind') === 'etf' ? 'etf' : 'stock';
+  const timeframe = searchParams.get('timeframe') === '1w' ? '1w' : '1d';
+  const urlPatternId = searchParams.get('pattern_id') || '';
+  const requestedExperiment = searchParams.get('experiment');
+  const experiment = UNIFIED_FLAG_EXPERIMENTS.includes(
+    requestedExperiment as (typeof UNIFIED_FLAG_EXPERIMENTS)[number],
+  )
+    ? requestedExperiment
+    : null;
+
+  // Draft inputs for the symbol bar
+  const [draftCode, setDraftCode] = useState(code);
+  const [draftKind, setDraftKind] = useState<'stock' | 'etf'>(kind);
+  const [draftTimeframe, setDraftTimeframe] = useState<'1d' | '1w'>(timeframe);
+
+  useEffect(() => {
+    setDraftCode(code);
+    setDraftKind(kind);
+    setDraftTimeframe(timeframe);
+  }, [code, kind, timeframe]);
+
+  // Chart viewport state
+  const [rangePreset, setRangePreset] = useState<string>(timeframe === '1w' ? '60' : '120');
+  const [customWindowBars, setCustomWindowBars] = useState<number>(120);
+  const [chartCenter, setChartCenter] = useState<number | null>(null);
+  const [clearedSelection, setClearedSelection] = useState(false);
+  const [geometryError, setGeometryError] = useState<string | null>(null);
+
+  // Refresh job state
+  const [refreshJobId, setRefreshJobId] = useState<string | null>(null);
+  const [refreshStatusText, setRefreshStatusText] = useState<string>('');
+  const [completedRefreshJob, setCompletedRefreshJob] = useState<RefreshJobLike | null>(null);
+
+  const chartContainerRef = useRef<HTMLDivElement | null>(null);
+  const chartPatternRef = useRef<HTMLParagraphElement | null>(null);
+  const chartInstanceRef = useRef<echarts.ECharts | null>(null);
+
+  const analysisQuery = useQuery({
+    queryKey: ['analysis', code, kind, timeframe, experiment],
+    queryFn: () => getAnalysis({ code, kind, timeframe, experiment }),
+    enabled: Boolean(code.trim()),
+  });
+
+  const data: AnalysisResponse | undefined = analysisQuery.data;
+  const allBars: ChartBar[] = useMemo(() => (data?._bars ?? []) as ChartBar[], [data]);
+
+  const patterns = useMemo(() => {
+    if (!data) return [];
+    const details = data.decision?.patterns?.length ? data.decision.patterns : data.patterns ?? [];
+    const plan = data.decision?.selected_plan as unknown as TradePlanLike | undefined;
+    const planPatternId = (data.decision?.selected_plan as { pattern_id?: string } | undefined)
+      ?.pattern_id;
+    return details.map((pattern) => {
+      const fallbackPlan = (data.patterns ?? []).find(
+        (item) => item.pattern_id === pattern.pattern_id,
+      )?.trade_plan as unknown as TradePlanLike | undefined;
+      return toPatternLike(
+        pattern,
+        pattern.pattern_id === planPatternId ? plan : fallbackPlan,
+      );
+    });
+  }, [data]);
+
+  const activePatterns = useMemo(
+    () => patterns.filter((pattern) => !isTerminalPattern(pattern)),
+    [patterns],
+  );
+  const completedPatterns = useMemo(
+    () => patterns.filter((pattern) => isTerminalPattern(pattern)),
+    [patterns],
+  );
+
+  // Determine the selected pattern
+  const selectedPattern = useMemo(() => {
+    if (clearedSelection || !data) return null;
+    if (urlPatternId) {
+      const matched = patterns.find(
+        (p) => p.pattern_id === urlPatternId && p.timeframe === data.timeframe,
+      );
+      if (matched) return matched;
+    }
+    const current = activePatterns.filter((p) => p.timeframe === data.timeframe);
+    const planPatternId = (data.decision?.selected_plan as { pattern_id?: string } | undefined)
+      ?.pattern_id;
+    const watchIds = new Set(
+      (data.decision?.watch ?? []).map((w) => (w as { pattern_id?: string }).pattern_id),
+    );
+    return (
+      current.find((p) => p.pattern_id === planPatternId) ||
+      current.find((p) => data.decision?.action === 'WATCH' && watchIds.has(p.pattern_id)) ||
+      current.find(isSelectedMain) ||
+      current.find((p) => !p.parent_id) ||
+      current[0] ||
+      null
+    );
+  }, [clearedSelection, data, urlPatternId, patterns, activePatterns]);
+
+  // Auto-zoom to selected pattern when data or selectedPattern changes
+  useEffect(() => {
+    if (!data || !selectedPattern) {
+      setGeometryError(null);
+      return;
+    }
+    try {
+      const geom = patternGeometry(
+        { _bars: allBars, _chart_offset: data._chart_offset },
+        selectedPattern,
+      );
+      setChartCenter((geom.first + geom.last + 1) / 2);
+      setCustomWindowBars(geom.last - geom.first + 1);
+      setRangePreset('custom');
+      setGeometryError(null);
+    } catch (err) {
+      setGeometryError(err instanceof Error ? err.message : '无法解析形态几何');
+    }
+  }, [data, selectedPattern, allBars]);
+
+  // Build ECharts option
+  const chartModel = useMemo(() => {
+    if (!data || !allBars.length) return null;
+    const visibleCount = chartVisibleCount(
+      rangePreset,
+      data.timeframe,
+      allBars.length,
+      customWindowBars,
+    );
+    return buildDetailChartOption({
+      data: {
+        _bars: allBars,
+        _chart_offset: data._chart_offset,
+        code: data.code,
+        timeframe: data.timeframe,
+        chart_is_preview: data.chart_is_preview,
+      },
+      visibleCount,
+      chartCenter,
+      selectedPattern: geometryError ? null : selectedPattern,
+    });
+  }, [data, allBars, rangePreset, customWindowBars, chartCenter, selectedPattern, geometryError]);
+
+  // Render ECharts
+  useEffect(() => {
+    const container = chartContainerRef.current;
+    if (!container || !chartModel) return;
+    let instance = chartInstanceRef.current;
+    try {
+      if (!instance) {
+        instance = echarts.init(container);
+        chartInstanceRef.current = instance;
+      }
+      instance.setOption(chartModel.option, true);
+      instance.resize();
+    } catch {
+      // Ignore canvas/ECharts errors in headless test environments without canvas
+    }
+  }, [chartModel]);
+
+  useEffect(() => {
+    const handleResize = () => {
+      try {
+        chartInstanceRef.current?.resize();
+      } catch {
+        // Ignore
+      }
+    };
+    window.addEventListener('resize', handleResize);
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      try {
+        chartInstanceRef.current?.dispose();
+      } catch {
+        // Ignore
+      }
+      chartInstanceRef.current = null;
+    };
+  }, []);
+
+  // Single-symbol refresh mutation & polling
+  const refreshMutation = useMutation({
+    mutationFn: () => startDataRefresh({ code: draftCode.trim(), kind: draftKind }),
+    onMutate: () => {
+      setCompletedRefreshJob(null);
+      setRefreshStatusText('正在请求该标的完整历史行情…');
+    },
+    onSuccess: (res) => {
+      setRefreshJobId(res.job_id);
+    },
+    onError: (err) => {
+      setRefreshStatusText(`行情更新无法启动：${err instanceof Error ? err.message : String(err)}`);
+    },
+  });
+
+  const refreshJobQuery = useQuery({
+    queryKey: ['job', refreshJobId],
+    queryFn: () => getJob(refreshJobId!),
+    enabled: Boolean(refreshJobId),
+    refetchInterval: (query) => {
+      const status = query.state.data?.status;
+      if (status && JOB_TERMINAL_STATUSES.has(status)) return false;
+      return 2000;
+    },
+  });
+
+  useEffect(() => {
+    const job: JobStatusResponse | undefined = refreshJobQuery.data;
+    if (!job || !refreshJobId) return;
+    if (job.status === 'completed') {
+      const finalize = async () => {
+        if (job.success_count) {
+          await analysisQuery.refetch();
+        }
+        const jobLike: RefreshJobLike = {
+          job_id: refreshJobId,
+          status: job.status,
+          success_count: job.success_count ?? 0,
+          failure_count: job.failure_count ?? 0,
+          results: (job.results ?? []) as RefreshJobLike['results'],
+          failures: (job.failures ?? []) as RefreshJobLike['failures'],
+        };
+        setRefreshStatusText(formatRefreshSummary(jobLike, true));
+        setCompletedRefreshJob(jobLike);
+        setRefreshJobId(null);
+      };
+      void finalize();
+    } else if (job.status === 'interrupted' || job.status === 'failed') {
+      const jobLike: RefreshJobLike = {
+        job_id: refreshJobId,
+        status: job.status,
+        success_count: job.success_count ?? 0,
+        failure_count: job.failure_count ?? 0,
+        results: (job.results ?? []) as RefreshJobLike['results'],
+        failures: (job.failures ?? []) as RefreshJobLike['failures'],
+      };
+      setRefreshStatusText(
+        `行情更新任务${job.status === 'interrupted' ? '已中断' : '失败'}：${job.error || '请查看失败标的和原因'}`,
+      );
+      setCompletedRefreshJob(jobLike);
+      setRefreshJobId(null);
+    } else {
+      const progress = Math.round((job.progress || 0) * 100);
+      setRefreshStatusText(
+        `行情更新中 ${progress}% · ${job.completed || 0}/${job.total || 0} · 成功 ${job.success_count || 0} · 失败 ${job.failure_count || 0}`,
+      );
+    }
+  }, [refreshJobQuery.data, refreshJobId, analysisQuery]);
+
+  const applySymbolParams = (
+    nextCode: string,
+    nextKind: 'stock' | 'etf',
+    nextTf: '1d' | '1w',
+    nextPatternId = '',
+  ) => {
+    const next = new URLSearchParams(searchParams);
+    next.set('code', nextCode.trim() || '000001');
+    next.set('kind', nextKind);
+    next.set('timeframe', nextTf);
+    if (nextPatternId) next.set('pattern_id', nextPatternId);
+    else next.delete('pattern_id');
+    setClearedSelection(false);
+    setSearchParams(next);
+  };
+
+  const handleTimeframeSwitch = (nextTf: '1d' | '1w') => {
+    setDraftTimeframe(nextTf);
+    setRangePreset(nextTf === '1w' ? '60' : '120');
+    setChartCenter(null);
+    applySymbolParams(draftCode, draftKind, nextTf, '');
+  };
+
+  const handleShowPattern = (pattern: PatternLike) => {
+    const patternId = pattern.pattern_id || '';
+    if (!patternId) return;
+    setClearedSelection(false);
+    if (pattern.timeframe && pattern.timeframe !== timeframe) {
+      applySymbolParams(code, kind, pattern.timeframe === '1w' ? '1w' : '1d', patternId);
+      return;
+    }
+    const next = new URLSearchParams(searchParams);
+    next.set('pattern_id', patternId);
+    setSearchParams(next);
+    if (data && allBars.length) {
+      try {
+        const geom = patternGeometry(
+          { _bars: allBars, _chart_offset: data._chart_offset },
+          pattern,
+        );
+        setChartCenter((geom.first + geom.last + 1) / 2);
+        setCustomWindowBars(geom.last - geom.first + 1);
+        setRangePreset('custom');
+        setGeometryError(null);
+        chartPatternRef.current?.scrollIntoView({ behavior: 'instant', block: 'start' });
+      } catch (err) {
+        setGeometryError(err instanceof Error ? err.message : '无法解析形态几何');
+      }
+    }
+  };
+
+  const handleBackToLatest = () => {
+    setClearedSelection(true);
+    setChartCenter(null);
+    setGeometryError(null);
+    const defaultRange = timeframe === '1w' ? '60' : '120';
+    setRangePreset(defaultRange);
+    if (urlPatternId) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('pattern_id');
+      setSearchParams(next);
+    }
+  };
+
+  const handleZoom = (direction: 'in' | 'out') => {
+    if (!allBars.length) return;
+    const currentVisible = chartVisibleCount(
+      rangePreset,
+      timeframe,
+      allBars.length,
+      customWindowBars,
+    );
+    const nextCount = Math.max(
+      Math.min(20, allBars.length),
+      Math.min(
+        allBars.length,
+        Math.round(currentVisible * (direction === 'in' ? 0.7 : 1 / 0.7)),
+      ),
+    );
+    setCustomWindowBars(nextCount);
+    const presets = [60, 120, 250, 500];
+    const nearest = presets.find((v) => v === nextCount);
+    setRangePreset(nextCount >= allBars.length ? 'all' : nearest ? String(nearest) : 'custom');
+  };
+
+  // Group active patterns into main parents, children, and others
+  const mainParents = activePatterns.filter(isSelectedMain);
+  const mainParentIds = new Set(mainParents.map((p) => String(p.pattern_id)));
+  const mainChildren = activePatterns.filter((p) => mainParentIds.has(String(p.parent_id)));
+  const groupedIds = new Set([
+    ...mainParentIds,
+    ...mainChildren.map((p) => String(p.pattern_id)),
+  ]);
+  const otherActive = activePatterns.filter((p) => !groupedIds.has(String(p.pattern_id)));
+  const completedSelected = completedPatterns.some(
+    (p) => p.pattern_id === selectedPattern?.pattern_id,
+  );
+
+  const chartNote = geometryError
+    ? geometryError
+    : data?.chart_is_preview
+      ? '周线预览 · 不产生正式信号'
+      : chartModel
+        ? `显示 ${chartModel.bars.length.toLocaleString()} / ${chartModel.allBars.length.toLocaleString()} 根${data?.timeframe === '1w' ? '周' : '日'}K · 可拖动下方滑块或滚轮缩放`
+        : '';
+
+  const isRefreshBusy = refreshMutation.isPending || Boolean(refreshJobId);
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">形态详情</h1>
+          <p className="mt-1 text-sm text-slate-500">
+            选择标的，查看最新行情、结构点与冻结颈线。
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => navigate('/scan')}
+          className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+        >
+          ← 返回市场扫描
+        </button>
+      </div>
+
+      {/* Query & Chart Section */}
+      <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4">
+        <form
+          className="flex flex-wrap items-end gap-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            applySymbolParams(draftCode, draftKind, draftTimeframe, '');
+          }}
+        >
+          <label className="flex flex-col gap-1 text-xs font-medium text-slate-600">
+            代码
+            <input
+              aria-label="代码"
+              value={draftCode}
+              onChange={(e) => setDraftCode(e.target.value)}
+              className="w-28 rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-900"
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-xs font-medium text-slate-600">
+            品类
+            <select
+              aria-label="品类"
+              value={draftKind}
+              onChange={(e) => setDraftKind(e.target.value === 'etf' ? 'etf' : 'stock')}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900"
+            >
+              <option value="stock">股票</option>
+              <option value="etf">ETF</option>
+            </select>
+          </label>
+          <div className="flex flex-col gap-1 text-xs font-medium text-slate-600">
+            <span>周期</span>
+            <div className="inline-flex rounded-lg border border-slate-300 bg-slate-50 p-0.5">
+              <button
+                type="button"
+                aria-pressed={timeframe === '1d'}
+                onClick={() => handleTimeframeSwitch('1d')}
+                className={`rounded-md px-3 py-1 text-sm font-medium transition-colors ${
+                  timeframe === '1d'
+                    ? 'bg-[#176b87] text-white'
+                    : 'text-slate-700 hover:bg-white'
+                }`}
+              >
+                日线
+              </button>
+              <button
+                type="button"
+                aria-pressed={timeframe === '1w'}
+                onClick={() => handleTimeframeSwitch('1w')}
+                className={`rounded-md px-3 py-1 text-sm font-medium transition-colors ${
+                  timeframe === '1w'
+                    ? 'bg-[#176b87] text-white'
+                    : 'text-slate-700 hover:bg-white'
+                }`}
+              >
+                周线
+              </button>
+            </div>
+          </div>
+          <button
+            type="submit"
+            disabled={analysisQuery.isFetching}
+            className="rounded-lg bg-[#176b87] px-4 py-1.5 text-sm font-medium text-white hover:bg-[#135970] disabled:opacity-50"
+          >
+            {analysisQuery.isFetching ? '分析中…' : '分析'}
+          </button>
+          <button
+            type="button"
+            disabled={isRefreshBusy}
+            onClick={() => refreshMutation.mutate()}
+            className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            {isRefreshBusy ? '更新中…' : '更新当前行情'}
+          </button>
+        </form>
+
+        {/* Chart Toolbar */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
+              显示范围
+              <select
+                aria-label="显示范围"
+                value={rangePreset}
+                onChange={(e) => {
+                  setRangePreset(e.target.value);
+                  if (e.target.value !== 'custom') setChartCenter(null);
+                }}
+                className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-800"
+              >
+                <option value="60">近3个月</option>
+                <option value="120">近6个月</option>
+                <option value="250">近1年</option>
+                <option value="500">近2年</option>
+                <option value="custom" disabled>
+                  自定义缩放
+                </option>
+                <option value="all">全部历史</option>
+              </select>
+            </label>
+            <button
+              type="button"
+              onClick={() => handleZoom('in')}
+              className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              放大 +
+            </button>
+            <button
+              type="button"
+              onClick={() => handleZoom('out')}
+              className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              缩小 −
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setRangePreset('all');
+                setChartCenter(null);
+              }}
+              className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              全部历史
+            </button>
+            <button
+              type="button"
+              onClick={handleBackToLatest}
+              className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              回到最新
+            </button>
+          </div>
+          <span role="status" className="text-xs text-slate-500">
+            {chartNote}
+          </span>
+        </div>
+
+        {/* Refresh status & provenance report */}
+        {refreshStatusText && (
+          <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-700">
+            <p role="status">{refreshStatusText}</p>
+            {completedRefreshJob && (
+              <details
+                className="mt-2"
+                open={
+                  (completedRefreshJob.results?.length ?? 0) +
+                    (completedRefreshJob.failures?.length ?? 0) <=
+                  1
+                }
+              >
+                <summary className="cursor-pointer font-medium text-slate-800">
+                  更新明细：成功 {completedRefreshJob.success_count ?? 0} 个，失败{' '}
+                  {completedRefreshJob.failure_count ?? 0} 个
+                </summary>
+                <div className="mt-2 space-y-1.5 text-slate-600">
+                  <p>任务 {completedRefreshJob.job_id || '未提供'}。结果记录来源、日期和请求次数。</p>
+                  {completedRefreshJob.results?.length ? (
+                    <ul className="list-disc pl-5 space-y-0.5">
+                      {completedRefreshJob.results.slice(0, 20).map((item, idx) => (
+                        <li key={`${item.code}-${idx}`}>
+                          <strong>
+                            {item.kind === 'etf' ? 'ETF' : '股票'} {item.code || '未知代码'}
+                          </strong>{' '}
+                          <span>
+                            {item.first_date && item.last_date
+                              ? `${item.first_date} 至 ${item.last_date}`
+                              : '日期范围未知'}{' '}
+                            · {item.source || '来源未知'} · 请求 {item.provider_attempts || 0} 次 ·
+                            已覆盖本地行情
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  {completedRefreshJob.failures?.length ? (
+                    <ul className="list-disc pl-5 space-y-0.5 text-rose-700">
+                      {completedRefreshJob.failures.slice(0, 20).map((item, idx) => (
+                        <li key={`${item.code}-${idx}`}>
+                          <strong>
+                            {item.kind === 'etf' ? 'ETF' : '股票'} {item.code || '未知代码'}
+                          </strong>{' '}
+                          <span>{item.error || '未知错误'}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              </details>
+            )}
+          </div>
+        )}
+
+        {/* Chart Pattern Status */}
+        <p ref={chartPatternRef} className="text-sm font-medium text-slate-800" aria-live="polite">
+          {chartModel?.patternSummary ?? '当前图示：仅显示行情'}
+        </p>
+
+        {/* ECharts Container */}
+        <div
+          ref={chartContainerRef}
+          className="h-[460px] w-full rounded-lg border border-slate-100 bg-slate-50/40"
+        >
+          {analysisQuery.isLoading && (
+            <div className="flex h-full items-center justify-center text-sm text-slate-500">
+              正在加载 K 线与形态分析…
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Error State */}
+      {analysisQuery.isError && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">
+          分析失败：
+          {analysisQuery.error instanceof Error
+            ? analysisQuery.error.message
+            : String(analysisQuery.error)}
+        </div>
+      )}
+
+      {/* Decision & Pattern Cards */}
+      {data && (
+        <div className="space-y-4">
+          {data.decision?.timeframe_conflict && (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900">
+              日线与周线方向冲突：请分别查看两周期结构。
+            </div>
+          )}
+
+          <DecisionCard decision={data.decision} />
+
+          <div className="space-y-3">
+            {mainParents.map((p) => (
+              <PatternCard
+                key={p.pattern_id || `${p.pattern_type}-${p.formed_at}`}
+                pattern={p}
+                selected={p.pattern_id === selectedPattern?.pattern_id}
+                onSelect={() => handleShowPattern(p)}
+              />
+            ))}
+
+            {mainChildren.length > 0 && (
+              <details className="rounded-xl border border-slate-200 bg-white p-4">
+                <summary className="cursor-pointer text-sm font-semibold text-slate-800">
+                  已纳入主结构的子形态（{mainChildren.length}）
+                </summary>
+                <div className="mt-3 space-y-3">
+                  {mainChildren.map((p) => (
+                    <PatternCard
+                      key={p.pattern_id || `${p.pattern_type}-${p.formed_at}`}
+                      pattern={p}
+                      selected={p.pattern_id === selectedPattern?.pattern_id}
+                      onSelect={() => handleShowPattern(p)}
+                    />
+                  ))}
+                </div>
+              </details>
+            )}
+
+            {otherActive.map((p) => (
+              <PatternCard
+                key={p.pattern_id || `${p.pattern_type}-${p.formed_at}`}
+                pattern={p}
+                selected={p.pattern_id === selectedPattern?.pattern_id}
+                onSelect={() => handleShowPattern(p)}
+              />
+            ))}
+
+            {activePatterns.length === 0 && (
+              <p className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-500">
+                当前没有有效形态。
+              </p>
+            )}
+
+            {completedPatterns.length > 0 && (
+              <details
+                className="rounded-xl border border-slate-200 bg-white p-4"
+                open={completedSelected}
+              >
+                <summary className="cursor-pointer text-sm font-semibold text-slate-800">
+                  已结束的历史形态（{completedPatterns.length}）
+                </summary>
+                <div className="mt-3 space-y-3">
+                  {completedPatterns.map((p) => (
+                    <PatternCard
+                      key={p.pattern_id || `${p.pattern_type}-${p.formed_at}`}
+                      pattern={p}
+                      selected={p.pattern_id === selectedPattern?.pattern_id}
+                      onSelect={() => handleShowPattern(p)}
+                    />
+                  ))}
+                </div>
+              </details>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DecisionCard({ decision }: { decision: AnalysisResponse['decision'] }) {
+  if (!decision) return null;
+  const plan = decision.selected_plan as unknown as TradePlanLike | undefined;
+  const isFixed20 = plan?.measured_target_method === 'fixed_20pct_entry_target';
+  const target = isFixed20
+    ? plan?.measured_target_price == null
+      ? '固定止盈 +20%'
+      : `固定止盈 +20%（首目标 ${formatNumber(plan.measured_target_price)}）`
+    : plan?.measured_target_status === 'pending_prior_high'
+      ? '测幅目标待突破前高解锁'
+      : plan?.measured_target_price == null
+        ? '测幅目标 —'
+        : `首目标 ${formatNumber(plan.measured_target_price)}`;
+  const buyHeading = isFixed20
+    ? '结构已确认突破。下一交易日开盘尝试介入，按实际成交价止损 8%，水平破底翻采用 +20% 固定止盈。'
+    : '结构已确认突破。下一交易日开盘尝试介入，按实际成交价止损 8%，止盈参考本次形态的测幅目标。';
+  const headingText =
+    decision.action === 'CONSIDER_BUY' &&
+    plan?.strategy_version === 'daily_four_patterns_measured_target_v2'
+      ? buyHeading
+      : decision.explanation || '';
+  const reasons =
+    (decision.reason_codes ?? []).map((code) => reasonLabel(code)).join('；') ||
+    '首个有效等幅目标';
+  const planLines = formatTradePlanLines(plan);
+
+  return (
+    <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-2 text-sm text-slate-700">
+      <div className="flex flex-wrap items-center gap-2.5">
+        <ActionPill action={decision.action} />
+        <strong className="text-slate-900">{headingText}</strong>
+      </div>
+      <div>
+        日线/周线确认数：{String((decision.rank as { confirmed_timeframes?: number } | undefined)?.confirmed_timeframes ?? 0)}{' '}
+        · 方向冲突：{decision.timeframe_conflict ? '是' : '否'} · 排序依据：
+        {plan
+          ? `${target}，${plan.reward_risk == null ? '—' : `${formatNumber(plan.reward_risk)}R`}，风险 ${formatNumber((plan.planned_risk_pct || 0) * 100)}%`
+          : '没有通过确认的计划'}
+      </div>
+      <div>原因：{reasons}</div>
+      <div className="text-xs text-slate-500">量能仅作辅助，不作买入门槛。</div>
+      {decision.action === 'WATCH' && decision.watch?.[0] && (
+        <div className="text-xs text-amber-800">
+          {formatWatchSummary(decision.watch[0] as unknown as WatchLike)}
+        </div>
+      )}
+      {planLines && (
+        <div className="mt-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-700 space-y-1">
+          <div>
+            <strong>{planLines.title}：</strong>
+            {planLines.summary}
+          </div>
+          {planLines.reference && <div>{planLines.reference}</div>}
+          <div className="text-slate-500">{planLines.reasons}</div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function PatternCard({
+  pattern,
+  selected,
+  onSelect,
+}: {
+  pattern: PatternLike & {
+    trade_plan?: TradePlanLike | null;
+    rule_version?: string;
+    source_rule_version?: string;
+    data_version?: string;
+    flags?: string[];
+  };
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  const pivotDate = (pattern.evidence ?? []).find((item) => item.code === 'confirmed_date')?.value;
+  const confirmed = pattern.confirmation_date || (typeof pivotDate === 'string' ? pivotDate : '') || '—';
+  const confirmationLabel = pattern.confirmation_date ? '价格确认' : '结构点确认';
+  const overlaps = ((pattern.evidence ?? []).find(
+    (item) => item.code === 'competing_topology_labels',
+  )?.value ?? []) as string[];
+  const suppression = (pattern.evidence ?? []).find(
+    (item) => item.code === 'execution_suppression',
+  )?.value as { suppressed?: boolean } | undefined;
+  const endSummary = patternEndSummary(pattern);
+  const visibleEvidence = (pattern.evidence ?? []).filter((item) => !isInternalEvidence(item));
+  const planLines = formatTradePlanLines(pattern.trade_plan);
+
+  return (
+    <article
+      className={`rounded-xl border p-4 transition-colors ${
+        selected
+          ? 'border-[#176b87] bg-sky-50/30 ring-1 ring-[#176b87]/30'
+          : 'border-slate-200 bg-white'
+      }`}
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <strong className="text-sm text-slate-900">
+              {pattern.code} · {patternName(pattern)}
+            </strong>
+            {isSelectedMain(pattern) && (
+              <span className="rounded-full bg-[#176b87]/10 px-2.5 py-0.5 text-xs font-medium text-[#176b87]">
+                已选主结构
+              </span>
+            )}
+            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
+              {pattern.timeframe === '1w' ? '周线' : '日线'} · {stateLabel(pattern)}
+            </span>
+          </div>
+          <div className="text-xs text-slate-500">
+            形成 {pattern.formed_at || '—'} · {confirmationLabel} {confirmed}
+          </div>
+          {suppression?.suppressed && (
+            <div className="text-xs text-slate-500">
+              该结构已包含在上层主形态中，不单独生成买入计划。
+            </div>
+          )}
+          {pattern.flags?.includes('ambiguous_structure') && (
+            <div className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900">
+              <strong>候选形态有重叠，暂不生成买卖计划</strong>
+              {overlaps.length > 0 && (
+                <span className="ml-2">
+                  共享同一组结构点：
+                  {overlaps.map((pt) => patternName({ pattern_type: pt })).join('、')}
+                </span>
+              )}
+            </div>
+          )}
+          {endSummary && <div className="text-xs text-slate-500">{endSummary}</div>}
+          <details className="pt-1 text-xs text-slate-600">
+            <summary className="cursor-pointer font-medium text-slate-700">查看识别依据</summary>
+            <div className="mt-1.5 space-y-1 rounded-lg bg-slate-50 p-2.5">
+              <div className="text-slate-500">
+                引擎 {pattern.rule_version || '—'} · 规则集 {pattern.source_rule_version || '—'} ·
+                数据 {pattern.data_version || '—'}
+              </div>
+              <div>{visibleEvidence.map((item) => evidenceLabel(item)).join(' · ')}</div>
+            </div>
+          </details>
+          {planLines && (
+            <div className="mt-2 rounded-lg bg-slate-50 p-2.5 text-xs text-slate-700 space-y-0.5">
+              <div>
+                <strong>{planLines.title}：</strong>
+                {planLines.summary}
+              </div>
+              {planLines.reference && <div>{planLines.reference}</div>}
+              <div className="text-slate-500">{planLines.reasons}</div>
+            </div>
+          )}
+        </div>
+
+        <button
+          type="button"
+          aria-pressed={selected}
+          onClick={onSelect}
+          className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+            selected
+              ? 'bg-[#176b87] text-white'
+              : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          {selected ? '定位到该形态' : '查看该形态'}
+        </button>
+      </div>
+    </article>
+  );
+}

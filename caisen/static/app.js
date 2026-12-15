@@ -26,6 +26,9 @@ navigation.forEach(button => button.onclick = () => {
   if (button.dataset.panel === 'detail' && detailChart) detailChart.resize();
   window.scrollTo(0, 0);
 });
+if ($('backToScanBtn')) {
+  $('backToScanBtn').onclick = () => document.querySelector('[data-panel=scan]')?.click();
+}
 $('workspaceDate').textContent = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric', month: 'long', day: 'numeric', weekday: 'short', timeZone: 'Asia/Shanghai'
 }).format(new Date());
@@ -45,7 +48,7 @@ function setShapeChoices(group, types, checked = false) {
     $(group).append(label);
   }
 }
-setShapeChoices('historyPatterns', Object.keys(names));
+setShapeChoices('historyPatterns', Object.keys(names).filter(type => type !== 'triangle_top'));
 fetchJson('/api/v1/health').then(result => {
   setShapeChoices('scanPatternTypes', result.scan_pattern_types || [], true);
   $('scanBtn').disabled = !result.scan_pattern_types?.length;

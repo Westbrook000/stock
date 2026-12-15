@@ -1,0 +1,585 @@
+"""In-memory StorageRepository implementation for fast DB-free unit tests."""
+
+from __future__ import annotations
+
+import copy
+from collections.abc import Sequence
+from typing import Any
+
+from .repository import (
+    IMMUTABLE_LIFECYCLE_FIELDS,
+    UNSET,
+    LifecycleEventConflict,
+    as_any_list,
+    as_str_dict,
+    beijing_now_str,
+    extract_lifecycle_event_rows,
+    is_legacy_scan_job,
+    is_scan_failure,
+    normalize_scan_result_row,
+    payload_to_dict,
+    validate_lifecycle_event_batch,
+)
+
+
+class InMemoryStorageRepository:
+    """Thread-unsafe, deterministic in-memory StorageRepository for domain unit tests."""
+
+    def __init__(self) -> None:
+        self.patterns: dict[str, dict[str, Any]] = {}
+        self.pattern_snapshots: dict[tuple[str, str], dict[str, Any]] = {}
+        self.lifecycle_events: dict[tuple[str, str, int], dict[str, Any]] = {}
+        self.lifecycle_event_aliases: dict[tuple[str, str, int, str], dict[str, Any]] = {}
+        self.jobs: dict[str, dict[str, Any]] = {}
+        self.backtests: dict[str, dict[str, Any]] = {}
+        self.scan_runs: dict[str, dict[str, Any]] = {}
+        self.scan_results: dict[tuple[str, int], dict[str, Any]] = {}
+        self.migration_runs: dict[str, str] = {}
+
+    def save_pattern(
+        self,
+        pattern: Any,
+        *,
+        analysis_batch_id: str | None = None,
+        recognition_context: Any = UNSET,
+    ) -> None:
+        self.save_patterns(
+            [pattern],
+            analysis_batch_id=analysis_batch_id,
+            recognition_context=recognition_context,
+        )
+
+    def save_patterns(
+        self,
+        patterns: Sequence[Any],
+        *,
+        analysis_batch_id: str | None = None,
+        recognition_context: Any = UNSET,
+    ) -> None:
+        payloads = [payload_to_dict(pattern) for pattern in patterns]
+        if not payloads:
+            return
+        lifecycle_rows: list[dict[str, Any]] = []
+        for payload in payloads:
+            lifecycle_rows.extend(
+                extract_lifecycle_event_rows(
+                    payload,
+                    analysis_batch_id=analysis_batch_id,
+                    recognition_context=recognition_context,
+                )
+            )
+        validate_lifecycle_event_batch(lifecycle_rows)
+
+        for row in lifecycle_rows:
+            key = (
+                str(row["analysis_batch_id"]),
+                str(row["instance_id"]),
+                int(row["event_sequence"]),
+            )
+            existing = self.lifecycle_events.get(key)
+            if existing is not None and any(
+                existing[field] != row[field] for field in IMMUTABLE_LIFECYCLE_FIELDS
+            ):
+                raise LifecycleEventConflict(
+                    f"lifecycle event key already has a different immutable payload: {key!r}"
+                )
+
+        now_bj = beijing_now_str()
+        for payload in payloads:
+            pid = str(payload["pattern_id"])
+            data_version = str(payload.get("data_version", "unknown"))
+            self.patterns[pid] = {
+                "pattern_id": pid,
+                "payload": copy.deepcopy(payload),
+                "updated_at": now_bj,
+            }
+            snap_key = (pid, data_version)
+            if snap_key not in self.pattern_snapshots:
+                self.pattern_snapshots[snap_key] = {
+                    "pattern_id": pid,
+                    "data_version": data_version,
+                    "payload": copy.deepcopy(payload),
+                    "observed_at": now_bj,
+                }
+
+        for row in lifecycle_rows:
+            key = (
+                str(row["analysis_batch_id"]),
+                str(row["instance_id"]),
+                int(row["event_sequence"]),
+            )
+            if key not in self.lifecycle_events:
+                stored = copy.deepcopy(row)
+                stored["recorded_at"] = now_bj
+                self.lifecycle_events[key] = stored
+            alias_key = (
+                str(row["analysis_batch_id"]),
+                str(row["instance_id"]),
+                int(row["event_sequence"]),
+                str(row["pattern_id"]),
+            )
+            if alias_key not in self.lifecycle_event_aliases:
+                self.lifecycle_event_aliases[alias_key] = {
+                    "analysis_batch_id": row["analysis_batch_id"],
+                    "instance_id": row["instance_id"],
+                    "event_sequence": row["event_sequence"],
+                    "pattern_id": row["pattern_id"],
+                    "recorded_at": now_bj,
+                }
+
+    def get_pattern(self, pattern_id: str) -> dict[str, Any] | None:
+        row = self.patterns.get(pattern_id)
+        if row is None:
+            return None
+        return copy.deepcopy(row["payload"])
+
+    def get_lifecycle_events(
+        self,
+        *,
+        analysis_batch_id: str | None = None,
+        instance_id: str | None = None,
+        data_version: str | None = None,
+    ) -> list[dict[str, Any]]:
+        matched: list[dict[str, Any]] = []
+        for key in sorted(self.lifecycle_events):
+            row = self.lifecycle_events[key]
+            if analysis_batch_id is not None and row["analysis_batch_id"] != analysis_batch_id:
+                continue
+            if instance_id is not None and row["instance_id"] != instance_id:
+                continue
+            if data_version is not None and row["data_version"] != data_version:
+                continue
+            item = {
+                "analysis_batch_id": row["analysis_batch_id"],
+                "instance_id": row["instance_id"],
+                "event_sequence": row["event_sequence"],
+                "data_version": row["data_version"],
+                "pattern_id": row["pattern_id"],
+                "boundary_version_id": row["boundary_version_id"],
+                "event_date": row["event_date"],
+                "event_kind": row["event_kind"],
+                "lifecycle_schema_version": row["lifecycle_schema_version"],
+                "recorded_at": row["recorded_at"],
+                "payload": copy.deepcopy(row["payload"]),
+                "recognition_context": copy.deepcopy(row["recognition_context"]),
+                "sequence": row["event_sequence"],
+                "date": row["event_date"],
+                "kind": row["event_kind"],
+            }
+            matched.append(item)
+        return matched
+
+    def get_lifecycle_event_aliases(
+        self,
+        *,
+        analysis_batch_id: str | None = None,
+        instance_id: str | None = None,
+        event_sequence: int | None = None,
+    ) -> list[dict[str, Any]]:
+        matched: list[dict[str, Any]] = []
+        for key in sorted(self.lifecycle_event_aliases):
+            row = self.lifecycle_event_aliases[key]
+            if analysis_batch_id is not None and row["analysis_batch_id"] != analysis_batch_id:
+                continue
+            if instance_id is not None and row["instance_id"] != instance_id:
+                continue
+            if event_sequence is not None and row["event_sequence"] != event_sequence:
+                continue
+            matched.append(copy.deepcopy(row))
+        return matched
+
+    def create_scan_run(
+        self,
+        run_id: str,
+        params: dict[str, Any],
+        *,
+        total: int = 0,
+        rule_version: str | None = None,
+        app_version: str | None = None,
+    ) -> None:
+        now_bj = beijing_now_str()
+        self.scan_runs[run_id] = {
+            "run_id": run_id,
+            "status": "queued",
+            "params": copy.deepcopy(params),
+            "progress": 0.0,
+            "scanned": 0,
+            "total": int(total),
+            "inventory": {},
+            "rule_version": rule_version,
+            "app_version": app_version,
+            "error": None,
+            "created_at": now_bj,
+            "updated_at": now_bj,
+        }
+
+    def update_scan_run(self, run_id: str, **fields: Any) -> None:
+        allowed = {"status", "progress", "scanned", "total", "inventory", "error"}
+        unknown = set(fields) - allowed
+        if unknown:
+            raise ValueError("unsupported scan run field: " + ", ".join(sorted(unknown)))
+        if not fields or run_id not in self.scan_runs:
+            return
+        run = self.scan_runs[run_id]
+        for key, value in fields.items():
+            run[key] = copy.deepcopy(value)
+        run["updated_at"] = beijing_now_str()
+
+    def get_scan_run(self, run_id: str) -> dict[str, Any] | None:
+        run = self.scan_runs.get(run_id)
+        if run is None:
+            return None
+        params = copy.deepcopy(run["params"])
+        return {
+            "run_id": run["run_id"],
+            "status": run["status"],
+            "params": params,
+            "versions": params.get("versions"),
+            "progress": run["progress"],
+            "scanned": run["scanned"],
+            "total": run["total"],
+            "inventory": copy.deepcopy(run["inventory"]),
+            "rule_version": run["rule_version"],
+            "app_version": run["app_version"],
+            "error": run["error"],
+            "created_at": run["created_at"],
+            "updated_at": run["updated_at"],
+        }
+
+    def list_scan_runs(
+        self,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[list[dict[str, Any]], int]:
+        ordered = sorted(
+            self.scan_runs.values(),
+            key=lambda r: (r["created_at"], r["run_id"]),
+            reverse=True,
+        )
+        total = len(ordered)
+        sliced = ordered[int(offset) : int(offset) + int(limit)]
+        return [
+            {
+                "run_id": r["run_id"],
+                "status": r["status"],
+                "params": copy.deepcopy(r["params"]),
+                "progress": r["progress"],
+                "scanned": r["scanned"],
+                "total": r["total"],
+                "inventory": copy.deepcopy(r["inventory"]),
+                "rule_version": r["rule_version"],
+                "app_version": r["app_version"],
+                "error": r["error"],
+                "created_at": r["created_at"],
+                "updated_at": r["updated_at"],
+            }
+            for r in sliced
+        ], total
+
+    def save_scan_result(
+        self,
+        run_id: str,
+        ordinal: int,
+        result: dict[str, Any],
+    ) -> None:
+        summarized, patterns, payload = normalize_scan_result_row(result)
+        self.scan_results[(run_id, int(ordinal))] = {
+            "run_id": run_id,
+            "ordinal": int(ordinal),
+            "code": str(summarized.get("code", "")),
+            "kind": str(summarized.get("kind", "")),
+            "name": str(summarized.get("name") or summarized.get("code") or ""),
+            "category": str(summarized.get("category", "unclassified")),
+            "action": str(summarized.get("action", "INSUFFICIENT_DATA")),
+            "patterns": copy.deepcopy(patterns),
+            "payload": copy.deepcopy(payload),
+        }
+
+    def rank_saved_scan_results(
+        self,
+        run_id: str,
+        ordinals: Sequence[int],
+    ) -> None:
+        old_rows = {
+            ordinal: self.scan_results.pop((run_id, ordinal))
+            for (_, ordinal) in list(self.scan_results.keys())
+            if _ == run_id
+        }
+        for rank, original in enumerate(ordinals):
+            if original in old_rows:
+                row = old_rows.pop(original)
+                row["ordinal"] = rank
+                self.scan_results[(run_id, rank)] = row
+        for remaining_ordinal, row in old_rows.items():
+            self.scan_results[(run_id, remaining_ordinal)] = row
+
+    def scan_result_count(self, run_id: str) -> int:
+        return sum(1 for (rid, _) in self.scan_results if rid == run_id)
+
+    def query_scan_results(
+        self,
+        run_id: str,
+        *,
+        search: str | None = None,
+        category: str | None = None,
+        action: str | None = None,
+        kind: str | None = None,
+        pattern_types: Sequence[str] | None = None,
+        timeframes: Sequence[str] | None = None,
+        sort_by: str = "rank",
+        sort_order: str = "asc",
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[list[dict[str, Any]], int]:
+        order_columns = {
+            "rank": "ordinal",
+            "code": "code",
+            "name": "name",
+            "category": "category",
+            "action": "action",
+        }
+        if sort_by not in order_columns or sort_order not in ("asc", "desc"):
+            raise ValueError("invalid scan result sort")
+        patterns_filter = set(dict.fromkeys(pattern_types or []))
+        periods_filter = set(dict.fromkeys(timeframes or []))
+        search_lower = search.lower() if search else None
+
+        filtered: list[dict[str, Any]] = []
+        for (rid, _), row in self.scan_results.items():
+            if rid != run_id:
+                continue
+            if search_lower and (
+                search_lower not in row["code"].lower()
+                and search_lower not in row["name"].lower()
+            ):
+                continue
+            if category and row["category"] != category:
+                continue
+            if action and row["action"] != action:
+                continue
+            if kind and row["kind"] != kind:
+                continue
+            if patterns_filter or periods_filter:
+                matched_pattern = False
+                for p in row["patterns"]:
+                    if patterns_filter and p.get("pattern_type") not in patterns_filter:
+                        continue
+                    if periods_filter and p.get("timeframe") not in periods_filter:
+                        continue
+                    matched_pattern = True
+                    break
+                if not matched_pattern:
+                    continue
+            filtered.append(row)
+
+        sort_col = order_columns[sort_by]
+        reverse = sort_order == "desc"
+        # Stable sort: secondary key is always ordinal ascending.
+        filtered.sort(key=lambda r: r["ordinal"])
+        filtered.sort(key=lambda r: r[sort_col], reverse=reverse)
+
+        total = len(filtered)
+        sliced = filtered[int(offset) : int(offset) + int(limit)]
+        results: list[dict[str, Any]] = []
+        for row in sliced:
+            payload = copy.deepcopy(row["payload"])
+            payload.update(
+                {
+                    "code": row["code"],
+                    "kind": row["kind"],
+                    "name": row["name"],
+                    "category": row["category"],
+                    "action": row["action"],
+                    "patterns": copy.deepcopy(row["patterns"]),
+                }
+            )
+            results.append(payload)
+        return results, total
+
+    def interrupt_active_scan_runs(self) -> int:
+        count = 0
+        now_bj = beijing_now_str()
+        msg = "服务重启时任务仍在运行，未自动续跑"
+        for run_id, run in self.scan_runs.items():
+            if run["status"] in ("queued", "running"):
+                run["status"] = "interrupted"
+                run["error"] = msg
+                run["updated_at"] = now_bj
+                count += 1
+                job = self.jobs.get(run_id)
+                if job is not None:
+                    job["status"] = "interrupted"
+                    job["payload"]["status"] = "interrupted"
+                    job["payload"]["error"] = msg
+        return count
+
+    def compact_completed_scan_job(self, run_id: str) -> bool:
+        run = self.scan_runs.get(run_id)
+        job = self.jobs.get(run_id)
+        if run is None or job is None or run["status"] not in ("completed", "partial_failed"):
+            return False
+        result_count = self.scan_result_count(run_id)
+        if result_count != int(run["scanned"]):
+            return False
+        results = as_any_list(job["payload"].get("results"))
+        if results is None or len(results) != result_count:
+            return False
+        compact = {
+            "job_type": "scan",
+            "status": run["status"],
+            "progress": run["progress"],
+            "scanned": run["scanned"],
+            "total": run["total"],
+            "result_count": result_count,
+            "rule_version": run["rule_version"],
+            "versions": run["params"].get("versions"),
+            "inventory": copy.deepcopy(run["inventory"]),
+            "error": run["error"],
+        }
+        job["status"] = run["status"]
+        job["payload"] = compact
+        return True
+
+    def import_legacy_scan_jobs(self) -> int:
+        migration_id = "legacy_scan_jobs_v1"
+        if migration_id in self.migration_runs:
+            return 0
+        imported = 0
+        ordered_jobs = sorted(
+            self.jobs.values(),
+            key=lambda j: (j["created_at"], j["job_id"]),
+        )
+        for job in ordered_jobs:
+            job_id = job["job_id"]
+            if job_id in self.scan_runs:
+                continue
+            payload = job["payload"]
+            if not is_legacy_scan_job(payload):
+                continue
+            raw_results = as_any_list(payload.get("results") or []) or []
+            results: list[tuple[int, dict[str, Any]]] = []
+            for ordinal, raw_item in enumerate(raw_results):
+                item_dict = as_str_dict(raw_item)
+                if item_dict is not None:
+                    results.append((ordinal, item_dict))
+            inventory = dict(as_str_dict(payload.get("inventory")) or {})
+            explicit_failures = inventory.get("failed_count")
+            if isinstance(explicit_failures, bool) or not isinstance(explicit_failures, int):
+                explicit_failures = None
+            inferred_failures = sum(1 for _, item in results if is_scan_failure(item))
+            scanned = max(0, int(payload.get("scanned") or 0))
+            total = max(0, int(payload.get("total") or 0))
+            result_snapshot_complete = len(results) == scanned == total and total > 0
+            failure_count_known = explicit_failures is not None or result_snapshot_complete
+            if failure_count_known:
+                inventory["failed_count"] = max(explicit_failures or 0, inferred_failures)
+            else:
+                inventory.pop("failed_count", None)
+            inventory["failure_count_known"] = failure_count_known
+            inventory["legacy_import"] = True
+            inventory["unavailable_metadata"] = [
+                "scan parameters",
+                "rule version",
+                "application version",
+            ]
+            params = as_str_dict(payload.get("params"))
+            if params is None:
+                recognized = ("timeframes", "kinds", "limit", "date_from", "date_to")
+                params = {key: payload[key] for key in recognized if key in payload}
+                missing = [key for key in recognized if key not in params]
+                params["_legacy_import"] = True
+                params["_not_recorded"] = ["scan parameters"] if missing else []
+            else:
+                params = dict(params)
+
+            status = str(payload.get("status", job["status"]))
+            error_count = inventory.get("failed_count")
+            if status == "completed" and failure_count_known and error_count:
+                status = "failed" if total and error_count >= total else "partial_failed"
+            progress = payload.get("progress")
+            if not isinstance(progress, (int, float)):
+                progress = 1.0 if status in ("completed", "failed", "partial_failed") else 0.0
+
+            self.scan_runs[job_id] = {
+                "run_id": job_id,
+                "status": status,
+                "params": copy.deepcopy(params),
+                "progress": float(progress),
+                "scanned": scanned,
+                "total": total,
+                "inventory": inventory,
+                "rule_version": payload.get("rule_version"),
+                "app_version": payload.get("app_version"),
+                "error": payload.get("error"),
+                "created_at": job["created_at"],
+                "updated_at": job["created_at"],
+            }
+            for ordinal, result in results:
+                self.save_scan_result(job_id, ordinal, result)
+            imported += 1
+
+        self.migration_runs[migration_id] = beijing_now_str()
+        return imported
+
+    def save_job(
+        self,
+        job_id: str,
+        payload: dict[str, Any],
+        *,
+        status: str | None = None,
+    ) -> None:
+        resolved_status = status if status is not None else str(payload.get("status", "unknown"))
+        existing = self.jobs.get(job_id)
+        created_at = existing["created_at"] if existing is not None else beijing_now_str()
+        self.jobs[job_id] = {
+            "job_id": job_id,
+            "status": resolved_status,
+            "payload": copy.deepcopy(payload),
+            "created_at": created_at,
+        }
+
+    def get_job(self, job_id: str) -> dict[str, Any] | None:
+        job = self.jobs.get(job_id)
+        if job is None:
+            return None
+        return copy.deepcopy(job["payload"])
+
+    def list_jobs(
+        self,
+        *,
+        job_type: str | None = None,
+        statuses: Sequence[str] | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[list[dict[str, Any]], int]:
+        status_filter = set(statuses) if statuses is not None else None
+        matched: list[dict[str, Any]] = []
+        for job in self.jobs.values():
+            if status_filter is not None and job["status"] not in status_filter:
+                continue
+            if job_type is not None and job["payload"].get("job_type") != job_type:
+                continue
+            matched.append(copy.deepcopy(job))
+        matched.sort(key=lambda j: (j["created_at"], j["job_id"]), reverse=True)
+        total = len(matched)
+        return matched[int(offset) : int(offset) + int(limit)], total
+
+    def save_backtest(
+        self,
+        backtest_id: str,
+        payload: dict[str, Any],
+    ) -> None:
+        existing = self.backtests.get(backtest_id)
+        created_at = existing["created_at"] if existing is not None else beijing_now_str()
+        self.backtests[backtest_id] = {
+            "backtest_id": backtest_id,
+            "payload": copy.deepcopy(payload),
+            "created_at": created_at,
+        }
+
+    def get_backtest(self, backtest_id: str) -> dict[str, Any] | None:
+        row = self.backtests.get(backtest_id)
+        if row is None:
+            return None
+        return copy.deepcopy(row["payload"])

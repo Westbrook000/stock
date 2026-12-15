@@ -3,19 +3,17 @@ import hashlib
 import os
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from .scan_summary import scan_summary
-
-BEIJING_TZ = timezone(timedelta(hours=8))
-
-
-def beijing_now_str() -> str:
-    return datetime.now(BEIJING_TZ).strftime("%Y-%m-%d %H:%M:%S")
-
-
-def beijing_now_iso() -> str:
-    return datetime.now(BEIJING_TZ).isoformat()
+from .storage import (
+    BEIJING_TZ as BEIJING_TZ,
+    UNSET as _UNSET,
+    LifecycleEventConflict as LifecycleEventConflict,
+    beijing_now_iso as beijing_now_iso,
+    beijing_now_str as beijing_now_str,
+    resolve_repository,
+)
 
 
 def _utc_iso_to_beijing(value):
@@ -50,11 +48,7 @@ def _utc_str_to_beijing(value):
     return value
 
 
-class LifecycleEventConflict(ValueError):
-    """An append-only lifecycle event key already has a different payload."""
-
-
-_UNSET = object()
+_UNSET_PLACEHOLDER = _UNSET
 
 
 def database_path():
@@ -192,6 +186,14 @@ def save_pattern(pattern, db=None, analysis_batch_id=None, recognition_context=_
 
 
 def save_patterns(patterns, db=None, analysis_batch_id=None, recognition_context=_UNSET):
+    if db is None:
+        repo = resolve_repository()
+        if repo is not None:
+            return repo.save_patterns(
+                patterns,
+                analysis_batch_id=analysis_batch_id,
+                recognition_context=recognition_context,
+            )
     payloads = [pattern.to_dict() if hasattr(pattern, "to_dict") else pattern for pattern in patterns]
     if not payloads:
         return
@@ -397,6 +399,14 @@ def _append_lifecycle_events(conn, rows):
 
 
 def get_lifecycle_events(analysis_batch_id=None, instance_id=None, data_version=None, db=None):
+    if db is None:
+        repo = resolve_repository()
+        if repo is not None:
+            return repo.get_lifecycle_events(
+                analysis_batch_id=analysis_batch_id,
+                instance_id=instance_id,
+                data_version=data_version,
+            )
     clauses, params = [], []
     for column, value in (("analysis_batch_id", analysis_batch_id),
                           ("instance_id", instance_id), ("data_version", data_version)):
@@ -423,6 +433,14 @@ def get_lifecycle_events(analysis_batch_id=None, instance_id=None, data_version=
 
 def get_lifecycle_event_aliases(analysis_batch_id=None, instance_id=None,
                                 event_sequence=None, db=None):
+    if db is None:
+        repo = resolve_repository()
+        if repo is not None:
+            return repo.get_lifecycle_event_aliases(
+                analysis_batch_id=analysis_batch_id,
+                instance_id=instance_id,
+                event_sequence=event_sequence,
+            )
     clauses, params = [], []
     for column, value in (("analysis_batch_id", analysis_batch_id),
                           ("instance_id", instance_id),
@@ -461,6 +479,10 @@ def _fetchall_dicts(conn, query, params=()):
 
 
 def get_pattern(pattern_id, db=None):
+    if db is None:
+        repo = resolve_repository()
+        if repo is not None:
+            return repo.get_pattern(pattern_id)
     with connect() if db is None else _yield(db) as conn:
         row = conn.execute("SELECT payload FROM patterns WHERE pattern_id=?", (pattern_id,)).fetchone()
         return json.loads(row[0]) if row else None
@@ -473,6 +495,15 @@ class _yield:
 
 
 def create_scan_run(run_id, params, total=0, rule_version=None, app_version=None):
+    repo = resolve_repository()
+    if repo is not None:
+        return repo.create_scan_run(
+            run_id,
+            params,
+            total=total,
+            rule_version=rule_version,
+            app_version=app_version,
+        )
     now_bj = beijing_now_str()
     with connect() as db:
         db.execute(
@@ -483,6 +514,9 @@ def create_scan_run(run_id, params, total=0, rule_version=None, app_version=None
 
 
 def update_scan_run(run_id, **fields):
+    repo = resolve_repository()
+    if repo is not None:
+        return repo.update_scan_run(run_id, **fields)
     allowed = {"status", "progress", "scanned", "total", "inventory", "error"}
     unknown = set(fields) - allowed
     if unknown:
@@ -504,6 +538,9 @@ def update_scan_run(run_id, **fields):
 
 
 def save_scan_result(run_id, ordinal, result):
+    repo = resolve_repository()
+    if repo is not None:
+        return repo.save_scan_result(run_id, ordinal, result)
     with connect() as db:
         _save_scan_result(db, run_id, ordinal, result)
 
@@ -527,6 +564,9 @@ def _save_scan_result(db, run_id, ordinal, row):
 
 def rank_saved_scan_results(run_id, ordinals):
     """Permute persisted rows without encoding or replacing result payloads."""
+    repo = resolve_repository()
+    if repo is not None:
+        return repo.rank_saved_scan_results(run_id, ordinals)
     with connect() as db:
         db.execute("UPDATE scan_results SET ordinal=-ordinal-1 WHERE run_id=?", (run_id,))
         db.executemany("UPDATE scan_results SET ordinal=? WHERE run_id=? AND ordinal=?",
@@ -550,6 +590,9 @@ def _is_scan_failure(result):
 
 def import_legacy_scan_jobs():
     """Idempotently copy old scan job snapshots into normalized scan history."""
+    repo = resolve_repository()
+    if repo is not None:
+        return repo.import_legacy_scan_jobs()
     imported = 0
     with connect() as db:
         migration_id = "legacy_scan_jobs_v1"
@@ -633,6 +676,9 @@ def import_legacy_scan_jobs():
 
 
 def interrupt_active_scan_runs():
+    repo = resolve_repository()
+    if repo is not None:
+        return repo.interrupt_active_scan_runs()
     with connect() as db:
         run_ids = [row[0] for row in db.execute(
             "SELECT run_id FROM scan_runs WHERE status IN ('queued','running')"
@@ -653,6 +699,9 @@ def interrupt_active_scan_runs():
 
 
 def list_scan_runs(limit=50, offset=0):
+    repo = resolve_repository()
+    if repo is not None:
+        return repo.list_scan_runs(limit=limit, offset=offset)
     with connect() as db:
         total = db.execute("SELECT COUNT(*) FROM scan_runs").fetchone()[0]
         rows = db.execute(
@@ -673,6 +722,9 @@ def list_scan_runs(limit=50, offset=0):
 
 
 def get_scan_run(run_id):
+    repo = resolve_repository()
+    if repo is not None:
+        return repo.get_scan_run(run_id)
     with connect() as db:
         row = db.execute("SELECT * FROM scan_runs WHERE run_id=?", (run_id,)).fetchone()
     if row is None:
@@ -689,12 +741,18 @@ def get_scan_run(run_id):
 
 
 def scan_result_count(run_id):
+    repo = resolve_repository()
+    if repo is not None:
+        return repo.scan_result_count(run_id)
     with connect() as db:
         return int(db.execute("SELECT COUNT(*) FROM scan_results WHERE run_id=?", (run_id,)).fetchone()[0])
 
 
 def compact_completed_scan_job(run_id):
     """Drop the duplicated job.results blob only when the paged snapshot is complete."""
+    repo = resolve_repository()
+    if repo is not None:
+        return repo.compact_completed_scan_job(run_id)
     with connect() as db:
         run = db.execute("SELECT * FROM scan_runs WHERE run_id=?", (run_id,)).fetchone()
         job = db.execute("SELECT status,payload FROM jobs WHERE job_id=?", (run_id,)).fetchone()
@@ -726,6 +784,21 @@ def compact_completed_scan_job(run_id):
 
 def query_scan_results(run_id, search=None, category=None, action=None, kind=None, pattern_types=None,
                        timeframes=None, sort_by="rank", sort_order="asc", limit=50, offset=0):
+    repo = resolve_repository()
+    if repo is not None:
+        return repo.query_scan_results(
+            run_id,
+            search=search,
+            category=category,
+            action=action,
+            kind=kind,
+            pattern_types=pattern_types,
+            timeframes=timeframes,
+            sort_by=sort_by,
+            sort_order=sort_order,
+            limit=limit,
+            offset=offset,
+        )
     order_columns = {"rank": "ordinal", "code": "code", "name": "name", "category": "category", "action": "action"}
     if sort_by not in order_columns or sort_order not in ("asc", "desc"):
         raise ValueError("invalid scan result sort")
@@ -769,3 +842,82 @@ def query_scan_results(run_id, search=None, category=None, action=None, kind=Non
         payload["patterns"] = json.loads(row["patterns_json"])
         results.append(payload)
     return results, total
+
+
+def save_job(job_id, payload, status=None):
+    repo = resolve_repository()
+    if repo is not None:
+        return repo.save_job(job_id, payload, status=status)
+    resolved_status = status if status is not None else payload.get("status", "unknown")
+    with connect() as db:
+        db.execute(
+            "INSERT INTO jobs(job_id,status,payload,created_at) VALUES(?,?,?,?) "
+            "ON CONFLICT(job_id) DO UPDATE SET status=excluded.status,payload=excluded.payload",
+            (job_id, resolved_status, json.dumps(payload, ensure_ascii=False, allow_nan=False), beijing_now_str()),
+        )
+
+
+def get_job(job_id):
+    repo = resolve_repository()
+    if repo is not None:
+        return repo.get_job(job_id)
+    with connect() as db:
+        row = db.execute("SELECT payload FROM jobs WHERE job_id=?", (job_id,)).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def list_jobs(job_type=None, statuses=None, limit=50, offset=0):
+    repo = resolve_repository()
+    if repo is not None:
+        return repo.list_jobs(job_type=job_type, statuses=statuses, limit=limit, offset=offset)
+    clauses, params = [], []
+    if job_type is not None:
+        clauses.append("json_valid(payload) AND json_extract(payload,'$.job_type')=?")
+        params.append(job_type)
+    if statuses is not None:
+        status_list = list(statuses)
+        if not status_list:
+            return [], 0
+        clauses.append("status IN (%s)" % ",".join("?" for _ in status_list))
+        params.extend(status_list)
+    where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+    with connect() as db:
+        total = int(db.execute(f"SELECT COUNT(*) FROM jobs{where}", params).fetchone()[0])
+        rows = db.execute(
+            f"SELECT job_id,status,payload,created_at FROM jobs{where} ORDER BY created_at DESC,job_id DESC LIMIT ? OFFSET ?",
+            (*params, int(limit), int(offset)),
+        ).fetchall()
+    items = []
+    for row in rows:
+        try:
+            payload = json.loads(row["payload"])
+        except (TypeError, ValueError):
+            continue
+        items.append({
+            "job_id": row["job_id"],
+            "status": row["status"],
+            "payload": payload,
+            "created_at": row["created_at"],
+        })
+    return items, total
+
+
+def save_backtest(backtest_id, payload):
+    repo = resolve_repository()
+    if repo is not None:
+        return repo.save_backtest(backtest_id, payload)
+    with connect() as db:
+        db.execute(
+            "INSERT INTO backtests(backtest_id,payload,created_at) VALUES(?,?,?) "
+            "ON CONFLICT(backtest_id) DO UPDATE SET payload=excluded.payload",
+            (backtest_id, json.dumps(payload, ensure_ascii=False, allow_nan=False), beijing_now_str()),
+        )
+
+
+def get_backtest(backtest_id):
+    repo = resolve_repository()
+    if repo is not None:
+        return repo.get_backtest(backtest_id)
+    with connect() as db:
+        row = db.execute("SELECT payload FROM backtests WHERE backtest_id=?", (backtest_id,)).fetchone()
+    return json.loads(row[0]) if row else None

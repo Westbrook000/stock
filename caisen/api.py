@@ -37,9 +37,10 @@ from .research_config import (MARKET_RECOGNITION_EXPERIMENT, PRODUCTION_SCAN_PAT
 from .research_snapshot import SNAPSHOT_DATE, SNAPSHOT_ID, default_snapshot_root
 from .runtime_identity import LOADED_SOURCE_IDENTITY
 from .structure_boundary import JOINT_LIFECYCLE_SCHEMA_VERSION
-from .store import (beijing_now_iso, beijing_now_str, connect, create_scan_run, get_scan_run, interrupt_active_scan_runs,
-                    import_legacy_scan_jobs, list_scan_runs, query_scan_results, rank_saved_scan_results,
-                    save_scan_result, scan_result_count, update_scan_run)
+from .store import (beijing_now_iso, beijing_now_str, connect, create_scan_run, get_job, get_scan_run,
+                    interrupt_active_scan_runs, import_legacy_scan_jobs, list_jobs, list_scan_runs,
+                    query_scan_results, rank_saved_scan_results, save_job, save_scan_result,
+                    scan_result_count, update_scan_run)
 from .scan_summary import pattern_thumbnail, representative_patterns, scan_summary
 from . import RULE_VERSION, __version__
 from .data_refresh import refresh_one
@@ -135,18 +136,13 @@ def _stop_scan_executors():
 
 
 def _persist_job(job_id,payload):
-    with connect() as db:
-        db.execute("INSERT INTO jobs(job_id,status,payload,created_at) VALUES(?,?,?,?) "
-                   "ON CONFLICT(job_id) DO UPDATE SET status=excluded.status,payload=excluded.payload",
-                   (job_id,payload.get("status","unknown"),json.dumps(payload,ensure_ascii=False,allow_nan=False),beijing_now_str()))
+    save_job(job_id, payload)
 
 
 def _load_job_payload(job_id):
     if job_id in _jobs:
         return _jobs[job_id]
-    with connect() as db:
-        row=db.execute("SELECT payload FROM jobs WHERE job_id=?",(job_id,)).fetchone()
-    return json.loads(row[0]) if row else None
+    return get_job(job_id)
 
 
 def _bars(code, kind, timeframe):
@@ -488,15 +484,9 @@ def _find_fixed_backtest_artifacts(output_dir):
 
 
 def _recover_fixed_backtests():
-    with connect() as db:
-        rows=db.execute("SELECT job_id,payload FROM jobs WHERE status IN ('queued','running')").fetchall()
+    rows, _ = list_jobs(job_type="fixed_backtest", statuses=("queued", "running"), limit=1000, offset=0)
     for row in rows:
-        try:
-            job=json.loads(row["payload"])
-        except (TypeError,ValueError):
-            continue
-        if job.get("job_type")!="fixed_backtest":
-            continue
+        job = dict(row["payload"])
         job.update(status="interrupted",error="服务重启时任务仍在运行，已保留已完成账户，不自动续跑")
         paths=_find_fixed_backtest_artifacts(job.get("output_dir"))
         if paths:
@@ -956,12 +946,9 @@ def _daily_backtest_worker(job_id, params):
 
 
 def _recover_daily_backtests():
-    with connect() as db:
-        rows=db.execute("SELECT job_id,payload FROM jobs WHERE status IN ('queued','running')").fetchall()
+    rows, _ = list_jobs(job_type="daily_backtest", statuses=("queued", "running"), limit=1000, offset=0)
     for row in rows:
-        try: job=json.loads(row["payload"])
-        except (TypeError,ValueError): continue
-        if job.get("job_type")!="daily_backtest": continue
+        job = dict(row["payload"])
         job.update(status="interrupted",error="服务重启时任务仍在运行；已保留任务记录，需重新运行")
         _daily_backtest_jobs[row["job_id"]]=job
         _persist_job(row["job_id"],job)
@@ -1045,16 +1032,10 @@ def start_daily_backtest(params: dict):
 @app.get("/api/v1/backtests")
 def list_daily_backtests(page: int = 1):
     if page<1: raise HTTPException(400,"page must be a positive integer")
-    with connect() as db:
-        rows=db.execute("SELECT job_id,payload,created_at FROM jobs WHERE json_valid(payload) "
-                        "AND json_extract(payload,'$.job_type')='daily_backtest' "
-                        "ORDER BY created_at DESC,job_id DESC LIMIT 50 OFFSET ?",((page-1)*50,)).fetchall()
-        total=db.execute("SELECT COUNT(*) FROM jobs WHERE json_valid(payload) "
-                         "AND json_extract(payload,'$.job_type')='daily_backtest'").fetchone()[0]
+    rows, total = list_jobs(job_type="daily_backtest", limit=50, offset=(page - 1) * 50)
     items=[]
     for row in rows:
-        try: job=json.loads(row["payload"])
-        except (TypeError,ValueError): continue
+        job = row["payload"]
         item={key:job.get(key) for key in ("job_id","status","progress","completed","total","params",
                                              "created_at","universe","summary","error","strategy_version",
                                              "recognizer_version","engine_version","source_rule_version",
@@ -1124,17 +1105,10 @@ def start_fixed_backtest(_params: dict):
 def list_fixed_backtests(page: int = 1):
     if page < 1:
         raise HTTPException(400,"page must be a positive integer")
-    with connect() as db:
-        rows=db.execute("SELECT job_id,payload FROM jobs WHERE json_valid(payload) "
-                         "AND json_extract(payload,'$.job_type')='fixed_backtest' "
-                         "ORDER BY created_at DESC,job_id DESC LIMIT 50 OFFSET ?",
-                         ((page-1)*50,)).fetchall()
-        total=db.execute("SELECT COUNT(*) FROM jobs WHERE json_valid(payload) "
-                         "AND json_extract(payload,'$.job_type')='fixed_backtest'").fetchone()[0]
+    rows, total = list_jobs(job_type="fixed_backtest", limit=50, offset=(page - 1) * 50)
     items=[]
     for row in rows:
-        try: job=json.loads(row["payload"])
-        except (TypeError,ValueError): continue
+        job = row["payload"]
         item={key:job.get(key) for key in ("job_id","status","progress","completed","total",
                                             "params","created_at","error","summary",
                                             "strategy_version","development_cutoff","failures")}

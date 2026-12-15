@@ -28,7 +28,17 @@ class InstrumentFile:
 
 def instruments_registry_path(root: str | Path) -> Path:
     """Resolve the instrument registry path from CAISEN_INSTRUMENTS or repo config."""
-    return Path(os.environ.get("CAISEN_INSTRUMENTS", str(Path(root) / "config" / "instruments.json")))
+    explicit = os.environ.get("CAISEN_INSTRUMENTS")
+    if explicit:
+        return Path(explicit)
+    root_path = Path(root)
+    direct = root_path / "config" / "instruments.json"
+    if direct.exists():
+        return direct
+    snapshot_nested = root_path / "caisen-system" / "config" / "instruments.json"
+    if snapshot_nested.exists():
+        return snapshot_nested
+    return direct
 
 
 _instruments_registry_path = instruments_registry_path

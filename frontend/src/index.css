@@ -1,0 +1,40 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    color-scheme: light;
+  }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+      "Microsoft YaHei", "Segoe UI", sans-serif;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.shape-thumbnail-price {
+  fill: none;
+  stroke: #334e58;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.shape-thumbnail-boundary {
+  fill: none;
+  stroke: #176b87;
+  stroke-width: 1.4;
+  stroke-dasharray: 3 2;
+}
+
+.shape-thumbnail-anchor {
+  fill: #b47518;
+  stroke: #ffffff;
+  stroke-width: 0.8;
+}
+
+.shape-thumbnail-event {
+  fill: #d84a4a;
+  stroke: #ffffff;
+  stroke-width: 0.9;
+}

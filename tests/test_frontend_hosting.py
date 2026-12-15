@@ -44,15 +44,15 @@ def _get_app_sync(asgi_app: Any, path: str) -> tuple[int, str]:
     return asyncio.run(_run())
 
 
-def test_home_falls_back_to_legacy_static_when_frontend_dist_absent(
+def test_home_returns_503_when_frontend_dist_absent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app_module = importlib.import_module("caisen.api.app")
     monkeypatch.setattr(app_module, "FRONTEND_DIST", tmp_path / "missing-dist")
     application = app_module.create_app()
     status, body = _get_app_sync(application, "/")
-    assert status == 200
-    assert "/static/app.css" in body
+    assert status == 503
+    assert "Frontend build not found" in body
 
 
 def test_home_serves_built_react_app_when_frontend_dist_present(

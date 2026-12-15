@@ -143,4 +143,6 @@ ignore = [
     "tests/test_workbench.py",
 ]
 # Add newly refactored deep modules here as they are introduced in subsequent slices.
-strict = []
+strict = [
+    "caisen/pattern_engine/primitives.py",
+]

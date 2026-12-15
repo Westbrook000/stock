@@ -57,11 +57,15 @@ def verify_snapshot(root: str | Path) -> dict[str, str]:
         raise ValueError(f"unexpected research snapshot: {manifest_path}")
     universe = json.loads((resolved / UNIVERSE).read_text(encoding="utf-8"))
     expected = _universe_files(universe)
+    allowed_file_sets = (
+        expected | {UNIVERSE, REGISTRY.as_posix()},
+        expected | {UNIVERSE, f"caisen-system/{REGISTRY.as_posix()}"},
+    )
     if (
         len(universe["stocks"]) != 800
         or len(universe["etfs"]) != 200
         or len(expected) != 1000
-        or set(manifest["files"]) != expected | {UNIVERSE, REGISTRY.as_posix()}
+        or set(manifest["files"]) not in allowed_file_sets
     ):
         raise ValueError(f"incomplete research snapshot: {manifest_path}")
     for name, digest in manifest["files"].items():

@@ -183,3 +183,41 @@ def test_refresh_updates_parquet_cache_on_success_and_preserves_old_on_failure(t
     assert refreshed.first_date == "2026-02-02"
     assert refreshed.data_version != initial.data_version
     assert pq.read_table(parquet_path).num_rows == 5
+
+
+def test_verify_snapshot_accepts_caisen_system_registry_path(tmp_path: Path) -> None:
+    import hashlib
+    import json
+
+    from caisen.market_data.snapshot import SNAPSHOT_DATE, SNAPSHOT_ID, verify_snapshot
+
+    stocks = [f"{i:06d}" for i in range(800)]
+    etfs = [f"{500000 + i:06d}" for i in range(200)]
+    universe = {"id": SNAPSHOT_ID, "date": SNAPSHOT_DATE, "stocks": stocks, "etfs": etfs}
+    universe_path = tmp_path / "universe.json"
+    universe_path.write_text(json.dumps(universe), encoding="utf-8")
+
+    registry_rel = "caisen-system/config/instruments.json"
+    registry_path = tmp_path / registry_rel
+    registry_path.parent.mkdir(parents=True, exist_ok=True)
+    registry_path.write_text("{}", encoding="utf-8")
+
+    files: dict[str, str] = {
+        "universe.json": hashlib.sha256(universe_path.read_bytes()).hexdigest(),
+        registry_rel: hashlib.sha256(registry_path.read_bytes()).hexdigest(),
+    }
+    for folder, codes in (("stocks", stocks), ("etfs", etfs)):
+        data_dir = tmp_path / "data" / folder
+        data_dir.mkdir(parents=True, exist_ok=True)
+        for code in codes:
+            rel = f"data/{folder}/{code}.csv"
+            p = tmp_path / rel
+            p.write_text("date,open,high,low,close,volume\n", encoding="utf-8")
+            files[rel] = hashlib.sha256(p.read_bytes()).hexdigest()
+
+    manifest = {"id": SNAPSHOT_ID, "date_to": SNAPSHOT_DATE, "files": files}
+    (tmp_path / "snapshot-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    result = verify_snapshot(tmp_path)
+    assert result["id"] == SNAPSHOT_ID
+    assert result["date_to"] == SNAPSHOT_DATE

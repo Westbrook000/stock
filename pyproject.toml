@@ -1,0 +1,58 @@
+[project]
+name = "caisen"
+version = "0.1.0"
+description = "Caisen volume-price pattern recognition and daily backtest research workbench"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+    "fastapi>=0.100",
+    "uvicorn[standard]>=0.23",
+    "pandas>=1.5",
+    "numpy>=1.23",
+    "backtrader>=1.9.78",
+    "akshare>=1.18,<2",
+    "exchange-calendars==4.5.6",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.4,<9",
+    "ruff>=0.9",
+    "pyright>=1.1.390",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+target-version = "py39"
+line-length = 120
+extend-exclude = [
+    ".venv",
+    ".worktrees",
+    "caisen/static",
+    "docs",
+    "reports",
+    "research",
+    "third_party",
+]
+
+[tool.ruff.lint]
+# Baseline rules that catch syntax, undefined-name, and import bugs without
+# churn on legacy monoliths; tighten per newly refactored deep module.
+select = ["E4", "E7", "E9", "F"]
+
+[tool.pyright]
+pythonVersion = "3.9"
+include = ["caisen", "tests"]
+exclude = [
+    "**/__pycache__",
+    ".venv",
+    ".worktrees",
+    "caisen/v16_baseline",
+]
+typeCheckingMode = "basic"
+reportMissingImports = "warning"
+reportMissingModuleSource = "none"
+# Add newly refactored deep modules here as they are introduced in subsequent slices.
+strict = []

@@ -10,6 +10,37 @@ if [ -z "${PYTHON_BIN:-}" ]; then
     fi
 fi
 
+resolve_tool() {
+    tool_name="$1"
+    if [ -x ".venv/bin/$tool_name" ]; then
+        printf '%s\n' ".venv/bin/$tool_name"
+        return 0
+    fi
+    if command -v "$tool_name" >/dev/null 2>&1; then
+        command -v "$tool_name"
+        return 0
+    fi
+    return 1
+}
+
+if RUFF_BIN="$(resolve_tool ruff)"; then
+    "$RUFF_BIN" check caisen tests
+elif [ "${CAISEN_REQUIRE_TOOLCHAIN:-0}" = "1" ]; then
+    echo "ERROR: ruff is required but not installed (run 'uv sync')." >&2
+    exit 1
+else
+    echo "WARN: ruff not found; skipping lint check (run 'uv sync' to enable)." >&2
+fi
+
+if PYRIGHT_BIN="$(resolve_tool pyright)"; then
+    "$PYRIGHT_BIN"
+elif [ "${CAISEN_REQUIRE_TOOLCHAIN:-0}" = "1" ]; then
+    echo "ERROR: pyright is required but not installed (run 'uv sync')." >&2
+    exit 1
+else
+    echo "WARN: pyright not found; skipping type check (run 'uv sync' to enable)." >&2
+fi
+
 # pytest uses a nonzero exit code for test, collection, and infrastructure failures.
 "$PYTHON_BIN" -m pytest "$@"
 for js_file in caisen/static/*.js; do

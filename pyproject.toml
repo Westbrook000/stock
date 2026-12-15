@@ -40,7 +40,6 @@ extend-exclude = [
     "research",
     "third_party",
     # Legacy files grandfathered until refactored by subsequent slices:
-    "caisen/api.py",
     "caisen/daily_incremental.py",
     "caisen/daily_research.py",
     "caisen/fixed_backtest.py",
@@ -90,7 +89,6 @@ reportMissingImports = "warning"
 reportMissingModuleSource = "none"
 # Legacy files grandfathered until refactored by subsequent slices; all new modules are checked.
 ignore = [
-    "caisen/api.py",
     "caisen/daily_incremental.py",
     "caisen/daily_research.py",
     "caisen/data_refresh.py",
@@ -148,6 +146,7 @@ ignore = [
 ]
 # Add newly refactored deep modules here as they are introduced in subsequent slices.
 strict = [
+    "caisen/api",
     "caisen/market_data",
     "caisen/pattern_engine/primitives.py",
     "caisen/storage",

@@ -36,7 +36,7 @@ def test_retired_routes_and_cutoff_interfaces_are_absent():
 
 
 def test_product_only_exposes_scan_and_detail_and_no_calibration_modules():
-    root=Path(__file__).parents[1]
+    root=Path(__file__).parents[2]
     html=(root/'caisen/static/index.html').read_text()
     for fragment in ('data-panel="review"','data-panel="replay"','id="asof"','id="scanKind"','id="scanPatternOptions"'):
         assert fragment not in html

@@ -402,10 +402,6 @@ class _FixedRiskRewardStrategy(bt.Strategy):
                 self.position_meta["target_overshot"] = False
                 return
         if self.position.size:
-            for signal in self.by_entry.get(today, []):
-                self.rejections.append({"signal_date": signal["signal_date"], "entry_date": today,
-                                        "pattern_ids": signal.get("pattern_ids", []),
-                                        "reason": "position_already_open"})
             return
         if self.pending:
             return

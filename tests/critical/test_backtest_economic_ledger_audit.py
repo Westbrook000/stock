@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 
-ARCHIVE_RUNNER = (Path(__file__).resolve().parents[1] / "research" / "experiments"
+ARCHIVE_RUNNER = (Path(__file__).resolve().parents[2] / "research" / "experiments"
                   / "structure_boundary_losses_20261112" / "audit_backtest_economic_ledger.py")
 pytestmark = pytest.mark.skipif(not ARCHIVE_RUNNER.is_file(), reason="local archival research runner is unavailable")
 if ARCHIVE_RUNNER.is_file():

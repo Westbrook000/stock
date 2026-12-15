@@ -109,3 +109,25 @@ def test_main_shape_reference_survives_but_exit_basis_is_actual_fill():
 
 def test_invalid_reference_price_cannot_buy():
     assert build_trade_plan(pattern(),0)['decision']=='WAIT'
+
+
+def test_main_selection_matches_primary_instance_id_when_pattern_id_index_advances():
+    bars = pd.DataFrame({'date':['2025-01-09','2025-01-10'],
+                         'close':[9.8,10.0], 'high':[10.0,10.1], 'low':[9.7,9.9]})
+    candidate = pattern(
+        pattern_id='600235:pure_neckline_bottom:992-1184:1209',
+        pattern_type='pure_neckline_bottom',
+        evidence=[
+            dict(code='targets', value=dict(available=True, prices=[13.0])),
+            dict(code='main_structure', value=dict(role='main', signal_eligible=True)),
+            dict(code='main_selection', value=dict(
+                selected=True,
+                primary_pattern_id='600235:pure_neckline_bottom:992-1184:1208',
+                primary_instance_id='inst-600235-main',
+            )),
+            dict(code='joint_lifecycle', value=dict(instance_id='inst-600235-main')),
+        ],
+    )
+    plan = build_trade_plan(candidate, 10.0, bars=bars)
+    assert 'main_structure_not_selected_primary' not in plan['reason_codes']
+    assert plan['decision'] == 'CONSIDER_BUY'

@@ -134,7 +134,8 @@ def current_pattern_snapshot(patterns):
         anchor_indices = [value for key, value in pattern.key_points.items()
                           if key.startswith("pivot_") and key.endswith("_index") and isinstance(value, int)]
         anchor = max(anchor_indices, default=-1)
-        rank = (anchor, pattern.formed_at, pattern.pattern_id)
+        rank = (pattern.confirmation_date or pattern.formed_at or "",
+                pattern.state != "forming", anchor, pattern.formed_at, pattern.pattern_id)
         current = latest.get(pattern.pattern_type)
         if current is None or rank > current[0]:
             latest[pattern.pattern_type] = (rank, pattern)

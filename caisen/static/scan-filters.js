@@ -3,7 +3,7 @@
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.CaisenScanFilters = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
-  const TERMINAL_STATES = new Set(['invalidated', 'target_reached', 'followthrough_confirmed']);
+  const TERMINAL_STATES = new Set(['expired', 'invalidated', 'target_reached', 'followthrough_confirmed']);
 
   function filterScanRows(rows, filters = {}) {
     const { action = '', patternType = '' } = filters;

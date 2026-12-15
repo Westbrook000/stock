@@ -80,12 +80,12 @@ _Avoid_: prior trend, generic rally, zig-zag pole
 A tight downward-sloping parallel envelope (`5–20` daily sessions) following a **Flagpole** under **Body-Strict Coverage** and a `0.5 ATR` **Wick Piercing Cap**, bounded to `12%–50%` retracement and at most `35%` vertical channel width relative to the **Flagpole**.
 _Avoid_: flag box, 5-pivot flag
 
-**Prior Rally**:
+**Prior Rally** *(Legacy / Merged into **Flagpole** per ADR 0005)*:
 A medium-short (`10–60` daily sessions) upward thrust preceding a **Converging Triangle Top**, quantified by close-based Kaufman Efficiency Ratio and ATR-adaptive gain without an absolute high-zone position gate.
 _Avoid_: flagpole, bottom bounce
 
-**Converging Triangle Top**:
-A bi-directional converging wedge (`triangle_top`) formed after a **Prior Rally** over `10–60` sessions; an upward **Buffered Breakout** confirms a bullish continuation buy signal, whereas a downward breakdown invalidates the candidate without issuing buy or risk alerts.
+**Converging Triangle Top** *(Legacy / Merged into `bull_flag` per ADR 0005)*:
+A bi-directional converging wedge (`triangle_top`) formerly detected after a **Prior Rally** over `10–60` sessions; in the default `unified_bull_flag_market` experiment, upward-confirmed converging bullish continuations are unified into `bull_flag` and `triangle_top` is retired from market scan options.
 _Avoid_: bull_pennant, bearish-only triangle top
 
 **Prior-High Confirmation**:

@@ -121,6 +121,20 @@ class PatternTests(unittest.TestCase):
         self.assertEqual([pattern.pattern_id for pattern in snapshot], ["new"])
         self.assertEqual(snapshot[0].state, "invalidated")
 
+    def test_current_snapshot_prefers_confirmed_signal_over_newer_pivot_forming_candidate(self):
+        forming = Pattern("000514:support_spring:7586:low-7761:low-7771:low:forming",
+                          "000514", "stock", "1d", "support_spring", "bullish", "forming",
+                          "2025-07-01", 10, key_points={"pivot_1_index": 7771})
+        confirmed = Pattern("000514:support_spring:7586:low-7761:low",
+                            "000514", "stock", "1d", "support_spring", "bullish", "confirmed",
+                            "2025-07-01", 10, confirmation_date="2026-06-01",
+                            key_points={"pivot_1_index": 7761})
+
+        snapshot = current_pattern_snapshot([forming, confirmed])
+
+        self.assertEqual([pattern.pattern_id for pattern in snapshot], [confirmed.pattern_id])
+        self.assertEqual(snapshot[0].state, "confirmed")
+
     def test_first_measured_target_marks_terminal_state_without_erasing_shape(self):
         frame = mature_swing_frame([12, 8, 11, 8.2, 12.5])
         initial = detect_patterns(frame, code="fixture", kind="stock", timeframe="1d")

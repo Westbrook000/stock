@@ -70,7 +70,7 @@ node --check caisen/static/app.js
 基准快照 `caisen-full1000-20261207-v1` 固定成员、行情、最小价格变动信息和截止日。快照放在仓库外的 `caisen-backtest-snapshots/` 下，清单校验失败会中止回测。运行清单记录快照版本和清单 SHA-256。
 
 ```sh
-# 在 caisen-system 目录查看当前 CLI 参数
+# 在仓库根目录查看当前 CLI 参数
 python3 scripts/run_daily_research.py --help
 # 运行固定样本，输出到新目录
 python3 scripts/run_daily_research.py --output reports/daily-research/new-frozen-run

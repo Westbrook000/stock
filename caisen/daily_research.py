@@ -890,11 +890,10 @@ def _summarize(accounts, trades, capital, ending, curve):
         "no_data_account_count": sum(account.get("status") in ("no_data", "no_bars_before_cutoff") for account in accounts),
         "signal_count": sum(int(account.get("signal_count", 0)) for account in accounts),
         "distinct_traded_patterns": len(distinct_patterns),
-        "multi_tag_trade_count": sum(len(set(trade.get("pattern_types", []))) > 1 for trade in trades),
         "starting_capital": capital,
         "ending_equity": ending,
         "net_pnl": ending - capital,
-        "note": "Overall trade totals count each executed trade once; shape groups may include a multi-tag trade under each matching shape.",
+        "note": "Overall trade totals count each executed trade once under independent per-pattern execution.",
     }
     return {"summary": summary, "groups": groups, "trades": trades, "daily_equity": curve}
 

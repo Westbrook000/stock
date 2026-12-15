@@ -63,8 +63,14 @@ def build_trade_plan(pattern, entry_price, cash=100000, lot_size=100, bars=None,
     if main:
         if main.get('role') != 'main' or main.get('signal_eligible') is not True:
             reasons.append('main_structure_not_signal_eligible')
-        if (selection.get('selected') is not True
-                or selection.get('primary_pattern_id') != p.get('pattern_id')):
+        instance_id = (evidence.get('joint_lifecycle') or evidence.get('lifecycle') or {}).get('instance_id')
+        primary_instance_id = selection.get('primary_instance_id')
+        same_primary = (
+            primary_instance_id == instance_id
+            if primary_instance_id and instance_id
+            else selection.get('primary_pattern_id') == p.get('pattern_id')
+        )
+        if selection.get('selected') is not True or not same_primary:
             reasons.append('main_structure_not_selected_primary')
 
     confirmation_date = p.get('confirmation_date')

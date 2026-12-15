@@ -90,7 +90,8 @@ from .backtest.research_runner import (
     worker_progress_callback as _worker_progress_callback,
     write_signal_cache as _write_signal_cache_impl,
 )
-from .market import discover_instruments
+from .market import TICK_RULE_VERSION, discover_instruments
+from .runtime_identity import LOADED_SOURCE_IDENTITY, capture_source_identity
 
 
 def create_universe(instruments, path, seed=UNIVERSE_SEED, sampled_on=UNIVERSE_DATE):

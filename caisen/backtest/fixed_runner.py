@@ -11,6 +11,7 @@ import pandas as pd
 
 from ..market import default_china_calendar
 from ..migration import migration_status
+from ..pattern_engine.contracts import resolve_legacy_hook
 from ..patterns import PATTERN_LABELS
 from .adapter import (
     LOT_SIZE,
@@ -455,7 +456,7 @@ def run_strategy_experiment(
     from ..research_config import recognition_experiment
 
     with recognition_experiment(spec):
-        signals = _prefix_signals(
+        signals = resolve_legacy_hook("caisen.fixed_backtest", "_prefix_signals", _prefix_signals)(
             frame, "1d", str(code), str(kind), trade_start=None, strategy_version=STRATEGY_VERSION
         )
     gate_decisions: list[dict[str, Any]] = []
@@ -475,9 +476,11 @@ def run_strategy_experiment(
             for signal in signals
             if signal.get("entry_date") is not None and window["start"] <= str(signal["entry_date"]) <= window["end"]
         ]
-        simulation = simulate_fixed_trades(
-            period_bars, period_signals, cash=cash, lot_size=lot_size, adapter=exec_adapter
-        )
+        sim_fn = resolve_legacy_hook("caisen.fixed_backtest", "simulate_fixed_trades", simulate_fixed_trades)
+        if sim_fn is simulate_fixed_trades:
+            simulation = sim_fn(period_bars, period_signals, cash=cash, lot_size=lot_size, adapter=exec_adapter)
+        else:
+            simulation = sim_fn(period_bars, period_signals, cash=cash, lot_size=lot_size)
         metrics = calculate_metrics(
             simulation["trades"], cash, simulation["ending_equity"], simulation["daily_equity"]
         )
@@ -567,7 +570,11 @@ def run_fixed_backtest(
     exec_adapter = adapter or BacktraderExecutionAdapter()
     daily = bars.copy().reset_index(drop=True)
     if daily.empty:
-        sim = simulate_fixed_trades(daily, [], cash=cash, adapter=exec_adapter)
+        sim_fn = resolve_legacy_hook("caisen.fixed_backtest", "simulate_fixed_trades", simulate_fixed_trades)
+        if sim_fn is simulate_fixed_trades:
+            sim = sim_fn(daily, [], cash=cash, adapter=exec_adapter)
+        else:
+            sim = sim_fn(daily, [], cash=cash)
         result = _result_payload(sim, code, kind, timeframe, cash, [], None, strategy_version)
         result.update(
             {
@@ -591,13 +598,15 @@ def run_fixed_backtest(
     from ..research_config import current_recognition_experiment
 
     if getattr(current_recognition_experiment(), "flag_stop_reentry", False):
-        reentry_sim = simulate_flag_reentry_history(
+        reentry_sim = resolve_legacy_hook(
+            "caisen.fixed_backtest", "simulate_flag_reentry_history", simulate_flag_reentry_history
+        )(
             daily, code, kind, cash=cash, trade_start=trade_start, split_date=split_date, adapter=exec_adapter
         )
         signals = reentry_sim["signals"]
         sim_payload: Mapping[str, Any] = reentry_sim
     else:
-        signals = _prefix_signals(
+        signals = resolve_legacy_hook("caisen.fixed_backtest", "_prefix_signals", _prefix_signals)(
             daily,
             timeframe,
             code,
@@ -610,7 +619,11 @@ def run_fixed_backtest(
             signal["split"] = (
                 "development" if split_date is None or signal["signal_date"] < split_date else "historical_holdout_exposed"
             )
-        sim_payload = simulate_fixed_trades(evaluation_daily, signals, cash=cash, adapter=exec_adapter)
+        sim_fn = resolve_legacy_hook("caisen.fixed_backtest", "simulate_fixed_trades", simulate_fixed_trades)
+        if sim_fn is simulate_fixed_trades:
+            sim_payload = sim_fn(evaluation_daily, signals, cash=cash, adapter=exec_adapter)
+        else:
+            sim_payload = sim_fn(evaluation_daily, signals, cash=cash)
     result = _result_payload(sim_payload, code, kind, timeframe, cash, signals, split_date, strategy_version)
     result["data_start"] = data_start
     result["trade_start"] = _iso(trade_start) if trade_start else data_start

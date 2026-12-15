@@ -31,6 +31,7 @@ from ..daily_incremental import BOUNDARY_FIRST_ENGINE_VERSION
 from ..daily_incremental import ENGINE_VERSION as DAILY_ENGINE_VERSION
 from ..main_bottoms import MAIN_RULES
 from ..market import ALIASES, TICK_RULE_VERSION, TICK_SIZE_SOURCE_URLS, discover_instruments, resolve_instrument_tick
+from ..pattern_engine.contracts import resolve_legacy_hook
 from ..runtime_identity import LOADED_SOURCE_IDENTITY, capture_source_identity
 from .adapter import LOT_SIZE, ExecutionAdapter, iso_date
 from .backtrader_adapter import BacktraderExecutionAdapter
@@ -347,6 +348,11 @@ def validated_benchmark_config(
             candidate_event_signature = benchmark.get("candidate_event_signature_sha256")
             selected_ledger_signature = selected_run.get("ledger_signature_sha256")
             selected_event_signature = selected_run.get("event_signature_sha256")
+            rss_cap = resolve_legacy_hook(
+                "caisen.daily_research",
+                "BENCHMARK_PROCESS_TREE_RSS_CAP",
+                BENCHMARK_PROCESS_TREE_RSS_CAP,
+            )
             if (
                 benchmark.get("status") != "complete"
                 or benchmark.get("parity_passed") is not True
@@ -386,8 +392,8 @@ def validated_benchmark_config(
                 or selected_run.get("account_count") != 36
                 or selected_run.get("memory_status") != "pass"
                 or selected_peak <= 0
-                or selected_peak > BENCHMARK_PROCESS_TREE_RSS_CAP
-                or benchmark.get("process_tree_memory_cap_bytes") != BENCHMARK_PROCESS_TREE_RSS_CAP
+                or selected_peak > rss_cap
+                or benchmark.get("process_tree_memory_cap_bytes") != rss_cap
             ):
                 continue
             return {
@@ -897,7 +903,10 @@ def prepare_account(
         progress_callback({"phase": "recognition", "bars_completed": 0, "bars_total": len(bars)})
     recognized = time.perf_counter()
     if getattr(recognition_config, "flag_stop_reentry", False):
-        replay = simulate_flag_reentry_history(
+        reentry_fn = resolve_legacy_hook(
+            "caisen.fixed_backtest", "simulate_flag_reentry_history", simulate_flag_reentry_history
+        )
+        replay = reentry_fn(
             bars,
             instrument.code,
             instrument.kind,
@@ -1088,7 +1097,10 @@ def account_from_prepared(
         replay = prepared.get("causal_replay")
         if replay is None:
             replay_started = time.perf_counter()
-            replay = simulate_fixed_trades(
+            sim_fn = resolve_legacy_hook(
+                "caisen.daily_research", "simulate_fixed_trades", simulate_fixed_trades
+            )
+            replay = sim_fn(
                 prepared["bars"],
                 prepared["signals"],
                 cash=STARTING_CASH,
@@ -1362,7 +1374,14 @@ def run_daily_research(
         universe_path = resolved_root / UNIVERSE
     else:
         resolved_root = Path(root) if root else _REPO_ROOT
-    release_started = time.perf_counter()
+    time_mod = resolve_legacy_hook("caisen.daily_research", "time", time)
+    loaded_identity = resolve_legacy_hook(
+        "caisen.daily_research", "LOADED_SOURCE_IDENTITY", LOADED_SOURCE_IDENTITY
+    )
+    capture_identity_fn = resolve_legacy_hook(
+        "caisen.daily_research", "capture_source_identity", capture_source_identity
+    )
+    release_started = time_mod.perf_counter()
     universe = load_universe(universe_path, allow_test=allow_test_universe)
     today_date = client_date()
     resolved_date_to = (
@@ -1402,7 +1421,7 @@ def run_daily_research(
     selected_engine_version = BOUNDARY_FIRST_ENGINE_VERSION if resolved_recognizer == "boundary_first" else ENGINE_VERSION
     metadata: dict[str, Any] = {
         "run_id": run_id,
-        "source_identity": dict(LOADED_SOURCE_IDENTITY),
+        "source_identity": dict(loaded_identity),
         "strategy_version": strategy_version,
         "recognizer_version": RECOGNIZER_VERSION,
         "engine_version": selected_engine_version,
@@ -1469,7 +1488,7 @@ def run_daily_research(
         "active_symbols": [],
     }
     atomic_write_fn(progress_path, json.dumps(progress_state, ensure_ascii=False, indent=2))
-    started = time.perf_counter()
+    started = time_mod.perf_counter()
     last_progress_write = time.monotonic()
     account_summaries: list[dict[str, Any]] = []
     trades: list[dict[str, Any]] = []
@@ -1665,22 +1684,40 @@ def run_daily_research(
                             include_pattern_history,
                         )
                     else:
-                        future = executor.submit(
-                            prepare_account,
-                            instrument,
-                            resolved_root,
-                            resolved_date_to,
-                            trade_start,
-                            callback,
-                            resolved_recognizer,
-                            signal_cache_dir,
-                            recognition_config,
-                            require_signal_cache,
-                            include_pattern_history,
-                            load_bars_fn=load_bars_fn,
-                            atomic_write_fn=atomic_write_fn,
-                            adapter=adapter,
+                        prepare_fn = resolve_legacy_hook(
+                            "caisen.daily_research", "_prepare_account", prepare_account
                         )
+                        if prepare_fn is prepare_account:
+                            future = executor.submit(
+                                prepare_account,
+                                instrument,
+                                resolved_root,
+                                resolved_date_to,
+                                trade_start,
+                                callback,
+                                resolved_recognizer,
+                                signal_cache_dir,
+                                recognition_config,
+                                require_signal_cache,
+                                include_pattern_history,
+                                load_bars_fn=load_bars_fn,
+                                atomic_write_fn=atomic_write_fn,
+                                adapter=adapter,
+                            )
+                        else:
+                            future = executor.submit(
+                                prepare_fn,
+                                instrument,
+                                resolved_root,
+                                resolved_date_to,
+                                trade_start,
+                                callback,
+                                resolved_recognizer,
+                                signal_cache_dir,
+                                recognition_config,
+                                require_signal_cache,
+                                include_pattern_history,
+                            )
                     futures[future] = (kind_val, code_val)
             if not futures:
                 continue
@@ -1773,11 +1810,11 @@ def run_daily_research(
         "progress_path": str(progress_path.resolve()),
         "account_directory": str(account_dir.resolve()),
     }
-    write_started = time.perf_counter()
+    write_started = time_mod.perf_counter()
     atomic_write_fn(html_path, report_html(report))
-    report["timings"]["write_seconds"] = time.perf_counter() - write_started
+    report["timings"]["write_seconds"] = time_mod.perf_counter() - write_started
     atomic_write_fn(json_path, json.dumps(report, ensure_ascii=False, indent=2, default=json_default))
-    release_wall_seconds = time.perf_counter() - release_started
+    release_wall_seconds = time_mod.perf_counter() - release_started
     successful_accounts = report["summary"]["successful_account_count"]
     release_evidence = {
         "schema_version": 1,
@@ -1792,7 +1829,7 @@ def run_daily_research(
         },
         "wall_seconds": release_wall_seconds,
         "source_unchanged": (
-            LOADED_SOURCE_IDENTITY["commit"] is not None and capture_source_identity() == LOADED_SOURCE_IDENTITY
+            loaded_identity["commit"] is not None and capture_identity_fn() == loaded_identity
         ),
     }
     manifest.update(
@@ -1810,7 +1847,7 @@ def run_daily_research(
         stage="report_written",
         completed=completed,
         total=total,
-        elapsed_seconds=time.perf_counter() - started,
+        elapsed_seconds=time_mod.perf_counter() - started,
         report_path=str(json_path.resolve()),
         active_symbols=[],
     )

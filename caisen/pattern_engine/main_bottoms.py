@@ -277,7 +277,9 @@ def _internal_rebound_coverage(high_values, atr_values, line, segments, tick_siz
                                 np.where(np.isfinite(atr_values), tolerance_atr * atr_values, 0.0))
     reports = []
     for start, end in segments:
-        report = _neckline_formation_coverage(
+        report = resolve_legacy_hook(
+            "caisen.main_bottoms", "_neckline_formation_coverage", _neckline_formation_coverage
+        )(
             high_values, atr_values, line, start, end, tick_size,
             cache=cache, tolerances=tolerances)
         reports.append(report)
@@ -1319,7 +1321,8 @@ def _structure_candidates(pivots, timeframe, atr_values=None, tick_size=0.01,
                 seg = seg[np.isfinite(seg)]
                 if len(seg) and float(np.min(seg)) < head_price - head_tol:
                     continue
-            if not _ihs_right_shoulder_intact(
+            if not resolve_legacy_hook(
+                    "caisen.main_bottoms", "_ihs_right_shoulder_intact", _ihs_right_shoulder_intact)(
                     head, right, shoulder_lows, atr_values, tick_size,
                     low_pivot_indexes=shoulder_low_idx_arg):
                 continue
@@ -1518,14 +1521,16 @@ def _make_main_pattern(bars, code, kind, timeframe, family, sequence, pivots,
         if (min(left_leg, right_leg) <= 0
                 or max(left_leg, right_leg) / min(left_leg, right_leg) > maximum_leg_ratio):
             return None
-        if not _ihs_shoulders_have_depth(low_pivots[0], head, low_pivots[-1],
-                                         atr_values, tick_size):
+        if not resolve_legacy_hook(
+                "caisen.main_bottoms", "_ihs_shoulders_have_depth", _ihs_shoulders_have_depth)(
+                low_pivots[0], head, low_pivots[-1], atr_values, tick_size):
             return None
         if not _ihs_valley_intact(low_pivots[0], head, low_pivots[-1],
                                   pivots, atr_values, tick_size, low_values=low_values):
             return None
-        if not _ihs_right_shoulder_intact(head, low_pivots[-1], pivots,
-                                          atr_values, tick_size):
+        if not resolve_legacy_hook(
+                "caisen.main_bottoms", "_ihs_right_shoulder_intact", _ihs_right_shoulder_intact)(
+                head, low_pivots[-1], pivots, atr_values, tick_size):
             return None
     minimum_test_count = _minimum_neckline_test_count()
     neckline_diagnostics = {}
@@ -1824,7 +1829,9 @@ def _make_main_pattern(bars, code, kind, timeframe, family, sequence, pivots,
             continue
         formation_end = max(structure_known_at, candidate["frozen_index"])
         formation_start = formation_start_index(geometry_start, candidate["tests"])
-        coverage = _neckline_formation_coverage(high_values, atr_values, candidate["line"],
+        coverage = resolve_legacy_hook(
+            "caisen.main_bottoms", "_neckline_formation_coverage", _neckline_formation_coverage)(
+            high_values, atr_values, candidate["line"],
             formation_start, formation_end, tick_size, cache=frame.attrs.get("neckline_coverage_cache"),
             tolerances=frame.attrs.get("neckline_coverage_tolerances"))
         if not coverage["passed"]:

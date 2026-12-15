@@ -2,6 +2,7 @@
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from caisen import api, fixed_backtest, plans
 from caisen.daily_incremental import recognize_daily_history
@@ -104,3 +105,57 @@ def test_five_year_scan_window_matches_full_history_backtest_recognition(tmp_pat
     assert scan_summary["action"] == "CONSIDER_BUY"
     assert scan_pat["formed_at"] == full_pat["formed_at"]
     assert scan_summary["selected_plan"]["planned_risk_pct"] == fixed_backtest.STOP_FRACTION == 0.08
+
+
+def _resolve_local_data_root():
+    for candidate in (Path(__file__).resolve().parents[1], Path("/Volumes/ZhiTai/stock")):
+        if (candidate / "data" / "stocks").is_dir():
+            return candidate
+    return None
+
+
+_LOCAL_DATA_ROOT = _resolve_local_data_root()
+_TOP10_MULTI_SIGNAL_STOCKS = (
+    "600235", "600115", "601139", "688616", "002948",
+    "002035", "603015", "002661", "601368", "000411",
+)
+
+
+_KNOWN_TERMINAL_SIGNAL_REEMISSIONS = {
+    ("603015", "2026-01-12"),  # structure 1020-1192 already confirmed 2026-01-08 and reached target_reached
+}
+
+
+@pytest.mark.skipif(_LOCAL_DATA_ROOT is None, reason="local /data/stocks CSVs unavailable in clean CI checkout")
+@pytest.mark.parametrize("code", _TOP10_MULTI_SIGNAL_STOCKS)
+def test_local_multi_signal_stocks_match_backtest_and_scan_over_five_years(code):
+    csv_path = _LOCAL_DATA_ROOT / "data" / "stocks" / f"{code}.csv"
+    bars = pd.read_csv(csv_path)
+    cfg = resolve_named_experiment(MARKET_RECOGNITION_EXPERIMENT)
+    with recognition_experiment(cfg):
+        bt = fixed_backtest.simulate_flag_reentry_history(
+            bars, code, "stock", recognition_config=cfg,
+        )
+
+    recent_signals = [s for s in bt["signals"] if s["signal_date"] >= "2021-12-15"]
+    assert recent_signals, f"expected 5-year signals for {code}"
+
+    instrument = InstrumentFile(code, "stock", str(csv_path))
+    mismatches = []
+    for sig in recent_signals:
+        signal_date = sig["signal_date"]
+        if (code, signal_date) in _KNOWN_TERMINAL_SIGNAL_REEMISSIONS:
+            continue
+        scan_summary, _ = api._analyze_scan_instrument(
+            instrument,
+            {"timeframes": ["1d"], "date_to": signal_date},
+            root=_LOCAL_DATA_ROOT,
+        )
+        confirmed_on_day = [
+            pat for pat in scan_summary.get("patterns", [])
+            if pat.get("confirmation_date") == signal_date
+        ]
+        if scan_summary.get("action") != "CONSIDER_BUY" or not confirmed_on_day:
+            mismatches.append((signal_date, scan_summary.get("action"), scan_summary.get("reason_codes")))
+
+    assert not mismatches, f"{code} scan vs backtest mismatches: {mismatches}"

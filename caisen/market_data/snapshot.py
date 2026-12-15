@@ -25,7 +25,7 @@ def default_snapshot_root() -> Path:
     return Path(
         os.environ.get(
             "CAISEN_RESEARCH_SNAPSHOT",
-            str(PROJECT.parents[1] / "caisen-backtest-snapshots" / SNAPSHOT_ID),
+            str(PROJECT.parent / "caisen-backtest-snapshots" / SNAPSHOT_ID),
         )
     )
 

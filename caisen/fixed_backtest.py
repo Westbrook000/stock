@@ -15,6 +15,15 @@ from collections import defaultdict
 import pandas as pd
 import backtrader as bt
 
+from .backtest import (
+    BacktraderExecutionAdapter,
+    calculate_metrics,
+    calculate_trade_quality_metrics,
+    expand_signal_patterns as _expand_signal_patterns,
+    select_measured_target as _select_measured_target,
+    simulate_flag_reentry,
+    simulate_independent_trades,
+)
 from .market import aggregate_weekly, default_china_calendar
 from .patterns import PATTERN_LABELS, _at, flag_structure_exit_buffer
 from .migration import migration_status
@@ -943,6 +952,17 @@ def _assemble_independent_result(eval_dates, trade_curves, trades, rejections, o
 
 def simulate_fixed_trades(bars, signals, cash=STARTING_CASH, lot_size=LOT_SIZE):
     """Submit actual orders to Backtrader's broker as independent fixed-notional trades."""
+    return simulate_independent_trades(
+        bars,
+        signals,
+        adapter=BacktraderExecutionAdapter(),
+        cash=cash,
+        lot_size=lot_size,
+    )
+
+
+def _legacy_simulate_fixed_trades_unused(bars, signals, cash=STARTING_CASH, lot_size=LOT_SIZE):
+    """Submit actual orders to Backtrader's broker as independent fixed-notional trades."""
     if bars is None or getattr(bars, "empty", True):
         return {"trades": [], "rejections": [], "daily_equity": [], "order_events": [], "ending_equity": float(cash)}
     expanded_signals = [item for signal in signals for item in _expand_signal_patterns(signal)]
@@ -1019,6 +1039,25 @@ def simulate_flag_reentry_history(bars, code, kind, *, trade_start=None, recogni
                                   include_pattern_history=False, split_date=None,
                                   progress_callback=None):
     """Replay recognition on each broker close so only completed exits rearm a pole."""
+    return simulate_flag_reentry(
+        bars,
+        code,
+        kind,
+        adapter=BacktraderExecutionAdapter(),
+        trade_start=trade_start,
+        recognizer=recognizer,
+        cash=cash,
+        recognition_config=recognition_config,
+        include_pattern_history=include_pattern_history,
+        split_date=split_date,
+        progress_callback=progress_callback,
+    )
+
+
+def _legacy_simulate_flag_reentry_history_unused(bars, code, kind, *, trade_start=None, recognizer="boundary_first",
+                                                 cash=STARTING_CASH, recognition_config=None,
+                                                 include_pattern_history=False, split_date=None,
+                                                 progress_callback=None):
     from .daily_incremental import _daily_history_replay
     from .research_config import current_recognition_experiment, recognition_experiment
 

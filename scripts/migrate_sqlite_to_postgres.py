@@ -14,7 +14,7 @@ from typing import Any
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import Engine, create_engine, func, select
+from sqlalchemy import Engine, create_engine, func, literal, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -205,7 +205,8 @@ def _copy_patterns(src: sqlite3.Connection, conn: Any, source_counts: dict[str, 
             )
             .on_conflict_do_nothing(index_elements=["pattern_id"])
         )
-        inserted += int(conn.execute(stmt).rowcount or 0)
+        if conn.execute(stmt.returning(literal(1))).first() is not None:
+            inserted += 1
     return inserted
 
 
@@ -231,7 +232,8 @@ def _copy_pattern_snapshots(
             )
             .on_conflict_do_nothing(index_elements=["pattern_id", "data_version"])
         )
-        inserted += int(conn.execute(stmt).rowcount or 0)
+        if conn.execute(stmt.returning(literal(1))).first() is not None:
+            inserted += 1
     return inserted
 
 
@@ -270,7 +272,8 @@ def _copy_lifecycle_events(
                 index_elements=["analysis_batch_id", "instance_id", "event_sequence"]
             )
         )
-        inserted += int(conn.execute(stmt).rowcount or 0)
+        if conn.execute(stmt.returning(literal(1))).first() is not None:
+            inserted += 1
     return inserted
 
 
@@ -300,7 +303,8 @@ def _copy_lifecycle_aliases(
                 index_elements=["analysis_batch_id", "instance_id", "event_sequence", "pattern_id"]
             )
         )
-        inserted += int(conn.execute(stmt).rowcount or 0)
+        if conn.execute(stmt.returning(literal(1))).first() is not None:
+            inserted += 1
     return inserted
 
 
@@ -322,7 +326,8 @@ def _copy_jobs(src: sqlite3.Connection, conn: Any, source_counts: dict[str, int]
             )
             .on_conflict_do_nothing(index_elements=["job_id"])
         )
-        inserted += int(conn.execute(stmt).rowcount or 0)
+        if conn.execute(stmt.returning(literal(1))).first() is not None:
+            inserted += 1
     return inserted
 
 
@@ -343,7 +348,8 @@ def _copy_backtests(src: sqlite3.Connection, conn: Any, source_counts: dict[str,
             )
             .on_conflict_do_nothing(index_elements=["backtest_id"])
         )
-        inserted += int(conn.execute(stmt).rowcount or 0)
+        if conn.execute(stmt.returning(literal(1))).first() is not None:
+            inserted += 1
     return inserted
 
 
@@ -373,7 +379,8 @@ def _copy_scan_runs(src: sqlite3.Connection, conn: Any, source_counts: dict[str,
             )
             .on_conflict_do_nothing(index_elements=["run_id"])
         )
-        inserted += int(conn.execute(stmt).rowcount or 0)
+        if conn.execute(stmt.returning(literal(1))).first() is not None:
+            inserted += 1
     return inserted
 
 
@@ -400,7 +407,8 @@ def _copy_scan_results(src: sqlite3.Connection, conn: Any, source_counts: dict[s
             )
             .on_conflict_do_nothing(index_elements=["run_id", "ordinal"])
         )
-        inserted += int(conn.execute(stmt).rowcount or 0)
+        if conn.execute(stmt.returning(literal(1))).first() is not None:
+            inserted += 1
     return inserted
 
 
@@ -422,7 +430,8 @@ def _copy_migration_runs(
             )
             .on_conflict_do_nothing(index_elements=["migration_id"])
         )
-        inserted += int(conn.execute(stmt).rowcount or 0)
+        if conn.execute(stmt.returning(literal(1))).first() is not None:
+            inserted += 1
     return inserted
 
 

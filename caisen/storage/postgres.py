@@ -18,6 +18,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection
+from sqlalchemy.orm import Session
 
 from .models import (
     BacktestRow,
@@ -304,8 +305,8 @@ class PostgresStorageRepository:
             PatternLifecycleEventRow.instance_id,
             PatternLifecycleEventRow.event_sequence,
         )
-        with self._engine.connect() as conn:
-            rows = conn.execute(stmt).scalars().all()
+        with Session(self._engine) as session:
+            rows = session.scalars(stmt).all()
         result: list[dict[str, Any]] = []
         for row in rows:
             result.append(
@@ -351,8 +352,8 @@ class PostgresStorageRepository:
             PatternLifecycleEventAliasRow.event_sequence,
             PatternLifecycleEventAliasRow.pattern_id,
         )
-        with self._engine.connect() as conn:
-            rows = conn.execute(stmt).scalars().all()
+        with Session(self._engine) as session:
+            rows = session.scalars(stmt).all()
         return [
             {
                 "analysis_batch_id": row.analysis_batch_id,
@@ -428,10 +429,10 @@ class PostgresStorageRepository:
         return data
 
     def get_scan_run(self, run_id: str) -> dict[str, Any] | None:
-        with self._engine.connect() as conn:
-            row = conn.execute(
+        with Session(self._engine) as session:
+            row = session.scalars(
                 select(ScanRunRow).where(ScanRunRow.run_id == run_id)
-            ).scalar_one_or_none()
+            ).one_or_none()
         if row is None:
             return None
         return self._scan_run_to_dict(row, include_versions=True)
@@ -442,20 +443,16 @@ class PostgresStorageRepository:
         limit: int = 50,
         offset: int = 0,
     ) -> tuple[list[dict[str, Any]], int]:
-        with self._engine.connect() as conn:
+        with Session(self._engine) as session:
             total = int(
-                conn.execute(select(func.count()).select_from(ScanRunRow)).scalar_one()
+                session.scalar(select(func.count()).select_from(ScanRunRow)) or 0
             )
-            rows = (
-                conn.execute(
-                    select(ScanRunRow)
-                    .order_by(ScanRunRow.created_at.desc(), ScanRunRow.run_id.desc())
-                    .limit(int(limit))
-                    .offset(int(offset))
-                )
-                .scalars()
-                .all()
-            )
+            rows = session.scalars(
+                select(ScanRunRow)
+                .order_by(ScanRunRow.created_at.desc(), ScanRunRow.run_id.desc())
+                .limit(int(limit))
+                .offset(int(offset))
+            ).all()
         return [self._scan_run_to_dict(row) for row in rows], total
 
     def save_scan_result(
@@ -568,14 +565,14 @@ class PostgresStorageRepository:
         if patterns or periods:
             elem = (
                 func.jsonb_array_elements(ScanResultRow.patterns_json)
-                .table_valued("val")
+                .table_valued("value")
                 .alias("p")
             )
             sub_clauses: list[Any] = []
             if patterns:
-                sub_clauses.append(elem.c.val.op("->>")("pattern_type").in_(patterns))
+                sub_clauses.append(elem.c.value.op("->>")("pattern_type").in_(patterns))
             if periods:
-                sub_clauses.append(elem.c.val.op("->>")("timeframe").in_(periods))
+                sub_clauses.append(elem.c.value.op("->>")("timeframe").in_(periods))
             conditions.append(select(text("1")).select_from(elem).where(and_(*sub_clauses)).exists())
 
         where_expr = and_(*conditions)
@@ -654,12 +651,13 @@ class PostgresStorageRepository:
 
     def compact_completed_scan_job(self, run_id: str) -> bool:
         with self._engine.begin() as conn:
-            run = conn.execute(
+            session = Session(bind=conn)
+            run = session.scalars(
                 select(ScanRunRow).where(ScanRunRow.run_id == run_id)
-            ).scalar_one_or_none()
-            job = conn.execute(
+            ).one_or_none()
+            job = session.scalars(
                 select(JobRow).where(JobRow.job_id == run_id)
-            ).scalar_one_or_none()
+            ).one_or_none()
             if run is None or job is None or run.status not in ("completed", "partial_failed"):
                 return False
             result_count = int(
@@ -704,12 +702,12 @@ class PostgresStorageRepository:
             ).first()
             if already is not None:
                 return 0
-            rows = conn.execute(
+            rows = Session(bind=conn).scalars(
                 select(JobRow)
                 .outerjoin(ScanRunRow, ScanRunRow.run_id == JobRow.job_id)
                 .where(ScanRunRow.run_id.is_(None))
                 .order_by(JobRow.created_at, JobRow.job_id)
-            ).scalars().all()
+            ).all()
             for job in rows:
                 payload = dict(job.payload)
                 if not is_legacy_scan_job(payload):
@@ -854,23 +852,20 @@ class PostgresStorageRepository:
             conditions.append(JobRow.status.in_(list(statuses)))
 
         where_expr = and_(*conditions) if conditions else text("TRUE")
-        with self._engine.connect() as conn:
+        with Session(self._engine) as session:
             total = int(
-                conn.execute(
+                session.scalar(
                     select(func.count()).select_from(JobRow).where(where_expr)
-                ).scalar_one()
-            )
-            rows = (
-                conn.execute(
-                    select(JobRow)
-                    .where(where_expr)
-                    .order_by(JobRow.created_at.desc(), JobRow.job_id.desc())
-                    .limit(int(limit))
-                    .offset(int(offset))
                 )
-                .scalars()
-                .all()
+                or 0
             )
+            rows = session.scalars(
+                select(JobRow)
+                .where(where_expr)
+                .order_by(JobRow.created_at.desc(), JobRow.job_id.desc())
+                .limit(int(limit))
+                .offset(int(offset))
+            ).all()
         items = [
             {
                 "job_id": row.job_id,

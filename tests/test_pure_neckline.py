@@ -42,7 +42,7 @@ def _make_base_bars(closes, spread=0.25, high_overrides=None, low_overrides=None
         if idx in high_overrides:
             o = min(o, h)
         rows.append((d, o, max(o, h, c), min(o, l, c), c, 100000.0))
-    return pd.DataFrame(rows, columns=["date", "open", "high", "low", "close", "volume"])
+    return pd.DataFrame(rows, columns=pd.Index(["date", "open", "high", "low", "close", "volume"]))
 
 
 def _build_3touch_scenario(

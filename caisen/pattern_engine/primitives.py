@@ -152,15 +152,15 @@ def clip_convex_polygon_halfplane(
 
 
 def _solve_tip_polygon_qp(
-    xs: Sequence[int],
-    targets: Sequence[float],
-    lowers: Sequence[float],
-    uppers: Sequence[float],
-    tols: Sequence[float],
+    xs: Sequence[float] | NDArray[Any],
+    targets: Sequence[float] | NDArray[Any],
+    lowers: Sequence[float] | NDArray[Any],
+    uppers: Sequence[float] | NDArray[Any],
+    tols: Sequence[float] | NDArray[Any],
     alpha_min: float,
     alpha_max: float,
     tick_size: float,
-    extra_bounds: Sequence[tuple[int, float]],
+    extra_bounds: Sequence[tuple[float, float]],
     is_upper_cut: bool,
 ) -> Optional[dict[str, float]]:
     """Minimize sum w_i * (line(x_i) - target_i)^2 over the exact 2D convex feasible polygon."""
@@ -321,15 +321,15 @@ def _solve_tip_polygon_qp(
 
 
 def solve_high_tip_polygon_qp(
-    xs: Sequence[int],
-    highs: Sequence[float],
-    lowers: Sequence[float],
-    uppers: Sequence[float],
-    tols: Sequence[float],
+    xs: Sequence[float] | NDArray[Any],
+    highs: Sequence[float] | NDArray[Any],
+    lowers: Sequence[float] | NDArray[Any],
+    uppers: Sequence[float] | NDArray[Any],
+    tols: Sequence[float] | NDArray[Any],
     alpha_min: float,
     alpha_max: float,
     tick_size: float,
-    extra_lower_bounds: Sequence[tuple[int, float]] = (),
+    extra_lower_bounds: Sequence[tuple[float, float]] = (),
 ) -> Optional[dict[str, float]]:
     """Minimize sum w_i * (line(x_i) - high_i)^2 over the exact 2D convex feasible polygon."""
     return _solve_tip_polygon_qp(
@@ -347,15 +347,15 @@ def solve_high_tip_polygon_qp(
 
 
 def solve_low_tip_polygon_qp(
-    xs: Sequence[int],
-    lows: Sequence[float],
-    lowers: Sequence[float],
-    uppers: Sequence[float],
-    tols: Sequence[float],
+    xs: Sequence[float] | NDArray[Any],
+    lows: Sequence[float] | NDArray[Any],
+    lowers: Sequence[float] | NDArray[Any],
+    uppers: Sequence[float] | NDArray[Any],
+    tols: Sequence[float] | NDArray[Any],
     alpha_min: float,
     alpha_max: float,
     tick_size: float,
-    extra_upper_bounds: Sequence[tuple[int, float]] = (),
+    extra_upper_bounds: Sequence[tuple[float, float]] = (),
 ) -> Optional[dict[str, float]]:
     """Mirrored 2D QP minimizing weighted distance to `lows` over the exact feasible polygon."""
     return _solve_tip_polygon_qp(

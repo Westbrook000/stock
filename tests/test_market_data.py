@@ -166,8 +166,8 @@ def test_weekly_bars_cut_by_selected_start_or_end_date_stay_preview():
 
     calendar = BoundaryCalendar({"2026-01-05": "2026-01-09"})
     source = make_bars(pd.bdate_range("2026-01-05", periods=5))
-    starts_midweek = source[source.date >= pd.Timestamp("2026-01-07")].copy()
-    ends_midweek = source[source.date <= pd.Timestamp("2026-01-07")].copy()
+    starts_midweek = pd.DataFrame(source[source.date >= pd.Timestamp("2026-01-07")].copy())
+    ends_midweek = pd.DataFrame(source[source.date <= pd.Timestamp("2026-01-07")].copy())
 
     start_week = aggregate_weekly(starts_midweek, calendar=calendar)
     end_week = aggregate_weekly(ends_midweek, calendar=calendar)

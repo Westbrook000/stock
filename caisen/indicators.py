@@ -1,3 +1,5 @@
+from typing import cast
+
 import numpy as np
 import pandas as pd
 
@@ -7,7 +9,7 @@ def atr(bars: pd.DataFrame, period: int = 14) -> pd.Series:
     high, low, close = bars["high"], bars["low"], bars["close"]
     previous = close.shift(1)
     tr = pd.concat([(high - low), (high - previous).abs(), (low - previous).abs()], axis=1).max(axis=1)
-    return tr.ewm(alpha=1.0 / period, min_periods=1, adjust=False).mean()
+    return cast(pd.Series, tr.ewm(alpha=1.0 / period, min_periods=1, adjust=False).mean())
 
 
 def volume_ratio(bars: pd.DataFrame, index: int, lookback: int = 20) -> float:

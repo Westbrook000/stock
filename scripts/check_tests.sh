@@ -33,7 +33,7 @@ else
 fi
 
 if PYRIGHT_BIN="$(resolve_tool pyright)"; then
-    "$PYRIGHT_BIN"
+    "$PYRIGHT_BIN" --pythonpath "$PYTHON_BIN"
 elif [ "${CAISEN_REQUIRE_TOOLCHAIN:-0}" = "1" ]; then
     echo "ERROR: pyright is required but not installed (run 'uv sync')." >&2
     exit 1

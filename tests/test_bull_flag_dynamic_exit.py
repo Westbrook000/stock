@@ -16,7 +16,7 @@ def test_frozen_dynamic_rail_uses_previous_atr_and_preserves_gap_priority(next_o
         ("2024-01-04", 94.78571428571429, 95, 93, 93),
         ("2024-01-05", next_open, next_open, 90, 90),
         ("2024-01-08", 90, 91, 89, 90),
-    ], columns=["date", "open", "high", "low", "close"]).assign(volume=1000)
+    ], columns=pd.Index(["date", "open", "high", "low", "close"])).assign(volume=1000)
     pattern = {
         "pattern_id": "flag",
         "pattern_type": "bull_flag",

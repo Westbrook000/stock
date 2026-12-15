@@ -49,7 +49,7 @@ def test_only_fixed_execution_plan_uses_actual_entry_not_old_structure_or_target
     bars=pd.DataFrame([('2024-01-01',8,8.1,7.9,8,100),
                        ('2024-01-02',10,10.1,9.9,10,100),
                        ('2024-01-03',10,10.2,9.9,10,100)],
-                      columns=['date','open','high','low','close','volume'])
+                      columns=pd.Index(['date', 'open', 'high', 'low', 'close', 'volume']))
     plan=build_trade_plan(candidate,10,bars=bars)
     assert plan['decision']=='CONSIDER_BUY'
     assert abs(plan['stop']-9.2)<1e-9

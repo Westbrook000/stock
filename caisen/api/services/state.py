@@ -14,7 +14,6 @@ from ._legacy import save_job, store_get_job
 
 ROOT: str = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 PROJECT_ROOT: Path = Path(__file__).resolve().parents[3]
-WEB: str = os.path.join(os.path.dirname(__file__), "..", "..", "static")
 
 _jobs: Dict[str, Dict[str, Any]] = {}
 _fixed_backtest_jobs: Dict[str, Dict[str, Any]] = {}

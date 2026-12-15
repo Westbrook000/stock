@@ -3,7 +3,7 @@ import pytest
 
 from caisen import api
 from caisen.decision import synthesize_decision
-from caisen.daily_incremental import DailyRecognitionSession, recognize_daily_history
+from caisen.pattern_engine.session import DailyRecognitionSession, recognize_daily_history
 from caisen.schemas import Pattern, Pivot
 
 
@@ -148,7 +148,7 @@ def test_buy_priority_and_watch_uses_the_frozen_instance(monkeypatch):
 
 
 def test_scan_and_detail_report_same_current_watch(monkeypatch):
-    from caisen.market import InstrumentFile, MarketDataResult
+    from caisen.market_data import InstrumentFile, MarketDataResult
     instrument = InstrumentFile("test", "stock", "fixture")
     day = pd.Timestamp("2025-01-03")
     bars = pd.DataFrame([{"date":day,"open":9.,"high":9.5,"low":8.5,"close":9.,"volume":100.}])

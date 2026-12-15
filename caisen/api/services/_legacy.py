@@ -9,8 +9,8 @@ import numpy as _np
 import pandas as _pd
 
 from caisen import RULE_VERSION, __version__  # pyright: ignore[reportUnknownVariableType]
-from caisen.data_refresh import refresh_one as _raw_refresh_one  # pyright: ignore[reportUnknownVariableType]
-from caisen.daily_incremental import (  # pyright: ignore[reportUnknownVariableType]
+from caisen.market_data.refresh import refresh_one as _raw_refresh_one  # pyright: ignore[reportUnknownVariableType]
+from caisen.pattern_engine.session import (  # pyright: ignore[reportUnknownVariableType]
     ENGINE_VERSION as _RAW_DAILY_ENGINE_VERSION,
     SOURCE_RULE_VERSION as _RAW_DAILY_SOURCE_RULE_VERSION,
     recognize_daily_history as _raw_recognize_daily_history,
@@ -21,12 +21,12 @@ from caisen.decision import (  # pyright: ignore[reportUnknownVariableType]
     rank_scan_results as _raw_rank_scan_results,
     synthesize_decision as _raw_synthesize_decision,
 )
-from caisen.fixed_backtest import (  # pyright: ignore[reportUnknownVariableType]
+from caisen.backtest import (  # pyright: ignore[reportUnknownVariableType]
     STRATEGY_VERSION as _RAW_FIXED_STRATEGY_VERSION,
     TARGET_METHOD as _RAW_FIXED_TARGET_METHOD,
     _signal_pattern_payloads as _raw_signal_pattern_payloads,
 )
-from caisen.market import (  # pyright: ignore[reportUnknownVariableType]
+from caisen.market_data import (  # pyright: ignore[reportUnknownVariableType]
     TICK_RULE_VERSION as _RAW_TICK_RULE_VERSION,
     InstrumentFile as _RawInstrumentFile,
     aggregate_weekly as _raw_aggregate_weekly,
@@ -38,7 +38,7 @@ from caisen.migration import (  # pyright: ignore[reportUnknownVariableType]
     SUPPORTED_NEW_PATH_TYPES as _RAW_SUPPORTED_NEW_PATH_TYPES,
     migration_status as _raw_migration_status,
 )
-from caisen.patterns import (  # pyright: ignore[reportUnknownVariableType]
+from caisen.pattern_engine.patterns import (  # pyright: ignore[reportUnknownVariableType]
     BOOK_PATTERNS as _RAW_BOOK_PATTERNS,
     current_pattern_snapshot as _raw_current_pattern_snapshot,
     detect_patterns as _raw_detect_patterns,
@@ -54,7 +54,7 @@ from caisen.research_config import (  # pyright: ignore[reportUnknownVariableTyp
     recognition_experiment as _raw_recognition_experiment,
     resolve_named_experiment as _raw_resolve_named_experiment,
 )
-from caisen.research_snapshot import (  # pyright: ignore[reportUnknownVariableType]
+from caisen.market_data.snapshot import (  # pyright: ignore[reportUnknownVariableType]
     SNAPSHOT_DATE as _RAW_SNAPSHOT_DATE,
     SNAPSHOT_ID as _RAW_SNAPSHOT_ID,
     default_snapshot_root as _raw_default_snapshot_root,
@@ -85,7 +85,7 @@ from caisen.store import (  # pyright: ignore[reportUnknownVariableType]
     scan_result_count as _raw_scan_result_count,
     update_scan_run as _raw_update_scan_run,
 )
-from caisen.structure_boundary import (  # pyright: ignore[reportUnknownVariableType]
+from caisen.pattern_engine.structure_boundary import (  # pyright: ignore[reportUnknownVariableType]
     JOINT_LIFECYCLE_SCHEMA_VERSION as _RAW_JOINT_LIFECYCLE_SCHEMA_VERSION,
 )
 
@@ -186,13 +186,13 @@ update_scan_run: Callable[..., Any] = cast(Callable[..., Any], _raw_update_scan_
 
 
 def get_run_daily_research() -> Callable[..., Dict[str, Any]]:
-    from caisen.daily_research import run_daily_research as _raw_run_daily_research
+    from caisen.backtest import run_daily_research as _raw_run_daily_research
 
     return cast(Callable[..., Dict[str, Any]], _raw_run_daily_research)
 
 
 def get_resolve_daily_research_config() -> Callable[..., Dict[str, Any]]:
-    from caisen.daily_research import (
+    from caisen.backtest import (
         resolve_daily_research_config as _raw_resolve_daily_research_config,
     )
 

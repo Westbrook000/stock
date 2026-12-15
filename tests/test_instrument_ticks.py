@@ -2,8 +2,8 @@ import json
 
 import pytest
 
-from caisen.daily_research import _instrument_tick, _signal_cache_identity, load_research_bars
-from caisen.market import InstrumentFile, load_daily_bars, resolve_instrument_tick
+from caisen.backtest import _instrument_tick, _signal_cache_identity, load_research_bars
+from caisen.market_data import InstrumentFile, load_daily_bars, resolve_instrument_tick
 
 
 def _write_bars(path):

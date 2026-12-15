@@ -5,8 +5,8 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from caisen.data_refresh import refresh_one
-from caisen.market import InstrumentFile, load_daily_bars
+from caisen.market_data.refresh import refresh_one
+from caisen.market_data import InstrumentFile, load_daily_bars
 
 
 def seed_file(root, kind="stock", code="000001"):
@@ -28,7 +28,7 @@ def provider_frame(rows=24):
 def test_etf_provider_symbol_includes_exchange_prefix(monkeypatch):
     import sys
     from types import SimpleNamespace
-    from caisen.data_refresh import fetch_history
+    from caisen.market_data.refresh import fetch_history
     requested = []
     provider = SimpleNamespace(fund_etf_hist_sina=lambda symbol: requested.append(symbol) or provider_frame())
     monkeypatch.setitem(sys.modules, "akshare", provider)
@@ -44,7 +44,7 @@ def test_etf_provider_symbol_includes_exchange_prefix(monkeypatch):
 
 
 def test_refresh_retries_provider_rate_limit_with_exponential_backoff(tmp_path, monkeypatch):
-    import caisen.data_refresh as refresh_module
+    import caisen.market_data.refresh as refresh_module
 
     path = seed_file(tmp_path)
     calls = []
@@ -71,7 +71,7 @@ def test_refresh_retries_provider_rate_limit_with_exponential_backoff(tmp_path, 
 
 
 def test_transient_provider_failures_stop_after_retry_limit_and_keep_file(tmp_path, monkeypatch):
-    import caisen.data_refresh as refresh_module
+    import caisen.market_data.refresh as refresh_module
 
     path = seed_file(tmp_path)
     original = path.read_bytes()
@@ -111,7 +111,7 @@ def test_transient_provider_failures_stop_after_retry_limit_and_keep_file(tmp_pa
 
 
 def test_failed_final_atomic_swap_does_not_replace_market_file(tmp_path, monkeypatch):
-    import caisen.data_refresh as refresh_module
+    import caisen.market_data.refresh as refresh_module
     path = seed_file(tmp_path)
     original = path.read_bytes()
     atomic_write = refresh_module._atomic_write
@@ -159,7 +159,7 @@ def test_provider_and_normalization_failure_keep_existing_csv(tmp_path):
 
 
 def test_basis_write_failure_keeps_existing_csv(tmp_path,monkeypatch):
-    import caisen.data_refresh as module
+    import caisen.market_data.refresh as module
     path=seed_file(tmp_path);original=path.read_bytes()
     original_write=module._atomic_write
     def fail(target,content):

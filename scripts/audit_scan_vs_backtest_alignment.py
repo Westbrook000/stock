@@ -25,11 +25,11 @@ from caisen.api import (  # noqa: E402
     _same_day_signal_ids,
     _supported_main_patterns,
 )
-from caisen.daily_incremental import recognize_daily_history  # noqa: E402
-from caisen.daily_research import load_research_bars  # noqa: E402
+from caisen.pattern_engine.session import recognize_daily_history  # noqa: E402
+from caisen.backtest import load_research_bars  # noqa: E402
 from caisen.decision import synthesize_decision  # noqa: E402
-from caisen.market import discover_instruments, load_daily_bars  # noqa: E402
-from caisen.patterns import current_pattern_snapshot  # noqa: E402
+from caisen.market_data import discover_instruments, load_daily_bars  # noqa: E402
+from caisen.pattern_engine.patterns import current_pattern_snapshot  # noqa: E402
 
 
 def _load_36_symbols():

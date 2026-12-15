@@ -3,7 +3,7 @@ import pytest
 from concurrent.futures import ThreadPoolExecutor
 from fastapi import HTTPException
 
-from caisen.market import InstrumentFile, MarketDataResult
+from caisen.market_data import InstrumentFile, MarketDataResult
 from caisen import api
 from caisen.schemas import Pattern
 

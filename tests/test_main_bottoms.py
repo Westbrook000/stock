@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from caisen.main_bottoms import (
+from caisen.pattern_engine.main_bottoms import (
     MAIN_RULES,
     PIVOT_SCALES,
     _independent_neckline_tests,
@@ -192,7 +192,7 @@ def test_600108_main_w_uses_rim_occurrence_atr_and_confirms_on_october_8():
 def test_516630_weekly_ihs_necklines_do_not_exceed_the_5pct_rise_gate():
     source = Path(__file__).parents[1] / "data" / "etfs" / "516630.csv"
     daily = pd.read_csv(require_local_input(source), parse_dates=["date"])
-    from caisen.market import aggregate_weekly, default_china_calendar
+    from caisen.market_data import aggregate_weekly, default_china_calendar
 
     weekly = aggregate_weekly(daily, calendar=default_china_calendar())
     found = detect_main_bottoms(weekly, code="516630", kind="etf", timeframe="1w",
@@ -248,7 +248,7 @@ def test_159718_one_atr_session_confirms_same_ihs_once_before_later_w_signal(mon
     source = Path(__file__).parents[1] / "data" / "etfs" / "159718.csv"
     bars = pd.read_csv(require_local_input(source), parse_dates=["date"])
     bars = bars[bars.date <= "2025-05-30"].reset_index(drop=True)
-    from caisen.daily_incremental import recognize_daily_history
+    from caisen.pattern_engine.session import recognize_daily_history
     result = recognize_daily_history(bars, "159718", "etf", tick_size=0.01)
     anchor_dates = ["2023-08-22", "2024-04-19", "2025-01-13"]
 
@@ -277,7 +277,7 @@ def test_159718_two_atr_session_does_not_reissue_consumed_ihs_as_a_may_21_buy():
     source = Path(__file__).parents[1] / "data" / "etfs" / "159718.csv"
     bars = pd.read_csv(require_local_input(source), parse_dates=["date"])
     bars = bars[bars.date <= "2025-05-28"].reset_index(drop=True)
-    from caisen.daily_incremental import recognize_daily_history
+    from caisen.pattern_engine.session import recognize_daily_history
     result = recognize_daily_history(bars, "159718", "etf", tick_size=0.01)
     anchors = ["2023-08-22", "2024-04-19", "2025-01-13"]
     matching = [pattern for signal in result["signals"] for pattern in signal["patterns"]
@@ -528,7 +528,7 @@ def test_neckline_candidate_is_rejected_when_any_interval_high_crosses_the_line(
 
 
 def test_line_coverage_prefix_index_matches_brute_force_for_each_known_prefix():
-    from caisen.main_bottoms import _line_coverage_prefixes
+    from caisen.pattern_engine.main_bottoms import _line_coverage_prefixes
 
     rng = np.random.default_rng(731)
     highs = rng.uniform(2.0, 4.0, size=64)
@@ -548,7 +548,7 @@ def test_line_coverage_prefix_index_matches_brute_force_for_each_known_prefix():
 
 def test_line_coverage_cache_reuses_old_prefixes_when_bars_are_appended():
     from collections import OrderedDict
-    from caisen.main_bottoms import _line_coverage_prefixes
+    from caisen.pattern_engine.main_bottoms import _line_coverage_prefixes
 
     rng = np.random.default_rng(808)
     highs = rng.uniform(2.0, 4.0, size=64)
@@ -571,7 +571,7 @@ def test_line_coverage_cache_reuses_old_prefixes_when_bars_are_appended():
 
 
 def test_touch_interval_minima_reuse_unchanged_intervals_and_apply_new_lows(monkeypatch):
-    from caisen import main_bottoms as engine
+    from caisen.pattern_engine import main_bottoms as engine
 
     low_indices = np.asarray([15, 20, 25, 40], dtype=int)
     low_prices = np.asarray([2.0, 1.0, 3.0, 0.5], dtype=float)
@@ -599,7 +599,7 @@ def test_touch_interval_minima_reuse_unchanged_intervals_and_apply_new_lows(monk
 
 
 def test_touch_gap_range_index_matches_open_low_intervals_for_all_touch_pairs():
-    from caisen.main_bottoms import (
+    from caisen.pattern_engine.main_bottoms import (
         _build_range_minimum_index, _build_touch_gap_minimum_index,
         _range_minimum, _touch_gap_minimum,
     )
@@ -621,7 +621,7 @@ def test_touch_gap_range_index_matches_open_low_intervals_for_all_touch_pairs():
 
 
 def test_neckline_coverage_is_scanned_once_per_anchor_pair(monkeypatch):
-    from caisen import main_bottoms as engine
+    from caisen.pattern_engine import main_bottoms as engine
 
     dates = pd.DatetimeIndex(pd.bdate_range("2022-01-03", periods=60))
     bars = pd.DataFrame({"date": dates, "high": 2.5, "low": 1.7, "close": 2.0})
@@ -836,7 +836,7 @@ def test_parent_linking_persists_as_of_flag_suppression_in_lifecycle():
 
 
 def test_materially_rising_neckline_is_rejected_and_small_rise_is_flattened():
-    from caisen.main_bottoms import _qualify_neckline_slope
+    from caisen.pattern_engine.main_bottoms import _qualify_neckline_slope
 
     assert _qualify_neckline_slope({"slope": 0.0, "intercept": 10.0}, 10, 100) == {
         "slope": 0.0, "intercept": 10.0
@@ -847,7 +847,7 @@ def test_materially_rising_neckline_is_rejected_and_small_rise_is_flattened():
 
 
 def test_span_first_neckline_experiment_prefers_longer_independent_test_span():
-    from caisen.main_bottoms import _neckline_candidate_order
+    from caisen.pattern_engine.main_bottoms import _neckline_candidate_order
 
     candidates = [
         {"score": (-3, -40, 0.1, -100, 10, 50)},

@@ -10,7 +10,7 @@ from typing import Any, Mapping, Protocol, Sequence, TypedDict
 
 import pandas as pd
 
-from ..patterns import PATTERN_LABELS
+from ..pattern_engine.patterns import PATTERN_LABELS
 from .metrics import STARTING_CASH
 
 LOT_SIZE = 100
@@ -680,7 +680,7 @@ def simulate_flag_reentry(
     progress_callback: Any = None,
 ) -> dict[str, Any]:
     """Replay causal recognition on each close and execute via adapter."""
-    from ..daily_incremental import _daily_history_replay  # pyright: ignore[reportPrivateUsage]
+    from ..pattern_engine.session import _daily_history_replay  # pyright: ignore[reportPrivateUsage]
     from ..research_config import current_recognition_experiment, recognition_experiment
 
     if recognition_config is None:

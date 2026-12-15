@@ -13,7 +13,7 @@ import pandas as pd
 import pytest
 
 from caisen import api
-from caisen.market import default_china_calendar
+from caisen.market_data import default_china_calendar
 from tests.test_triangle_top import _make_triangle_top_bars
 
 

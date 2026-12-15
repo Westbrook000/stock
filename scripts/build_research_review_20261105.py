@@ -24,8 +24,8 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from caisen.daily_research import load_research_bars
-from caisen.fixed_backtest import (
+from caisen.backtest import load_research_bars
+from caisen.backtest import (
     STARTING_CASH,
     MAIN_BOTTOM_TYPES,
     _wilder_atr_by_index,

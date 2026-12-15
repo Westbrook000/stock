@@ -2,11 +2,11 @@ import json
 
 import pandas as pd
 from types import SimpleNamespace
-from caisen import patterns as patterns_module
-from caisen import fixed_backtest as fixed_backtest_module
+from caisen.pattern_engine import patterns as patterns_module
+from caisen import backtest as fixed_backtest_module
 from caisen.v16_baseline import patterns as baseline_patterns_module
 
-from caisen.fixed_backtest import (
+from caisen.backtest import (
     STRATEGY_VERSION_V1,
     STRATEGY_VERSION_V2,
     STRATEGY_VERSION,
@@ -310,7 +310,7 @@ def test_main_bottom_signals_require_selected_eligible_parent_and_same_day_break
 
 
 def test_new_strategy_never_calls_legacy_detector_for_bull_flag_fallback(monkeypatch):
-    from caisen import daily_incremental
+    from caisen.pattern_engine import session as daily_incremental
     frame = bars([("2024-01-01",10,10,10,10,1000)])
     monkeypatch.setattr(patterns_module,"detect_patterns",lambda *a,**k: (_ for _ in ()).throw(AssertionError("legacy")))
     monkeypatch.setattr(daily_incremental,"generate_daily_signals",lambda *a,**k: [])
@@ -364,7 +364,7 @@ def test_execution_suppression_blocks_nested_bull_flag():
 
 
 def test_incremental_signal_reaches_backtrader_only_at_next_open(monkeypatch):
-    from caisen import daily_incremental
+    from caisen.pattern_engine import session as daily_incremental
     frame=bars([("2024-02-05",10,10,10,10,1000),
                 ("2024-02-06",10.2,10.3,10.1,10.2,1000),
                 ("2024-02-07",10.3,10.4,10.2,10.3,1000)])
@@ -390,7 +390,7 @@ def test_trade_start_restricts_evaluation_curve_but_retains_full_data_start():
     frame = pd.DataFrame({"date": dates, "open": 10.0, "high": 10.2,
                           "low": 9.8, "close": 10.0, "volume": 1000})
     start = dates[30]
-    result = __import__("caisen.fixed_backtest", fromlist=["run_fixed_backtest"]).run_fixed_backtest(
+    result = __import__("caisen.backtest", fromlist=["run_fixed_backtest"]).run_fixed_backtest(
         frame, "AAA", "stock", "1d", trade_start=start)
     assert result["data_start"] == "2024-01-01"
     assert result["trade_start"] == "2024-01-31"

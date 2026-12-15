@@ -82,7 +82,7 @@ def test_g1_profile_requires_independent_certificate_path(tmp_path):
 
 
 def test_policy_runner_publishes_only_current_serial_vs_spawn_certificate(tmp_path, monkeypatch):
-    from caisen import daily_research
+    from caisen import backtest as daily_research
     from scripts import benchmark_current_rule_workers as runner
 
     symbols = [("stock", "%06d" % (600000 + index)) for index in range(36)]
@@ -314,7 +314,7 @@ def test_policy_runner_rejects_serial_as_spawn_candidate(tmp_path):
 
 
 def test_policy_runner_refuses_to_overwrite_existing_certificate(tmp_path, monkeypatch):
-    from caisen import daily_research
+    from caisen import backtest as daily_research
     from scripts import benchmark_current_rule_workers as runner
 
     certificate = tmp_path / "existing-certificate.json"
@@ -334,7 +334,7 @@ def test_policy_runner_refuses_to_overwrite_existing_certificate(tmp_path, monke
 
 def test_active_quote_migration_uses_current_loader_settings_without_csv_hashes(
         tmp_path, monkeypatch):
-    from caisen.market import InstrumentFile
+    from caisen.market_data import InstrumentFile
     from scripts import benchmark_current_rule_workers as runner
 
     snapshot_root = tmp_path / "snapshot"

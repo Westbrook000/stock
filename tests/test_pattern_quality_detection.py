@@ -3,7 +3,7 @@ from unittest.mock import patch
 import pandas as pd
 import pytest
 
-from caisen.patterns import detect_patterns
+from caisen.pattern_engine.patterns import detect_patterns
 from caisen.schemas import Pivot
 
 
@@ -55,7 +55,7 @@ def bottom_pattern_fixture(pattern_type, early_break=False):
 def test_detector_emits_each_aged_low_pattern_when_it_first_breaks_after_maturity(pattern_type):
     frame, pivots = bottom_pattern_fixture(pattern_type)
 
-    with patch("caisen.patterns.detect_pivots", return_value=pivots):
+    with patch("caisen.pattern_engine.patterns.detect_pivots", return_value=pivots):
         patterns = detect_patterns(frame, code="fixture", background_bars=frame, structure_window=500)
 
     confirmed = [pattern for pattern in patterns
@@ -72,7 +72,7 @@ def test_detector_emits_each_aged_low_pattern_when_it_first_breaks_after_maturit
 def test_detector_permanently_drops_each_low_pattern_after_an_early_break(pattern_type):
     frame, pivots = bottom_pattern_fixture(pattern_type, early_break=True)
 
-    with patch("caisen.patterns.detect_pivots", return_value=pivots):
+    with patch("caisen.pattern_engine.patterns.detect_pivots", return_value=pivots):
         patterns = detect_patterns(frame, code="fixture", background_bars=frame, structure_window=500)
 
     assert not [pattern for pattern in patterns if pattern.pattern_type == pattern_type]

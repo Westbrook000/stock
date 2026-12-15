@@ -11,8 +11,8 @@ SYSTEM_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = SYSTEM_ROOT
 sys.path.insert(0, str(SYSTEM_ROOT))
 
-from caisen.data_refresh import refresh_one  # noqa: E402
-from caisen.market import discover_instruments  # noqa: E402
+from caisen.market_data.refresh import refresh_one  # noqa: E402
+from caisen.market_data import discover_instruments  # noqa: E402
 
 INSTRUMENT_TIMEOUT_SECONDS = 10
 

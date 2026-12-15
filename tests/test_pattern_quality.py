@@ -1,6 +1,6 @@
 import pandas as pd
 
-from caisen.patterns import _duration_quality, _low_position_quality
+from caisen.pattern_engine.patterns import _duration_quality, _low_position_quality
 
 
 def history_frame(dates, lows, highs):
@@ -126,7 +126,7 @@ def test_indexed_history_lookup_matches_naive_ranges_with_unsorted_rows_and_miss
 
 
 def test_future_new_low_cannot_remove_a_confirmed_pattern_that_passed_at_signal_time():
-    from caisen.patterns import _add
+    from caisen.pattern_engine.patterns import _add
     from caisen.schemas import Pivot
 
     count = 151
@@ -174,7 +174,7 @@ def test_future_new_low_cannot_remove_a_confirmed_pattern_that_passed_at_signal_
 
 
 def test_early_breakout_is_not_reintroduced_after_the_structure_matures():
-    from caisen.patterns import _add
+    from caisen.pattern_engine.patterns import _add
     from caisen.schemas import Pivot
 
     count = 160

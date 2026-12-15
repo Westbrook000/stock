@@ -11,7 +11,8 @@ from typing import Any, Mapping, Sequence
 import backtrader as bt  # pyright: ignore[reportMissingTypeStubs]
 import pandas as pd
 
-from ..patterns import _at, flag_structure_exit_buffer  # pyright: ignore[reportPrivateUsage]
+from ..pattern_engine.patterns import _at  # pyright: ignore[reportPrivateUsage]
+from ..pattern_engine.primitives import flag_structure_exit_buffer
 from .adapter import (
     LOT_SIZE,
     STARTING_CASH,

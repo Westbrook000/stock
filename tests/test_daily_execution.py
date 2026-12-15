@@ -1,5 +1,5 @@
 import pandas as pd
-from caisen.fixed_backtest import simulate_fixed_trades
+from caisen.backtest import simulate_fixed_trades
 
 
 def test_missing_next_session_is_rejected_and_not_parsed_as_nat():
@@ -31,7 +31,7 @@ def test_dual_touch_is_disclosed_and_final_equity_reconciles():
 
 def test_retired_strategies_and_weekly_backtests_cannot_execute():
     import pytest
-    from caisen.fixed_backtest import run_fixed_backtest
+    from caisen.backtest import run_fixed_backtest
     for old_version in ('pattern_fixed_8_20_v1','pattern_fixed_8_20_main_parent_v2'):
         with pytest.raises(ValueError,match='unsupported'):
             run_fixed_backtest(pd.DataFrame(), '000001','stock',strategy_version=old_version)

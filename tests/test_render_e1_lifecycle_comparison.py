@@ -460,8 +460,8 @@ def test_collect_cases_calls_recognizer_once_per_frozen_symbol_and_keeps_tick(tm
                 "pattern_tags": [{"pattern_id": code, "pattern_type": "w_bottom",
                                    "main_structure": {"huge": "discard"}}],
                 "pattern": {"large": "x"}}], "performance": {}}
-    monkeypatch.setattr("caisen.daily_research.load_research_bars", fake_load)
-    monkeypatch.setattr("caisen.daily_incremental.recognize_daily_history", fake_recognize)
+    monkeypatch.setattr("caisen.backtest.load_research_bars", fake_load)
+    monkeypatch.setattr("caisen.pattern_engine.session.recognize_daily_history", fake_recognize)
     monkeypatch.setenv("CAISEN_INSTRUMENTS", "restore-this-value")
 
     output = root / "collected.json"

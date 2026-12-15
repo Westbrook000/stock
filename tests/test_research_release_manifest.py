@@ -4,8 +4,9 @@ import subprocess
 import pandas as pd
 import pytest
 
-from caisen import daily_research, research_snapshot
-from caisen.market import InstrumentFile
+from caisen import backtest as daily_research
+from caisen.market_data import snapshot as research_snapshot
+from caisen.market_data import InstrumentFile
 
 
 def test_source_identity_reads_the_source_worktree_commit_and_dirty_state(tmp_path, monkeypatch):

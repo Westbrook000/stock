@@ -17,15 +17,15 @@ for _env in ("OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "OMP_NUM_THREADS", "NUME
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from caisen.daily_research import (  # noqa: E402
+from caisen.backtest import (  # noqa: E402
     UNIVERSE_ID,
     BENCHMARK_ENGINE_REPETITIONS,
     benchmark_current_v8_pool,
     create_universe,
     run_daily_research,
 )
-from caisen.market import discover_instruments  # noqa: E402
-from caisen.research_snapshot import default_snapshot_root  # noqa: E402
+from caisen.market_data import discover_instruments  # noqa: E402
+from caisen.market_data.snapshot import default_snapshot_root  # noqa: E402
 from caisen.research_config import (  # noqa: E402
     pole_pattern_experiment_for_shape,
     MARKET_RECOGNITION_EXPERIMENT,

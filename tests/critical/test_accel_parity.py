@@ -5,7 +5,7 @@ from __future__ import annotations
 import pandas as pd
 
 from caisen import _accel
-from caisen.daily_incremental import generate_daily_signals_boundary_first
+from caisen.pattern_engine.session import generate_daily_signals_boundary_first
 from caisen.research_config import (
     RecognitionExperimentConfig,
     recognition_experiment,

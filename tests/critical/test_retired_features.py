@@ -6,8 +6,8 @@ import pytest
 from fastapi import HTTPException
 from starlette.requests import Request
 from caisen import api
-from caisen.market import load_daily_bars, aggregate_weekly
-from caisen.patterns import detect_patterns
+from caisen.market_data import load_daily_bars, aggregate_weekly
+from caisen.pattern_engine.patterns import detect_patterns
 from caisen.store import connect
 
 
@@ -48,7 +48,7 @@ def test_product_only_exposes_scan_and_detail_and_no_calibration_modules():
 
 
 def test_refresh_progress_is_visible_only_for_the_live_process(monkeypatch,tmp_path):
-    from caisen.market import InstrumentFile
+    from caisen.market_data import InstrumentFile
     monkeypatch.setenv('CAISEN_DB',str(tmp_path/'jobs.sqlite3'))
     monkeypatch.setattr(api,'discover_instruments',lambda root:[InstrumentFile('000001','stock','one.csv')])
     monkeypatch.setattr(api,'refresh_one',lambda *args:{'code':'000001','kind':'stock','rows':2})

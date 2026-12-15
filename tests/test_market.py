@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from caisen.market import aggregate_weekly, load_local_history, normalize_bars
+from caisen.market_data import aggregate_weekly, load_local_history, normalize_bars
 from tests.local_inputs import require_local_input
 
 

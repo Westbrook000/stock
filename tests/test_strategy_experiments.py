@@ -1,6 +1,6 @@
 import pandas as pd
 
-from caisen import fixed_backtest as fb
+from caisen import backtest as fb
 from caisen.research_config import current_recognition_experiment
 
 

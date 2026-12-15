@@ -9,9 +9,9 @@ from types import SimpleNamespace
 
 import pandas as pd
 
-from caisen.daily_incremental import generate_daily_signals
-from caisen.daily_research import load_research_bars
-from caisen.main_bottoms import detect_main_bottoms
+from caisen.pattern_engine.session import generate_daily_signals
+from caisen.backtest import load_research_bars
+from caisen.pattern_engine.main_bottoms import detect_main_bottoms
 from tests.local_inputs import require_local_input
 
 
@@ -72,7 +72,7 @@ def _159122_bars_through_june_2026():
 
 
 def test_159122_pairing_day_and_delayed_maturity_crosses_are_separate_instances():
-    from caisen.daily_incremental import DailyRecognitionSession
+    from caisen.pattern_engine.session import DailyRecognitionSession
     from caisen.research_config import RecognitionExperimentConfig, recognition_experiment
 
     bars = _159122_bars_through_june_2026()
@@ -134,7 +134,7 @@ def test_159122_pairing_day_and_delayed_maturity_crosses_are_separate_instances(
 
 
 def test_boundary_phase_equivalence_catches_touch_extensions_but_not_a_distinct_line():
-    from caisen.main_bottoms import _same_neckline_boundary_phase
+    from caisen.pattern_engine.main_bottoms import _same_neckline_boundary_phase
 
     original = {
         "line": {"slope": 0.0, "intercept": 1.1045},
@@ -163,7 +163,7 @@ def test_boundary_phase_equivalence_catches_touch_extensions_but_not_a_distinct_
 
 
 def test_boundary_phase_equivalence_rejects_different_lines_without_shared_anchors():
-    from caisen.main_bottoms import _same_neckline_boundary_phase
+    from caisen.pattern_engine.main_bottoms import _same_neckline_boundary_phase
 
     consumed = {
         "line": {"slope": 0.0, "intercept": 1.1045},
@@ -183,7 +183,7 @@ def test_boundary_phase_equivalence_rejects_different_lines_without_shared_ancho
 
 
 def test_boundary_phase_equivalence_checks_projection_at_first_cross_after_shared_touches():
-    from caisen.main_bottoms import _same_neckline_boundary_phase
+    from caisen.pattern_engine.main_bottoms import _same_neckline_boundary_phase
 
     consumed = {
         "line": {"slope": 0.0, "intercept": 1.1045},

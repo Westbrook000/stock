@@ -68,9 +68,8 @@ select = ["E4", "E7", "E9", "F"]
 
 [tool.ruff.lint.per-file-ignores]
 # Re-export shims intentionally import symbols for backward-compatible callers.
+"caisen/backtest/__init__.py" = ["F401"]
 "caisen/daily_incremental.py" = ["F401", "F403"]
-"caisen/daily_research.py" = ["F401", "F403"]
-"caisen/fixed_backtest.py" = ["F401", "F403"]
 "caisen/main_bottoms.py" = ["F401", "F403"]
 "caisen/patterns.py" = ["F401", "F403"]
 "caisen/pole_patterns.py" = ["F401", "F403"]
@@ -91,21 +90,10 @@ reportMissingImports = "warning"
 reportMissingModuleSource = "none"
 # Legacy files grandfathered until refactored by subsequent slices; all new modules are checked.
 ignore = [
-    "caisen/daily_incremental.py",
-    "caisen/daily_research.py",
-    "caisen/data_refresh.py",
     "caisen/decision.py",
-    "caisen/fixed_backtest.py",
-    "caisen/main_bottoms.py",
-    "caisen/market.py",
     "caisen/paired_replay.py",
-    "caisen/patterns.py",
-    "caisen/pole_patterns.py",
-    "caisen/pure_neckline.py",
     "caisen/research_config.py",
     "caisen/scan_summary.py",
-    "caisen/structure_boundary.py",
-    "caisen/support_spring.py",
     "tests/critical/test_accel_parity.py",
     "tests/critical/test_daily_incremental_guards.py",
     "tests/critical/test_scan_backtest_strategy_parity.py",

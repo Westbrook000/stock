@@ -1,7 +1,7 @@
 """Read-only aggregation helpers for saved historical backtest reports."""
 from collections import defaultdict
 import pandas as pd
-from .fixed_backtest import STARTING_CASH, calculate_metrics, calculate_trade_quality_metrics
+from .backtest import STARTING_CASH, calculate_metrics, calculate_trade_quality_metrics
 
 
 def summarize_batch(results):

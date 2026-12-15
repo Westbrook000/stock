@@ -12,7 +12,7 @@ import pandas as pd
 
 from caisen import api
 from caisen.api.schemas import AnalysisResponse, HealthResponse
-from caisen.market import InstrumentFile, MarketDataResult
+from caisen.market_data import InstrumentFile, MarketDataResult
 
 
 class _AsgiResponse:

@@ -15,7 +15,7 @@ SYSTEM = REPO / "caisen-system"
 if str(SYSTEM) not in sys.path:
     sys.path.insert(0, str(SYSTEM))
 
-from caisen.daily_research import (  # noqa: E402
+from caisen.backtest import (  # noqa: E402
     BENCHMARK_PROCESS_TREE_RSS_CAP,
     _account_ledger_signature,
     _all_ledger_checks_pass,

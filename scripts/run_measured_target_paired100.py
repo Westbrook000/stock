@@ -46,7 +46,7 @@ def _worker(task):
     code, kind, path = task
     # Late import ensures the runner uses the production helper from the
     # shared checkout, rather than duplicating its order logic here.
-    from caisen.fixed_backtest import calculate_metrics, simulate_fixed_trades
+    from caisen.backtest import calculate_metrics, simulate_fixed_trades
 
     src = Path(path)
     baseline = _load_account(BASELINE / "accounts" / f"stock-{code}.json")
@@ -207,7 +207,7 @@ def main():
                 "failed": len(errors), "elapsed_seconds": round(elapsed, 2),
                 "errors": errors}, ensure_ascii=False, indent=2), encoding="utf-8")
     completed.sort(key=lambda x: x["code"])
-    from caisen.fixed_backtest import STRATEGY_VERSION
+    from caisen.backtest import STRATEGY_VERSION
     summary = {"status": "complete" if len(completed) == 100 and not errors else "partial",
                "sample": "paired100", "run_id": args.output.name,
                "cutoff": CUTOFF, "snapshot_root": str(SNAPSHOT),

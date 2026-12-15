@@ -3,9 +3,10 @@ import math
 
 import pandas as pd
 
-from .fixed_backtest import (STOP_FRACTION, STRATEGY_VERSION, SUPPORT_SPRING_TARGET_METHOD,
+from .backtest import (STOP_FRACTION, STRATEGY_VERSION, SUPPORT_SPRING_TARGET_METHOD,
                              TARGET_METHOD, _select_measured_target, _signal_global_index)
-from .patterns import _at, flag_structure_exit_buffer
+from .pattern_engine.patterns import _at
+from .pattern_engine.primitives import flag_structure_exit_buffer
 
 BUY_CANDIDATE_PATTERN_TYPES = frozenset({
     'w_bottom', 'inverse_head_shoulders', 'triangle_bottom', 'pure_neckline_bottom', 'bull_flag',

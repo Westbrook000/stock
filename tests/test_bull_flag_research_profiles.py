@@ -45,7 +45,7 @@ def test_000514_early_flag_requires_the_lower_pole_gain_gate():
 
     import pandas as pd
 
-    from caisen.daily_incremental import recognize_daily_history
+    from caisen.pattern_engine.session import recognize_daily_history
 
     # Local 000514 daily bars from 2023-12-01 through 2024-03-12, including ATR warmup.
     fixture = Path(__file__).parent / "fixtures" / "bull_flag_pole_gain_000514.csv"
@@ -83,7 +83,7 @@ def test_000514_early_flag_requires_the_lower_pole_gain_gate():
 def test_workbench_accepts_stop_reentry_profile_for_a_flag_scan_and_fixed_backtest(monkeypatch):
     from types import SimpleNamespace
 
-    from caisen import api, daily_research
+    from caisen import api, backtest as daily_research
 
     monkeypatch.setattr(api, "discover_instruments", lambda root: [])
     monkeypatch.setattr(api, "create_scan_run", lambda *args, **kwargs: None)
@@ -111,8 +111,9 @@ def test_daily_reentry_archives_signals_and_orders_from_one_causal_replay(tmp_pa
 
     import pandas as pd
 
-    from caisen import daily_research, fixed_backtest
-    from caisen.market import InstrumentFile
+    from caisen import backtest as daily_research
+    from caisen import backtest as fixed_backtest
+    from caisen.market_data import InstrumentFile
 
     universe = tmp_path / "universe.json"
     universe.write_text(json.dumps({"id": "fixture", "stocks": ["600001"], "etfs": []}))
@@ -168,7 +169,7 @@ def test_daily_reentry_archives_signals_and_orders_from_one_causal_replay(tmp_pa
 def test_default_workbench_scans_and_replays_the_combined_flag_strategy(monkeypatch):
     from types import SimpleNamespace
 
-    from caisen import api, daily_research
+    from caisen import api, backtest as daily_research
 
     monkeypatch.setattr(api, "discover_instruments", lambda root: [])
     monkeypatch.setattr(api, "create_scan_run", lambda *args, **kwargs: None)

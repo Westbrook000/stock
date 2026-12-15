@@ -17,14 +17,14 @@ REPO = Path(__file__).resolve().parents[1]
 STOCK_ROOT = REPO.parent
 sys.path.insert(0, str(REPO))
 
-from caisen.daily_incremental import (  # noqa: E402
+from caisen.pattern_engine.session import (  # noqa: E402
     BOUNDARY_FIRST_ENGINE_VERSION,
     DailyRecognitionSession,
     ENGINE_VERSION,
     SOURCE_RULE_VERSION,
 )
-from caisen.daily_research import load_research_bars  # noqa: E402
-from caisen.main_bottoms import PIVOT_SCALES  # noqa: E402
+from caisen.backtest import load_research_bars  # noqa: E402
+from caisen.pattern_engine.main_bottoms import PIVOT_SCALES  # noqa: E402
 
 INPUT_PATH = STOCK_ROOT / "data" / "stocks" / "600108.csv"
 OUT_HTML = REPO / "reports" / "600108-multiscale-pivots-full-history-20261106.html"

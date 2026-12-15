@@ -27,10 +27,10 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from ..daily_incremental import BOUNDARY_FIRST_ENGINE_VERSION
-from ..daily_incremental import ENGINE_VERSION as DAILY_ENGINE_VERSION
-from ..main_bottoms import MAIN_RULES
-from ..market import ALIASES, TICK_RULE_VERSION, TICK_SIZE_SOURCE_URLS, discover_instruments, resolve_instrument_tick
+from ..pattern_engine.session import BOUNDARY_FIRST_ENGINE_VERSION
+from ..pattern_engine.session import ENGINE_VERSION as DAILY_ENGINE_VERSION
+from ..pattern_engine.main_bottoms import MAIN_RULES
+from ..market_data import ALIASES, TICK_RULE_VERSION, TICK_SIZE_SOURCE_URLS, discover_instruments, resolve_instrument_tick
 from ..pattern_engine.contracts import resolve_legacy_hook
 from ..runtime_identity import LOADED_SOURCE_IDENTITY, capture_source_identity
 from .adapter import LOT_SIZE, ExecutionAdapter, iso_date
@@ -166,7 +166,7 @@ def client_date() -> str:
 
 def instrument_tick(root: str | Path, instrument: Any) -> tuple[float, str]:
     """Resolve tick size and tick rule source for an instrument."""
-    from ..research_snapshot import MANIFEST, REGISTRY
+    from ..market_data.snapshot import MANIFEST, REGISTRY
 
     root_path = Path(root)
     if (root_path / MANIFEST).is_file():
@@ -185,14 +185,14 @@ def instrument_tick(root: str | Path, instrument: Any) -> tuple[float, str]:
 def current_execution_source_hashes() -> dict[str, str]:
     """Hash core execution and recognition source files for benchmark parity checks."""
     names = (
-        "caisen/daily_incremental.py",
-        "caisen/main_bottoms.py",
-        "caisen/structure_boundary.py",
-        "caisen/market.py",
+        "caisen/pattern_engine/session.py",
+        "caisen/pattern_engine/main_bottoms.py",
+        "caisen/pattern_engine/structure_boundary.py",
+        "caisen/market_data/bars.py",
         "caisen/rules/patterns.v2.json",
-        "caisen/fixed_backtest.py",
+        "caisen/backtest/fixed_runner.py",
         "caisen/research_config.py",
-        "caisen/daily_research.py",
+        "caisen/backtest/research_runner.py",
         "scripts/benchmark_current_rule_workers.py",
     )
     hashes: dict[str, str] = {}
@@ -352,7 +352,7 @@ def validated_benchmark_config(
             selected_ledger_signature = selected_run.get("ledger_signature_sha256")
             selected_event_signature = selected_run.get("event_signature_sha256")
             rss_cap = resolve_legacy_hook(
-                "caisen.daily_research",
+                "caisen.backtest",
                 "BENCHMARK_PROCESS_TREE_RSS_CAP",
                 BENCHMARK_PROCESS_TREE_RSS_CAP,
             )
@@ -907,7 +907,7 @@ def prepare_account(
     recognized = time.perf_counter()
     if getattr(recognition_config, "flag_stop_reentry", False):
         reentry_fn = resolve_legacy_hook(
-            "caisen.fixed_backtest", "simulate_flag_reentry_history", simulate_flag_reentry_history
+            "caisen.backtest", "simulate_flag_reentry_history", simulate_flag_reentry_history
         )
         replay = reentry_fn(
             bars,
@@ -948,7 +948,7 @@ def prepare_account(
             "recognition_config": recognition_config,
             "causal_replay": replay,
         }
-    from ..daily_incremental import generate_daily_signals
+    from ..pattern_engine.session import generate_daily_signals
 
     recognition_stats: dict[str, Any] = {}
     patterns = []
@@ -975,7 +975,7 @@ def prepare_account(
         )
         with config_context:
             if include_pattern_history:
-                from ..daily_incremental import recognize_daily_history
+                from ..pattern_engine.session import recognize_daily_history
 
                 recognized_result = recognize_daily_history(
                     bars,
@@ -1101,7 +1101,7 @@ def account_from_prepared(
         if replay is None:
             replay_started = time.perf_counter()
             sim_fn = resolve_legacy_hook(
-                "caisen.daily_research", "simulate_fixed_trades", simulate_fixed_trades
+                "caisen.backtest", "simulate_fixed_trades", simulate_fixed_trades
             )
             replay = sim_fn(
                 prepared["bars"],
@@ -1367,7 +1367,7 @@ def run_daily_research(
         raise ValueError("pattern history requires recognition without signal cache")
     snapshot: dict[str, Any] | None = None
     if snapshot_root is not None:
-        from ..research_snapshot import UNIVERSE, verify_snapshot
+        from ..market_data.snapshot import UNIVERSE, verify_snapshot
 
         resolved_root = Path(snapshot_root).resolve()
         snapshot = verify_snapshot(resolved_root)
@@ -1377,12 +1377,12 @@ def run_daily_research(
         universe_path = resolved_root / UNIVERSE
     else:
         resolved_root = Path(root) if root else _REPO_ROOT
-    time_mod = resolve_legacy_hook("caisen.daily_research", "time", time)
+    time_mod = resolve_legacy_hook("caisen.backtest", "time", time)
     loaded_identity = resolve_legacy_hook(
-        "caisen.daily_research", "LOADED_SOURCE_IDENTITY", LOADED_SOURCE_IDENTITY
+        "caisen.backtest", "LOADED_SOURCE_IDENTITY", LOADED_SOURCE_IDENTITY
     )
     capture_identity_fn = resolve_legacy_hook(
-        "caisen.daily_research", "capture_source_identity", capture_source_identity
+        "caisen.backtest", "capture_source_identity", capture_source_identity
     )
     release_started = time_mod.perf_counter()
     universe = load_universe(universe_path, allow_test=allow_test_universe)
@@ -1688,7 +1688,7 @@ def run_daily_research(
                         )
                     else:
                         prepare_fn = resolve_legacy_hook(
-                            "caisen.daily_research", "_prepare_account", prepare_account
+                            "caisen.backtest", "_prepare_account", prepare_account
                         )
                         if prepare_fn is prepare_account:
                             future = executor.submit(

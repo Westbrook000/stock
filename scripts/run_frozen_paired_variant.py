@@ -11,7 +11,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from caisen.daily_research import run_daily_research  # noqa: E402
+from caisen.backtest import run_daily_research  # noqa: E402
 from caisen.paired_replay import VARIANT_NAMES  # noqa: E402
 from caisen.research_config import resolve_named_experiment  # noqa: E402
 from summarize_paired_breakout_replay import verify_input_snapshot  # noqa: E402

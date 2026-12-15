@@ -18,9 +18,9 @@ from uuid import uuid4
 
 import pandas as pd
 
-from ..daily_incremental import ENGINE_VERSION as DAILY_ENGINE_VERSION
-from ..main_bottoms import MAIN_RULES
-from ..market import discover_instruments
+from ..pattern_engine.session import ENGINE_VERSION as DAILY_ENGINE_VERSION
+from ..pattern_engine.main_bottoms import MAIN_RULES
+from ..market_data import discover_instruments
 from .adapter import iso_date
 from .fixed_runner import STRATEGY_VERSION
 

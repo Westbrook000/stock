@@ -4,7 +4,7 @@ from pathlib import Path
 import pandas as pd
 
 from caisen.api import _decision_patterns_by_timeframe, _supported_main_patterns
-from caisen.daily_incremental import recognize_daily_history
+from caisen.pattern_engine.session import recognize_daily_history
 from caisen.decision import synthesize_decision
 from caisen.research_config import production_default_recognition_config, recognition_experiment
 from caisen.scan_summary import scan_summary

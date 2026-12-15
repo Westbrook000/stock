@@ -243,7 +243,7 @@ def start_daily_backtest_service(params: Dict[str, Any]) -> Dict[str, Any]:
     recognition_config = resolve_cfg_fn(cast(Optional[str], experiment))
 
     resolve_daily_research_config = get_resolve_daily_research_config()
-    daily_research_mod = sys.modules.get("caisen.daily_research")
+    daily_research_mod = sys.modules.get("caisen.backtest")
     try:
         effective = resolve_daily_research_config(execution_mode="spawn")
     except Exception as error:

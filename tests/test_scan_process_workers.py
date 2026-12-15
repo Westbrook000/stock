@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from caisen.market import InstrumentFile, discover_instruments
+from caisen.market_data import InstrumentFile, discover_instruments
 from caisen import api
 from caisen.store import create_scan_run, get_scan_run, query_scan_results
 

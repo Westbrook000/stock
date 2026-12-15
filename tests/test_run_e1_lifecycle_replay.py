@@ -6,7 +6,7 @@ import pytest
 
 
 def _run_preflight(tmp_path, monkeypatch, members, registry):
-    from caisen import daily_research
+    from caisen import backtest as daily_research
     from scripts import run_e1_lifecycle_replay as runner
 
     snapshot = tmp_path / "snapshot"

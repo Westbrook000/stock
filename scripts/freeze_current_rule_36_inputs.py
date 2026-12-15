@@ -127,8 +127,8 @@ def freeze(reference_manifest_path=REFERENCE_MANIFEST, source_map_path=PAIRED_SO
         files.append(row)
 
     # Verify every copied input with the regular data loader and pinned quote settings.
-    from caisen.daily_research import load_research_bars
-    from caisen.market import discover_instruments
+    from caisen.backtest import load_research_bars
+    from caisen.market_data import discover_instruments
     instruments = {(item.kind, item.code): item for item in discover_instruments(output_root)}
     for row in files:
         loaded = load_research_bars(instruments[(row["kind"], row["code"])], root=output_root)

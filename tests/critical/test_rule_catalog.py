@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from caisen.patterns import BOOK_PATTERNS, LEGACY_PATTERN_LABELS
+from caisen.pattern_engine.patterns import BOOK_PATTERNS, LEGACY_PATTERN_LABELS
 from caisen.rules.catalog import RuleCatalogError, load_rule_catalog, validate_rule_catalog
 
 

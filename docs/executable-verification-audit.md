@@ -115,7 +115,7 @@
 
 ### 3.1 必须保留在自然语言中的 5 类信息
 1. **思维方法与工程取舍原则**：`AGENTS.md` 中的第一性原理分析、[`docs/agents/domain.md`](agents/domain.md) 领域建模工作法、[`docs/agents/issue-tracker.md`](agents/issue-tracker.md) `.scratch/` 议题协作约定。
-2. **产品边界与合规免责声明**：[`CAPABILITY-MAP.md`](../CAPABILITY-MAP.md) 与 [`README.md`](../README.md) 中“不连接券商、不自动下单、`SELL_IF_HELD`、不输出未校准上涨概率”。
+2. **产品边界与合规免责声明**。本地研究工作台的用途见 [`README.md`](../README.md)。产品不连接券商、不自动下单、不输出未校准的上涨概率，卖出提示 `SELL_IF_HELD` 仅适用于已有持仓。
 3. **原书规则出处与工程阈值归因**：[`docs/rule-source-audit.md`](rule-source-audit.md) 与 [`docs/rule-cards.md`](rule-cards.md) 中区分原书出处与工程经验初值。
 4. **架构决策原因与已否决备选方案**：[`docs/adr/*.md`](adr/) 中的 `Considered Options`。
 5. **需要人工判断的历史例外授权**：[`CONSTRAINTS.md`](../CONSTRAINTS.md#L32-L50) 中经过用户明确批准的历史基线变更原因与不可测边界说明。

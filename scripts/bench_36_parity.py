@@ -19,8 +19,8 @@ REPO = Path(__file__).resolve().parents[1]
 ROOT = REPO.parent
 sys.path.insert(0, str(REPO))
 
-from caisen.daily_research import UNIVERSE_ID, load_research_bars, run_daily_research  # noqa: E402
-from caisen.market import discover_instruments  # noqa: E402
+from caisen.backtest import UNIVERSE_ID, load_research_bars, run_daily_research  # noqa: E402
+from caisen.market_data import discover_instruments  # noqa: E402
 
 UNIVERSE_PATH = REPO / "research" / "universes" / (UNIVERSE_ID + ".json")
 BENCH_PATH = REPO / "reports" / "daily-research" / "benchmark" / "benchmark-execution-v6-current-rules-36.json"

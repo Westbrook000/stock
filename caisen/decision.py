@@ -3,10 +3,10 @@
 from datetime import date
 from math import isfinite
 
-from .patterns import PATTERN_LABELS
+from .pattern_engine.patterns import PATTERN_LABELS
 from .plans import BUY_CANDIDATE_PATTERN_TYPES, build_trade_plan
 from .migration import SUPPORTED_NEW_PATH_TYPES, migration_status
-from .structure_boundary import TERMINAL_PATTERN_STATES
+from .pattern_engine.structure_boundary import TERMINAL_PATTERN_STATES
 
 
 _ACTION_ORDER = {"CONSIDER_BUY": 0, "WATCH": 1, "WAIT": 2, "HOLD": 3, "SELL_IF_HELD": 4, "INSUFFICIENT_DATA": 5}

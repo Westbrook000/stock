@@ -258,7 +258,7 @@ def _neckline_formation_coverage(high_values, atr_values, line, start, end, tick
     if tolerances is None:
         tolerances = np.maximum(float(rules.get("minimum_tolerance_ticks", 2)) * tick_size,
             np.where(np.isfinite(atr_values), float(rules.get("tolerance_atr", .5)) * np.asarray(atr_values), 0.))
-    excess, worst = resolve_legacy_hook("caisen.main_bottoms", "_line_coverage_prefixes", _line_coverage_prefixes)(high_values, tolerances,
+    excess, worst = resolve_legacy_hook("caisen.pattern_engine.main_bottoms", "_line_coverage_prefixes", _line_coverage_prefixes)(high_values, tolerances,
         line["slope"], line["intercept"], start, [end], cache=cache)[end]
     return {"passed": excess <= 1e-10, "start_index": start, "end_index": end,
             "maximum_excess": float(excess), "worst_index": worst,
@@ -278,7 +278,7 @@ def _internal_rebound_coverage(high_values, atr_values, line, segments, tick_siz
     reports = []
     for start, end in segments:
         report = resolve_legacy_hook(
-            "caisen.main_bottoms", "_neckline_formation_coverage", _neckline_formation_coverage
+            "caisen.pattern_engine.main_bottoms", "_neckline_formation_coverage", _neckline_formation_coverage
         )(
             high_values, atr_values, line, start, end, tick_size,
             cache=cache, tolerances=tolerances)
@@ -379,7 +379,7 @@ def _touch_interval_minima(touch_indices, low_indices, low_prices, low_range_ind
         left, right = touches[position], touches[position + 1]
         low_start = bisect_right(low_indices, left)
         low_end = bisect_left(low_indices, right)
-        value = resolve_legacy_hook("caisen.main_bottoms", "_range_minimum", _range_minimum)(low_range_index, low_start, low_end)
+        value = resolve_legacy_hook("caisen.pattern_engine.main_bottoms", "_range_minimum", _range_minimum)(low_range_index, low_start, low_end)
         minima.append(float(value) if value is not None else np.inf)
     for index in changed_low_indexes:
         position = bisect_right(touches, index) - 1
@@ -416,7 +416,7 @@ def _cached_touch_gap_minimum(index, left_position, right_position, cache):
     left_position, right_position = int(left_position), int(right_position)
     key = (left_position, right_position)
     if key not in cache:
-        cache[key] = resolve_legacy_hook("caisen.main_bottoms", "_touch_gap_minimum", _touch_gap_minimum)(index, left_position, right_position)
+        cache[key] = resolve_legacy_hook("caisen.pattern_engine.main_bottoms", "_touch_gap_minimum", _touch_gap_minimum)(index, left_position, right_position)
     return cache[key]
 
 
@@ -470,7 +470,7 @@ class _PotentialNecklinePairCache:
                     continue
                 self.stats["boundary_pairs_generated"] += 1
                 base = _line((left.index, left.price), (right.index, right.price))
-                line = resolve_legacy_hook("caisen.main_bottoms", "_qualify_neckline_slope", _qualify_neckline_slope)(base, left.index, right.index)
+                line = resolve_legacy_hook("caisen.pattern_engine.main_bottoms", "_qualify_neckline_slope", _qualify_neckline_slope)(base, left.index, right.index)
                 entry = {"line": line, "coverage_end": max(left.confirmed_at, right.confirmed_at),
                          "anchors_within_tolerance": False, "coverage_passed": None}
                 if line is not None:
@@ -877,7 +877,7 @@ def _independent_neckline_tests(pivots, first_trough, last_anchor, atr_values, d
             base_line = line
         else:
             base_line = _line((left.index, left.price), (right.index, right.price))
-            line = resolve_legacy_hook("caisen.main_bottoms", "_qualify_neckline_slope", _qualify_neckline_slope)(base_line, left.index, right.index)
+            line = resolve_legacy_hook("caisen.pattern_engine.main_bottoms", "_qualify_neckline_slope", _qualify_neckline_slope)(base_line, left.index, right.index)
         if line is None:
             start_level = _at(base_line, left.index)
             end_level = _at(base_line, right.index)
@@ -949,7 +949,7 @@ def _independent_neckline_tests(pivots, first_trough, last_anchor, atr_values, d
             continue
         start = eligible_prefixes[0][0][0][0].index
         coverage_ends = [coverage_end for _, coverage_end in eligible_prefixes]
-        coverage_by_end = resolve_legacy_hook("caisen.main_bottoms", "_line_coverage_prefixes", _line_coverage_prefixes)(
+        coverage_by_end = resolve_legacy_hook("caisen.pattern_engine.main_bottoms", "_line_coverage_prefixes", _line_coverage_prefixes)(
             high_values, coverage_tolerances, line["slope"], line["intercept"], start,
             coverage_ends,
             cache=(bars.attrs.get("neckline_coverage_cache") if bars is not None else None))
@@ -1322,7 +1322,7 @@ def _structure_candidates(pivots, timeframe, atr_values=None, tick_size=0.01,
                 if len(seg) and float(np.min(seg)) < head_price - head_tol:
                     continue
             if not resolve_legacy_hook(
-                    "caisen.main_bottoms", "_ihs_right_shoulder_intact", _ihs_right_shoulder_intact)(
+                    "caisen.pattern_engine.main_bottoms", "_ihs_right_shoulder_intact", _ihs_right_shoulder_intact)(
                     head, right, shoulder_lows, atr_values, tick_size,
                     low_pivot_indexes=shoulder_low_idx_arg):
                 continue
@@ -1522,14 +1522,14 @@ def _make_main_pattern(bars, code, kind, timeframe, family, sequence, pivots,
                 or max(left_leg, right_leg) / min(left_leg, right_leg) > maximum_leg_ratio):
             return None
         if not resolve_legacy_hook(
-                "caisen.main_bottoms", "_ihs_shoulders_have_depth", _ihs_shoulders_have_depth)(
+                "caisen.pattern_engine.main_bottoms", "_ihs_shoulders_have_depth", _ihs_shoulders_have_depth)(
                 low_pivots[0], head, low_pivots[-1], atr_values, tick_size):
             return None
         if not _ihs_valley_intact(low_pivots[0], head, low_pivots[-1],
                                   pivots, atr_values, tick_size, low_values=low_values):
             return None
         if not resolve_legacy_hook(
-                "caisen.main_bottoms", "_ihs_right_shoulder_intact", _ihs_right_shoulder_intact)(
+                "caisen.pattern_engine.main_bottoms", "_ihs_right_shoulder_intact", _ihs_right_shoulder_intact)(
                 head, low_pivots[-1], pivots, atr_values, tick_size):
             return None
     minimum_test_count = _minimum_neckline_test_count()
@@ -1570,7 +1570,7 @@ def _make_main_pattern(bars, code, kind, timeframe, family, sequence, pivots,
     search_start = pressure_search_start(dates, timeframe)
     triangle_fixed_neckline = None
     if family == "triangle_bottom":
-        triangle_fixed_neckline = resolve_legacy_hook("caisen.main_bottoms", "_qualify_neckline_slope", _qualify_neckline_slope)(
+        triangle_fixed_neckline = resolve_legacy_hook("caisen.pattern_engine.main_bottoms", "_qualify_neckline_slope", _qualify_neckline_slope)(
             _line((triangle_highs[0].index, triangle_highs[0].price),
                   (triangle_highs[-1].index, triangle_highs[-1].price)),
             triangle_highs[0].index,
@@ -1578,7 +1578,7 @@ def _make_main_pattern(bars, code, kind, timeframe, family, sequence, pivots,
         )
         if triangle_fixed_neckline is None:
             return None
-    neckline_candidates = resolve_legacy_hook("caisen.main_bottoms", "_independent_neckline_tests", _independent_neckline_tests)(
+    neckline_candidates = resolve_legacy_hook("caisen.pattern_engine.main_bottoms", "_independent_neckline_tests", _independent_neckline_tests)(
         pivots, first_trough, last_anchor, atr_values, dates, tick_size, timeframe,
         search_window_start=(search_start if family in {"w_bottom", "inverse_head_shoulders"} else None),
         lower_index=(search_start if family in {"w_bottom", "inverse_head_shoulders"} else first_trough.index),
@@ -1603,7 +1603,7 @@ def _make_main_pattern(bars, code, kind, timeframe, family, sequence, pivots,
         low_pivots = triangle_lows
         neckline = _line((high_pivots[0].index, high_pivots[0].price),
                          (high_pivots[-1].index, high_pivots[-1].price))
-        neckline = resolve_legacy_hook("caisen.main_bottoms", "_qualify_neckline_slope", _qualify_neckline_slope)(neckline, high_pivots[0].index, high_pivots[-1].index)
+        neckline = resolve_legacy_hook("caisen.pattern_engine.main_bottoms", "_qualify_neckline_slope", _qualify_neckline_slope)(neckline, high_pivots[0].index, high_pivots[-1].index)
         if neckline is None:
             return None
         filtered_candidates = []
@@ -1683,7 +1683,7 @@ def _make_main_pattern(bars, code, kind, timeframe, family, sequence, pivots,
         maximum_shoulder_gap = float(MAIN_RULES.get("inverse_head_shoulders", {}).get(
             "maximum_shoulder_gap_to_head_depth_ratio", 0.50))
         for candidate in neckline_candidates:
-            candidate_line = resolve_legacy_hook("caisen.main_bottoms", "_qualify_neckline_slope", _qualify_neckline_slope)(
+            candidate_line = resolve_legacy_hook("caisen.pattern_engine.main_bottoms", "_qualify_neckline_slope", _qualify_neckline_slope)(
                 candidate["line"], candidate["tests"][0]["pivot_index"],
                 candidate["tests"][-1]["pivot_index"])
             if candidate_line is None:
@@ -1830,7 +1830,7 @@ def _make_main_pattern(bars, code, kind, timeframe, family, sequence, pivots,
         formation_end = max(structure_known_at, candidate["frozen_index"])
         formation_start = formation_start_index(geometry_start, candidate["tests"])
         coverage = resolve_legacy_hook(
-            "caisen.main_bottoms", "_neckline_formation_coverage", _neckline_formation_coverage)(
+            "caisen.pattern_engine.main_bottoms", "_neckline_formation_coverage", _neckline_formation_coverage)(
             high_values, atr_values, candidate["line"],
             formation_start, formation_end, tick_size, cache=frame.attrs.get("neckline_coverage_cache"),
             tolerances=frame.attrs.get("neckline_coverage_tolerances"))

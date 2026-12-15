@@ -1,5 +1,4 @@
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -8,7 +7,7 @@ from fastapi import HTTPException
 
 
 def test_daily_backtest_routes_use_fixed_universe_and_persist_report(monkeypatch, tmp_path):
-    from caisen import daily_research
+    from caisen import backtest as daily_research
     from caisen.research_config import MARKET_RECOGNITION_EXPERIMENT, resolve_named_experiment
     calls = {}
     persisted = []
@@ -56,10 +55,13 @@ def test_daily_backtest_routes_use_fixed_universe_and_persist_report(monkeypatch
                 "artifacts": {"html_path": str(report_path), "json_path": str(tmp_path / "daily.json")},
                 "timings": {"elapsed_seconds": 1.0}}
 
-    import sys
-    monkeypatch.setitem(sys.modules, "caisen.daily_research", SimpleNamespace(
-        run_daily_research=fake_runner,
-        resolve_daily_research_config=lambda execution_mode: {**effective, "execution_mode": execution_mode}))
+    import caisen.backtest as backtest_mod
+    monkeypatch.setattr(backtest_mod, "run_daily_research", fake_runner)
+    monkeypatch.setattr(
+        backtest_mod,
+        "resolve_daily_research_config",
+        lambda execution_mode: {**effective, "execution_mode": execution_mode},
+    )
     persist_job = api._persist_job
     def capture_persisted_job(job_id, job):
         persisted.append({**job, "current": dict(job.get("current") or {})})
@@ -126,11 +128,10 @@ def test_daily_backtest_rejects_runtime_configuration(monkeypatch):
 
 
 def test_daily_backtest_reports_configuration_resolution_failure(monkeypatch):
-    import sys
+    import caisen.backtest as backtest_mod
     def fail_to_resolve(**_kwargs):
         raise ValueError("no current engine policy")
-    monkeypatch.setitem(sys.modules, "caisen.daily_research", SimpleNamespace(
-        resolve_daily_research_config=fail_to_resolve))
+    monkeypatch.setattr(backtest_mod, "resolve_daily_research_config", fail_to_resolve)
     with pytest.raises(HTTPException) as error:
         api.start_daily_backtest({})
     assert error.value.status_code == 503

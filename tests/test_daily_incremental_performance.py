@@ -1,6 +1,6 @@
 import pandas as pd
 
-from caisen.daily_incremental import DailyRecognitionSession
+from caisen.pattern_engine.session import DailyRecognitionSession
 from caisen.research_config import RecognitionExperimentConfig, recognition_experiment
 from caisen.schemas import Pivot
 

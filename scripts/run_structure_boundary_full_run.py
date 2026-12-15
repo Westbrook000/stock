@@ -84,7 +84,7 @@ def main():
     if str(code_root) not in sys.path:
         sys.path.insert(0, str(code_root))
 
-    from caisen.daily_research import (  # imported after choosing the source version
+    from caisen.backtest import (  # imported after choosing the source version
         BENCHMARK_PROCESS_TREE_RSS_CAP,
         _all_ledger_checks_pass,
         run_daily_research,

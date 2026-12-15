@@ -1,7 +1,7 @@
 """Backtrader ledger invariants for the single approved daily strategy."""
 import pandas as pd
 import pytest
-from caisen.fixed_backtest import simulate_fixed_trades
+from caisen.backtest import simulate_fixed_trades
 from caisen.backtest import run_backtest
 
 

@@ -25,8 +25,8 @@ for _thread_env in ("OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "OMP_NUM_THREADS"
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from caisen import daily_research as research  # noqa: E402
-from caisen.market import discover_instruments  # noqa: E402
+from caisen import backtest as research  # noqa: E402
+from caisen.market_data import discover_instruments  # noqa: E402
 from caisen.research_config import RecognitionExperimentConfig  # noqa: E402
 
 
@@ -411,10 +411,10 @@ def run_policy(reference_manifest_path, snapshot_root, universe_path,
     callback = progress_callback or (lambda item: print(json.dumps(item, ensure_ascii=False), flush=True))
     versions = research._version_metadata()
     source_hashes = {name: _sha256(REPO / name) for name in (
-        "caisen/daily_incremental.py", "caisen/main_bottoms.py", "caisen/structure_boundary.py",
-        "caisen/market.py",
-        "caisen/rules/patterns.v2.json", "caisen/fixed_backtest.py",
-        "caisen/research_config.py", "caisen/daily_research.py",
+        "caisen/pattern_engine/session.py", "caisen/pattern_engine/main_bottoms.py", "caisen/pattern_engine/structure_boundary.py",
+        "caisen/market_data/bars.py",
+        "caisen/rules/patterns.v2.json", "caisen/backtest/fixed_runner.py",
+        "caisen/research_config.py", "caisen/backtest/research_runner.py",
         "scripts/benchmark_current_rule_workers.py")}
     runs = {}
     peaks = {}

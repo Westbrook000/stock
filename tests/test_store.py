@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 from caisen import store
-from caisen.daily_incremental import DailyRecognitionSession
+from caisen.pattern_engine.session import DailyRecognitionSession
 from caisen.schemas import Pattern, Pivot
 from caisen.store import connect, get_pattern, save_pattern, save_patterns
 
@@ -245,7 +245,7 @@ class StoreTests(unittest.TestCase):
                     "family": "w_bottom", "scale": "2atr_5pct", "sequence": points,
                     "pattern": pattern, "structure_known_at": 1}
 
-                from caisen.structure_boundary import attach_joint_lifecycle
+                from caisen.pattern_engine.structure_boundary import attach_joint_lifecycle
                 attach_joint_lifecycle(pattern, discovered_at="2025-01-02",
                                        discovery_kind="session_observation")
                 prefix = pattern.to_dict()

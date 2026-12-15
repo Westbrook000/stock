@@ -44,6 +44,6 @@ def test_suppressed_bull_flag_does_not_leak_progress_reason():
     assert "bull_flag_target_locked" not in decision["reason_codes"]
 
 
-def test_app_js_reason_names_maps_bull_flag_prior_high_cleared():
-    app_js = (Path(__file__).parents[1] / "caisen" / "static" / "app.js").read_text(encoding="utf-8")
-    assert "bull_flag_prior_high_cleared:'旗形已有效站上前高，等幅目标已确认'" in app_js
+def test_reason_labels_maps_bull_flag_prior_high_cleared():
+    catalog = (Path(__file__).parents[1] / "frontend" / "src" / "lib" / "patternCatalog.ts").read_text(encoding="utf-8")
+    assert "bull_flag_prior_high_cleared: '旗形已有效站上前高，等幅目标已确认'" in catalog

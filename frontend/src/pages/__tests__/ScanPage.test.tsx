@@ -128,7 +128,7 @@ describe('ScanPage workbench slice', () => {
     fireEvent.click(detailBtn);
 
     await waitFor(() => {
-      expect(screen.getByText('代码：000001')).toBeInTheDocument();
+      expect(screen.getByLabelText('代码')).toHaveValue('000001');
     });
   });
 

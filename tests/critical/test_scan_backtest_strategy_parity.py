@@ -14,7 +14,7 @@ from caisen.research_config import (
     resolve_named_experiment,
 )
 
-_FIXTURE_000514 = Path(__file__).parent / "fixtures" / "bull_flag_pole_gain_000514.csv"
+_FIXTURE_000514 = Path(__file__).resolve().parents[1] / "fixtures" / "bull_flag_pole_gain_000514.csv"
 _PATTERN_ID_000514 = "000514-1d-bull_flag-2024-02-08-2024-02-28-2024-03-08"
 
 
@@ -108,7 +108,7 @@ def test_five_year_scan_window_matches_full_history_backtest_recognition(tmp_pat
 
 
 def _resolve_local_data_root():
-    for candidate in (Path(__file__).resolve().parents[1], Path("/Volumes/ZhiTai/stock")):
+    for candidate in (Path(__file__).resolve().parents[2], Path("/Volumes/ZhiTai/stock")):
         if (candidate / "data" / "stocks").is_dir():
             return candidate
     return None

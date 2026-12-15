@@ -81,12 +81,12 @@ def test_unknown_source_status_is_rejected():
 
 
 def test_rule_json_is_valid_utf8_json():
-    path = Path(__file__).parents[1] / "caisen" / "rules" / "patterns.v2.json"
+    path = Path(__file__).parents[2] / "caisen" / "rules" / "patterns.v2.json"
     json.loads(path.read_text(encoding="utf-8"))
 
 
 def test_active_catalog_entries_match_included_source_audit_rows():
-    audit_path = Path(__file__).parents[1] / "docs" / "rule-source-audit.md"
+    audit_path = Path(__file__).parents[2] / "docs" / "rule-source-audit.md"
     text = audit_path.read_text(encoding="utf-8")
     included_ids = set()
     for line in text.splitlines():
@@ -106,7 +106,7 @@ def test_retired_composite_patterns_remain_audited_but_are_not_active():
 
 
 def test_rule_cards_document_every_active_rule_id():
-    cards_path = Path(__file__).parents[1] / "docs" / "rule-cards.md"
+    cards_path = Path(__file__).parents[2] / "docs" / "rule-cards.md"
     cards = cards_path.read_text(encoding="utf-8")
     catalog_ids = {item["rule_id"] for item in load_rule_catalog()["patterns"]}
 

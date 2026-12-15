@@ -34,22 +34,13 @@ line-length = 120
 extend-exclude = [
     ".venv",
     ".worktrees",
-    "caisen/static",
     "docs",
     "reports",
     "research",
     "third_party",
     # Legacy files grandfathered until refactored by subsequent slices:
-    "caisen/daily_incremental.py",
-    "caisen/daily_research.py",
-    "caisen/fixed_backtest.py",
     "caisen/indicators.py",
-    "caisen/main_bottoms.py",
     "caisen/paired_replay.py",
-    "caisen/patterns.py",
-    "caisen/pole_patterns.py",
-    "caisen/pure_neckline.py",
-    "caisen/support_spring.py",
     "caisen/v16_baseline",
     "tests/test_data_refresh.py",
     "tests/test_delayed_maturity_breakout.py",
@@ -74,6 +65,17 @@ extend-exclude = [
 # Baseline rules that catch syntax, undefined-name, and import bugs without
 # churn on legacy monoliths; tighten per newly refactored deep module.
 select = ["E4", "E7", "E9", "F"]
+
+[tool.ruff.lint.per-file-ignores]
+# Re-export shims intentionally import symbols for backward-compatible callers.
+"caisen/daily_incremental.py" = ["F401", "F403"]
+"caisen/daily_research.py" = ["F401", "F403"]
+"caisen/fixed_backtest.py" = ["F401", "F403"]
+"caisen/main_bottoms.py" = ["F401", "F403"]
+"caisen/patterns.py" = ["F401", "F403"]
+"caisen/pole_patterns.py" = ["F401", "F403"]
+"caisen/pure_neckline.py" = ["F401", "F403"]
+"caisen/support_spring.py" = ["F401", "F403"]
 
 [tool.pyright]
 pythonVersion = "3.9"

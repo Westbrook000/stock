@@ -30,7 +30,7 @@ SOURCE_FILES = (
     "caisen/fixed_backtest.py",
     "caisen/daily_research.py",
     "caisen/market.py",
-    "caisen/api.py",
+    "caisen/api/__init__.py",
     "caisen/store.py",
     "caisen/rules/patterns.v2.json",
     "scripts/run_e1_lifecycle_replay.py",

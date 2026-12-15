@@ -90,7 +90,7 @@ export function historyPatterns<T extends ScanPatternLike>(
       : row.action === 'CONSIDER_BUY'
         ? [row.selected_plan?.pattern_id].filter(Boolean)
         : [];
-  const patterns = row.patterns ?? [];
+  const patterns = (row.patterns ?? []) as T[];
 
   if (options) {
     const timeframes = options.timeframes?.length ? options.timeframes : ['1d', '1w'];

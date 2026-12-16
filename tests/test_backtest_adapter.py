@@ -14,6 +14,7 @@ from caisen.backtest import (
     STARTING_CASH,
     BacktraderExecutionAdapter,
     ExecutionAdapter,
+    ExecutionPolicy,
     ExecutionResult,
     run_fixed_backtest,
     simulate_fixed_trades,
@@ -55,32 +56,19 @@ class _RecordingAdapter:
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
 
-    def prepare_market_data(self, bars: pd.DataFrame) -> dict[str, Any]:
-        dates = [str(d)[:10] for d in bars["date"]]
-        return {"eval_dates": dates, "date_to_index": {d: i for i, d in enumerate(dates)}}
-
-    def simulate_single_sleeve(
+    def execute_trade(
         self,
         bars: pd.DataFrame,
-        signals: Sequence[Mapping[str, Any]],
+        signal: Mapping[str, Any] | None,
         *,
-        cash: float = STARTING_CASH,
-        lot_size: int = LOT_SIZE,
-        sleeve: str | None = None,
-        flag_replay: Any = None,
-        flag_accounts: dict[str, Any] | None = None,
-        flag_broker_events: list[Any] | None = None,
-        split_date: str | None = None,
-        stop_on_exit: bool = False,
-        fixed_notional: float | None = None,
-        feed_start_index: int = 0,
-        prepared: Any = None,
+        policy: ExecutionPolicy | None = None,
     ) -> ExecutionResult:
-        del sleeve, flag_replay, flag_accounts, flag_broker_events, split_date, stop_on_exit, fixed_notional
-        del feed_start_index, prepared
-        self.calls.append({"signal_count": len(signals), "cash": cash, "lot_size": lot_size})
+        cfg = policy or {}
+        cash = float(cfg.get("cash", STARTING_CASH))
+        lot_size = int(cfg.get("lot_size", LOT_SIZE))
+        self.calls.append({"signal_count": 1 if signal is not None else 0, "cash": cash, "lot_size": lot_size})
         dates = [str(d)[:10] for d in bars["date"]]
-        sig = signals[0] if signals else None
+        sig = signal
         trades: list[dict[str, Any]] = []
         pnl = 0.0
         if sig is not None:
@@ -93,7 +81,7 @@ class _RecordingAdapter:
                     "exit_price": 11.0,
                     "shares": 1000,
                     "pnl": 1000.0,
-                    "return_pct": 1000.0 / float(cash),
+                    "return_pct": 1000.0 / cash,
                     "exit_reason": "end_of_period",
                     "holding_sessions": 1,
                     "holding_days": 1,
@@ -107,9 +95,9 @@ class _RecordingAdapter:
         curve = [
             {
                 "date": d,
-                "cash": float(cash) + (pnl if i == len(dates) - 1 else 0.0),
+                "cash": cash + (pnl if i == len(dates) - 1 else 0.0),
                 "invested_value": 0.0,
-                "equity": float(cash) + (pnl if i == len(dates) - 1 else 0.0),
+                "equity": cash + (pnl if i == len(dates) - 1 else 0.0),
                 "shares": 0,
             }
             for i, d in enumerate(dates)
@@ -119,7 +107,7 @@ class _RecordingAdapter:
             "rejections": [],
             "order_events": [],
             "daily_equity": curve,
-            "ending_equity": float(cash) + pnl,
+            "ending_equity": cash + pnl,
             "engine": self.engine_name,
             "accounting_checks": {
                 "cash_plus_position_equals_equity": True,

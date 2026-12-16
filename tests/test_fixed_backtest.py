@@ -4,11 +4,9 @@ import pandas as pd
 from types import SimpleNamespace
 from caisen.pattern_engine import patterns as patterns_module
 from caisen import backtest as fixed_backtest_module
-from caisen.v16_baseline import patterns as baseline_patterns_module
 
 from caisen.backtest import (
     STRATEGY_VERSION_V1,
-    STRATEGY_VERSION_V2,
     STRATEGY_VERSION,
     calculate_metrics,
     simulate_fixed_trades,

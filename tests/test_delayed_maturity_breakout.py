@@ -7,9 +7,7 @@ from pathlib import Path
 import shutil
 from types import SimpleNamespace
 
-import pandas as pd
 
-from caisen.pattern_engine.session import generate_daily_signals
 from caisen.backtest import load_research_bars
 from caisen.pattern_engine.main_bottoms import detect_main_bottoms
 from tests.local_inputs import require_local_input

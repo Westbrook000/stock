@@ -23,6 +23,15 @@ resolve_tool() {
     return 1
 }
 
+if command -v uv >/dev/null 2>&1; then
+    uv lock --check
+elif [ "${CAISEN_REQUIRE_TOOLCHAIN:-0}" = "1" ]; then
+    echo "ERROR: uv is required but not installed." >&2
+    exit 1
+else
+    echo "WARN: uv not found; skipping uv.lock check." >&2
+fi
+
 if RUFF_BIN="$(resolve_tool ruff)"; then
     "$RUFF_BIN" check caisen tests
 elif [ "${CAISEN_REQUIRE_TOOLCHAIN:-0}" = "1" ]; then

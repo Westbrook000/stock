@@ -144,16 +144,16 @@ def _make_triangle_top_bars(
     t2 = i_hi0 + max(12, round(0.86 * wedge_bars))
     for idx in range(i_hi0 + 1, i_end + 1):
         u = upper_at(idx)
-        l = lower_at(idx)
-        gap = max(u - l, 0.10)
-        mid = 0.5 * (u + l)
+        low_val = lower_at(idx)
+        gap = max(u - low_val, 0.10)
+        mid = 0.5 * (u + low_val)
         step = idx - i_hi0
         is_second_half = step > (wedge_bars // 2)
         if idx == t1 or idx == t2:
-            lo = l
-            o = l + 0.06
-            c = l + 0.04
-            h = l + (0.28 * gap if not is_second_half else 0.16 * gap)
+            lo = low_val
+            o = low_val + 0.06
+            c = low_val + 0.04
+            h = low_val + (0.28 * gap if not is_second_half else 0.16 * gap)
         elif idx == p2:
             h = u
             c = u - 0.03
@@ -163,46 +163,46 @@ def _make_triangle_top_bars(
             # Smoothly interpolate between touches while staying strictly inside rails
             if idx < t1:
                 frac = (idx - i_hi0) / max(t1 - i_hi0, 1)
-                center = u * (1 - frac) + l * frac
+                center = u * (1 - frac) + low_val * frac
             elif idx < p2:
                 frac = (idx - t1) / max(p2 - t1, 1)
-                center = l * (1 - frac) + u * frac
+                center = low_val * (1 - frac) + u * frac
             elif idx < t2:
                 frac = (idx - p2) / max(t2 - p2, 1)
-                center = u * (1 - frac) + l * frac
+                center = u * (1 - frac) + low_val * frac
             else:
                 frac = (idx - t2) / max(i_end - t2, 1)
-                center = l * (1 - frac) + mid * frac
+                center = low_val * (1 - frac) + mid * frac
             half_bar = 0.22 * gap if not is_second_half else (0.45 * gap if flat_second_half_amp else 0.10 * gap)
-            c = min(max(center, l + 0.05), u - 0.05)
-            o = min(max(c - 0.02, l + 0.03), u - 0.03)
+            c = min(max(center, low_val + 0.05), u - 0.05)
+            o = min(max(c - 0.02, low_val + 0.03), u - 0.03)
             h = min(u - 0.01, max(o, c) + half_bar)
-            lo = max(l + 0.01, min(o, c) - half_bar)
+            lo = max(low_val + 0.01, min(o, c) - half_bar)
             if flat_second_half_amp and is_second_half:
                 # Stretch wicks inside rails in 2nd half so amplitude doesn't decay
                 h = u - 0.005
-                lo = l + 0.005
+                lo = low_val + 0.005
 
         if extra_upper_wick is not None and idx == p2:
             h = u + extra_upper_wick
         if extra_lower_wick is not None and idx == t2:
-            lo = l - extra_lower_wick
+            lo = low_val - extra_lower_wick
         if body_pierce_upper and idx == i_hi0 + 6:
             o = u + 0.08
             c = u + 0.10
             h = c + 0.02
         if body_pierce_lower and idx == i_hi0 + 12:
-            o = l + 0.04
-            c = l - 0.35
+            o = low_val + 0.04
+            c = low_val - 0.35
             lo = c - 0.03
         rows.append((o, h, lo, c))
 
     # Post-wedge bars
     for idx in range(i_end + 1, days):
         u = upper_at(idx)
-        l = lower_at(idx)
+        low_val = lower_at(idx)
         if idx < i_brk:
-            mid = 0.5 * (u + l)
+            mid = 0.5 * (u + low_val)
             rows.append((mid - 0.02, mid + 0.03, mid - 0.03, mid))
         elif breakout_mode == "up":
             if idx == i_brk:
@@ -215,15 +215,15 @@ def _make_triangle_top_bars(
                 rows.append((prev_c, c + 0.03, prev_c - 0.02, c))
         elif breakout_mode == "down":
             if idx == i_brk:
-                c = l - 0.45
-                o = l + 0.02
+                c = low_val - 0.45
+                o = low_val + 0.02
                 rows.append((o, o + 0.02, c - 0.05, c))
             else:
                 prev_c = rows[-1][3]
                 c = prev_c - 0.02
                 rows.append((prev_c, prev_c + 0.02, c - 0.03, c))
         else:
-            mid = 0.5 * (u + l)
+            mid = 0.5 * (u + low_val)
             rows.append((mid - 0.01, mid + 0.02, mid - 0.02, mid))
 
     frame = pd.DataFrame(

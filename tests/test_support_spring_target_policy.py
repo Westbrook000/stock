@@ -16,11 +16,11 @@ def _make_bars(rows: list[tuple[str, float, float, float, float]]) -> pd.DataFra
                 "date": d,
                 "open": o,
                 "high": h,
-                "low": l,
+                "low": low_val,
                 "close": c,
                 "volume": 1_000_000.0,
             }
-            for d, o, h, l, c in rows
+            for d, o, h, low_val, c in rows
         ]
     )
 

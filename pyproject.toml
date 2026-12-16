@@ -46,26 +46,7 @@ extend-exclude = [
     "reports",
     "research",
     "third_party",
-    # Legacy files grandfathered until refactored by subsequent slices:
-    "caisen/indicators.py",
-    "caisen/paired_replay.py",
     "caisen/v16_baseline",
-    "tests/test_data_refresh.py",
-    "tests/test_delayed_maturity_breakout.py",
-    "tests/test_fixed_backtest.py",
-    "tests/test_main_bottom_api.py",
-    "tests/test_neckline_envelope_guard.py",
-    "tests/test_pattern_quality_detection.py",
-    "tests/test_pure_neckline.py",
-    "tests/test_run_e1_lifecycle_replay.py",
-    "tests/test_scan_process_workers.py",
-    "tests/test_scan_windows_watch.py",
-    "tests/test_structure_boundary.py",
-    "tests/test_structure_boundary_study.py",
-    "tests/test_support_spring.py",
-    "tests/test_support_spring_target_policy.py",
-    "tests/test_triangle_top.py",
-    "tests/test_workbench.py",
 ]
 
 [tool.ruff.lint]

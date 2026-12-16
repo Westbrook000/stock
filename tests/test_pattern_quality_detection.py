@@ -15,17 +15,14 @@ def bottom_pattern_fixture(pattern_type, early_break=False):
     if pattern_type == "w_bottom":
         points = [(10, "low", 50.0), (40, "high", 90.0), (70, "low", 55.0),
                   (100, "high", 90.0), (120, "low", 52.0)]
-        neckline = 90.0
         breakout = 92.0
     elif pattern_type == "inverse_head_shoulders":
         points = [(10, "low", 70.0), (40, "high", 80.0), (70, "low", 60.0),
                   (100, "high", 80.0), (120, "low", 70.0)]
-        neckline = 80.0
         breakout = 82.0
     else:
         points = [(10, "low", 50.0), (40, "high", 90.0), (70, "low", 56.0),
                   (100, "high", 84.0), (120, "low", 62.0)]
-        neckline = None
         breakout = 90.0
     pivots = []
     for index, kind, price in points:

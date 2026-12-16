@@ -380,23 +380,23 @@ def _make_weekly_spring_bars(
     dates = pd.bdate_range("2022-01-07", periods=n, freq="W-FRI")
     rows = []
     for i, dt in enumerate(dates):
-        o = h = l = c = 11.4
+        o = h = low_val = c = 11.4
         if i == touch_1 or i == touch_2:
-            o, h, l, c = 10.2, 10.5, floor, 10.3
+            o, h, low_val, c = 10.2, 10.5, floor, 10.3
         elif i == touch_1 + 2 or i == touch_2 + 2:
-            o, h, l, c = 11.2, 12.2, 11.1, 12.0
+            o, h, low_val, c = 11.2, 12.2, 11.1, 12.0
         elif break_bar <= i < reclaim_bar:
-            o, h, l, c = 9.9, 9.95, 9.5, 9.75
+            o, h, low_val, c = 9.9, 9.95, 9.5, 9.75
         elif i == reclaim_bar:
-            o, h, l, c = 9.8, 10.25, 9.75, 10.15
+            o, h, low_val, c = 9.8, 10.25, 9.75, 10.15
         elif i > reclaim_bar:
-            o, h, l, c = 10.3, 10.7, 10.2, 10.6
+            o, h, low_val, c = 10.3, 10.7, 10.2, 10.6
         rows.append(
             {
                 "date": dt.strftime("%Y-%m-%d"),
                 "open": o,
                 "high": h,
-                "low": l,
+                "low": low_val,
                 "close": c,
                 "volume": 500000.0,
             }

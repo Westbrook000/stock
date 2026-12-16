@@ -184,7 +184,6 @@ def test_pattern_card_distinguishes_pivot_confirmation_from_price_breakout():
 
 
 def test_detail_chart_returns_full_history_and_preview_weekly_bars(monkeypatch):
-    from pathlib import Path
 
     daily = make_bars()
     daily = pd.concat([daily] * 174, ignore_index=True)

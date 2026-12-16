@@ -651,7 +651,6 @@ def test_confirmed_legacy_flag_without_history_stays_unknown_on_reattachment():
 
 def test_flag_confirmation_selection_and_history_are_immutable_across_later_evidence():
     from caisen.schemas import Pattern
-    from caisen.pattern_engine.structure_boundary import attach_joint_lifecycle
 
     def make_flag(pattern_id, selected):
         return Pattern(

@@ -450,7 +450,11 @@ def test_triangle_top_fractional_apex_expires_waiting_attempt_before_geometry_re
 
 
 def test_triangle_top_main_sleeve_integration_plans_api_watch_and_backtest():
-    from caisen.api import _STANDALONE_NEW_PATH_TYPES, _decision_patterns_by_timeframe, _supported_main_patterns
+    from caisen.api.services.recognition import (
+        _STANDALONE_NEW_PATH_TYPES,
+        _decision_patterns_by_timeframe,
+        _supported_main_patterns,
+    )
     from caisen.decision import synthesize_decision
     from caisen.pattern_engine.session import recognize_daily_history
     from caisen.backtest import PATTERN_TYPES, simulate_fixed_trades

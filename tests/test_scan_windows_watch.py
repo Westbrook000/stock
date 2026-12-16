@@ -114,9 +114,8 @@ def test_watch_does_not_use_mismatched_or_incomplete_week():
         assert result["action"] == "WAIT"
 
 
-def test_scan_history_filters_watch_without_relabeling_wait(monkeypatch, tmp_path):
+def test_scan_history_filters_watch_without_relabeling_wait():
     from caisen.store import create_scan_run, save_scan_result, query_scan_results
-    monkeypatch.setenv("CAISEN_DB", str(tmp_path / "scans.sqlite"))
     create_scan_run("test", {}, total=2, rule_version="test", app_version="test")
     for index, action in enumerate(["WATCH","WAIT"]):
         save_scan_result("test", index, {"code":str(index), "kind":"stock", "patterns":[], "action":action})

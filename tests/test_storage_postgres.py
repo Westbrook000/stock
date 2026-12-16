@@ -16,6 +16,7 @@ from caisen.storage import (
     PostgresStorageRepository,
     clear_repository_cache,
     normalize_postgres_url,
+    use_repository,
 )
 
 DEFAULT_TEST_DATABASE_URL = "postgresql+psycopg://localhost:5432/caisen_test"
@@ -77,7 +78,8 @@ def pg_repo(pg_engine, monkeypatch):
         )
     repo = PostgresStorageRepository(url, engine=pg_engine)
     try:
-        yield repo
+        with use_repository(repo):
+            yield repo
     finally:
         clear_repository_cache()
         with pg_engine.begin() as conn:

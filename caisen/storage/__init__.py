@@ -60,21 +60,12 @@ def clear_repository_cache() -> None:
     _postgres_cache.clear()
 
 
-def resolve_repository() -> StorageRepository | None:
-    """Return the active StorageRepository, or None when legacy CAISEN_DB SQLite mode is active."""
+def resolve_repository() -> StorageRepository:
+    """Return the active StorageRepository (explicit override or PostgreSQL)."""
     if _explicit_repository is not None:
         return _explicit_repository
     db_url = (os.environ.get("CAISEN_DATABASE_URL") or "").strip()
-    if db_url:
-        normalized = normalize_postgres_url(db_url)
-        repo = _postgres_cache.get(normalized)
-        if repo is None:
-            repo = PostgresStorageRepository(normalized)
-            _postgres_cache[normalized] = repo
-        return repo
-    if (os.environ.get("CAISEN_DB") or "").strip():
-        return None
-    normalized = normalize_postgres_url(DEFAULT_DATABASE_URL)
+    normalized = normalize_postgres_url(db_url or DEFAULT_DATABASE_URL)
     repo = _postgres_cache.get(normalized)
     if repo is None:
         repo = PostgresStorageRepository(normalized)

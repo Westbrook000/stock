@@ -49,10 +49,10 @@ def test_reported_600108_ihs_neckline_does_not_cover_the_formation():
     bars = pd.read_csv(require_local_input(Path(__file__).parents[1] / 'data/stocks/600108.csv'))
     dates = pd.to_datetime(bars.date)
     end = int(np.flatnonzero(dates == pd.Timestamp('2021-07-26'))[0])
-    h, l, c = (bars[k].to_numpy(float) for k in ('high', 'low', 'close'))
+    h, low_arr, c = (bars[k].to_numpy(float) for k in ('high', 'low', 'close'))
     atr = []
     for i in range(len(bars)):
-        tr = max(h[i]-l[i], abs(h[i]-c[i-1]), abs(l[i]-c[i-1])) if i else h[i]-l[i]
+        tr = max(h[i]-low_arr[i], abs(h[i]-c[i-1]), abs(low_arr[i]-c[i-1])) if i else h[i]-low_arr[i]
         atr.append(tr if not i else atr[-1]+(tr-atr[-1])/14)
     result = _neckline_formation_coverage(h, np.asarray(atr),
         {'slope': -.0015000000000000013, 'intercept': 12.021000000000008}, 5181, end, .01)

@@ -1,12 +1,8 @@
-import hashlib
-import json
-from pathlib import Path
 
 import pandas as pd
 import pytest
 
 from caisen.market_data.refresh import refresh_one
-from caisen.market_data import InstrumentFile, load_daily_bars
 
 
 def seed_file(root, kind="stock", code="000001"):
@@ -145,7 +141,9 @@ def test_short_abnormal_provider_history_is_accepted_without_old_file_hashes(tmp
 
 
 def test_provider_and_normalization_failure_keep_existing_csv(tmp_path):
-    path=seed_file(tmp_path);original=path.read_bytes();calls=[]
+    path = seed_file(tmp_path)
+    original = path.read_bytes()
+    calls = []
     def provider(*args):
         calls.append(args)
         raise RuntimeError("provider unavailable")
@@ -160,10 +158,12 @@ def test_provider_and_normalization_failure_keep_existing_csv(tmp_path):
 
 def test_basis_write_failure_keeps_existing_csv(tmp_path,monkeypatch):
     import caisen.market_data.refresh as module
-    path=seed_file(tmp_path);original=path.read_bytes()
+    path = seed_file(tmp_path)
+    original = path.read_bytes()
     original_write=module._atomic_write
     def fail(target,content):
-        if target.name==".market-data-basis.json": raise OSError("write failed")
+        if target.name == ".market-data-basis.json":
+            raise OSError("write failed")
         return original_write(target,content)
     monkeypatch.setattr(module,"_atomic_write",fail)
     with pytest.raises(OSError,match="write failed"):

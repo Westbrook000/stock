@@ -25,6 +25,14 @@ resolve_tool() {
     return 1
 }
 
+echo "[pre-push] 0/4 uv lock --check..."
+if command -v uv >/dev/null 2>&1; then
+    uv lock --check
+else
+    echo "ERROR: uv is required." >&2
+    exit 1
+fi
+
 echo "[pre-push] 1/4 ruff check..."
 RUFF_BIN="$(resolve_tool ruff)" || {
     echo "ERROR: ruff is required (run 'uv sync')." >&2

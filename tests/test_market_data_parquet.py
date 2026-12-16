@@ -221,3 +221,10 @@ def test_verify_snapshot_accepts_caisen_system_registry_path(tmp_path: Path) -> 
     result = verify_snapshot(tmp_path)
     assert result["id"] == SNAPSHOT_ID
     assert result["date_to"] == SNAPSHOT_DATE
+
+
+def test_default_snapshot_root_resolves_sibling_of_repo_root(monkeypatch: pytest.MonkeyPatch) -> None:
+    from caisen.market_data.snapshot import PROJECT, SNAPSHOT_ID, default_snapshot_root
+
+    monkeypatch.delenv("CAISEN_RESEARCH_SNAPSHOT", raising=False)
+    assert default_snapshot_root() == PROJECT.parent / "caisen-backtest-snapshots" / SNAPSHOT_ID

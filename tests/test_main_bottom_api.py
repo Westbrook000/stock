@@ -14,7 +14,6 @@ from caisen.api.services.recognition import (
 )
 from caisen.market_data import InstrumentFile, MarketDataResult
 from caisen.schemas import Pattern
-from caisen.pattern_engine.main_bottoms import link_main_bottom_children
 from caisen.pattern_engine.patterns import current_pattern_snapshot
 
 

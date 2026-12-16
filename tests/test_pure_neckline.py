@@ -38,10 +38,10 @@ def _make_base_bars(closes, spread=0.25, high_overrides=None, low_overrides=None
     for idx, (d, c) in enumerate(zip(dates, closes)):
         o = c
         h = high_overrides.get(idx, c + spread)
-        l = low_overrides.get(idx, max(0.5, c - spread))
+        low_val = low_overrides.get(idx, max(0.5, c - spread))
         if idx in high_overrides:
             o = min(o, h)
-        rows.append((d, o, max(o, h, c), min(o, l, c), c, 100000.0))
+        rows.append((d, o, max(o, h, c), min(o, low_val, c), c, 100000.0))
     return pd.DataFrame(rows, columns=pd.Index(["date", "open", "high", "low", "close", "volume"]))
 
 
@@ -727,7 +727,7 @@ def test_solve_high_tip_polygon_qp_hugs_highs_respects_all_constraints_and_grid_
     yr_opt = sol_cut["slope"] * 130.0 + sol_cut["intercept"]
     opt_val = obj_fn(yl_opt, yr_opt)
 
-    best_grid = math.inf if False else float("inf")
+    best_grid = float("inf")
     for yl in np.linspace(lowers[0], uppers[0], 101):
         for yr in np.linspace(lowers[-1], uppers[-1], 101):
             if not (0.85 * yl - 1e-12 <= yr <= 1.03 * yl + 1e-12):

@@ -3,7 +3,7 @@ import pytest
 
 from caisen import api
 from caisen.decision import synthesize_decision
-from caisen.pattern_engine.session import DailyRecognitionSession, recognize_daily_history
+from caisen.pattern_engine.session import DailyRecognitionSession
 from caisen.schemas import Pattern, Pivot
 
 

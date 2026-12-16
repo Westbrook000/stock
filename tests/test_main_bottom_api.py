@@ -3,10 +3,18 @@ import json
 import pandas as pd
 
 from caisen import api
+from caisen.api.services.recognition import (
+    DAILY_ENGINE_VERSION,
+    DAILY_SOURCE_RULE_VERSION,
+    LIFECYCLE_SCHEMA_VERSION,
+    TICK_RULE_VERSION,
+    _decision_patterns_by_timeframe,
+    _gate_detail_plan_to_primary_signal,
+    _main_bottom_chart_offset,
+)
 from caisen.market_data import InstrumentFile, MarketDataResult
 from caisen.schemas import Pattern
 from caisen.pattern_engine.main_bottoms import link_main_bottom_children
-from caisen.api import _decision_patterns_by_timeframe
 from caisen.pattern_engine.patterns import current_pattern_snapshot
 
 
@@ -22,12 +30,12 @@ def _bars(dates):
 
 def test_main_bottom_chart_offset_uses_calendar_cutoff():
     bars = _bars(pd.bdate_range("2010-01-04", "2026-10-28"))
-    offset = api._main_bottom_chart_offset(bars, "1d")
+    offset = _main_bottom_chart_offset(bars, "1d")
     assert bars.date.iloc[offset] >= pd.Timestamp("2021-10-28")
     assert bars.date.iloc[offset - 1] < pd.Timestamp("2021-10-28")
 
 
-def test_new_scan_task_uses_v17_without_rewriting_v16_baseline(monkeypatch):
+def test_new_scan_task_uses_v17_without_rewriting_v16_baseline():
     from caisen import RULE_VERSION
     from caisen.v16_baseline import RULE_VERSION as V16_BASELINE_RULE_VERSION
     from caisen.store import get_scan_run
@@ -38,38 +46,39 @@ def test_new_scan_task_uses_v17_without_rewriting_v16_baseline(monkeypatch):
         def start(self):
             pass
 
-    monkeypatch.setattr(api, "discover_instruments", lambda root: [])
-    monkeypatch.setattr(api.threading, "Thread", DeferredThread)
-    response = api.start_scan({"timeframes": ["1d"], "kinds": ["stock"]})
-    saved = get_scan_run(response["job_id"])
-    assert RULE_VERSION == "caisen-v17"
-    assert saved["rule_version"] == "caisen-v17"
-    assert api._jobs[response["job_id"]]["rule_version"] == "caisen-v17"
-    assert saved["params"]["versions"]["engine_version"] == api.DAILY_ENGINE_VERSION
-    assert saved["params"]["versions"]["source_rule_version"] == api.DAILY_SOURCE_RULE_VERSION
-    assert saved["params"]["versions"]["lifecycle_schema_version"] == api.LIFECYCLE_SCHEMA_VERSION
-    assert saved["params"]["versions"]["tick_rule_version"] == api.TICK_RULE_VERSION
-    assert saved["versions"] == saved["params"]["versions"]
-    assert api._jobs[response["job_id"]]["versions"] == saved["params"]["versions"]
-    assert saved["rule_version"] == "caisen-v17"  # legacy application label remains explicit
-    assert V16_BASELINE_RULE_VERSION == "caisen-v16"
+    runtime = api.ApiRuntimeContext(
+        discover_instruments=lambda root: [],
+        thread_factory=DeferredThread,
+    )
+    with api.use_runtime(runtime):
+        response = api.start_scan({"timeframes": ["1d"], "kinds": ["stock"]})
+        saved = get_scan_run(response["job_id"])
+        assert RULE_VERSION == "caisen-v17"
+        assert saved["rule_version"] == "caisen-v17"
+        assert runtime.jobs[response["job_id"]]["rule_version"] == "caisen-v17"
+        assert saved["params"]["versions"]["engine_version"] == DAILY_ENGINE_VERSION
+        assert saved["params"]["versions"]["source_rule_version"] == DAILY_SOURCE_RULE_VERSION
+        assert saved["params"]["versions"]["lifecycle_schema_version"] == LIFECYCLE_SCHEMA_VERSION
+        assert saved["params"]["versions"]["tick_rule_version"] == TICK_RULE_VERSION
+        assert saved["versions"] == saved["params"]["versions"]
+        assert runtime.jobs[response["job_id"]]["versions"] == saved["params"]["versions"]
+        assert saved["rule_version"] == "caisen-v17"  # legacy application label remains explicit
+        assert V16_BASELINE_RULE_VERSION == "caisen-v16"
 
 
 def test_scan_progress_keeps_version_metadata():
     job_id = "version-progress-test"
-    previous = api._jobs.get(job_id)
-    expected_versions = api._scan_version_metadata()
-    api._jobs[job_id] = {"status": "queued", "rule_version": "caisen-v17",
-                         "versions": expected_versions}
-    try:
+    runtime = api.ApiRuntimeContext()
+    with api.use_runtime(runtime):
+        expected_versions = api._scan_version_metadata()
+        runtime.jobs[job_id] = {
+            "status": "queued",
+            "rule_version": "caisen-v17",
+            "versions": expected_versions,
+        }
         api._scan_progress(job_id, 0, 2)
-        assert api._jobs[job_id]["versions"] == expected_versions
-        assert api._jobs[job_id]["rule_version"] == "caisen-v17"
-    finally:
-        if previous is None:
-            api._jobs.pop(job_id, None)
-        else:
-            api._jobs[job_id] = previous
+        assert runtime.jobs[job_id]["versions"] == expected_versions
+        assert runtime.jobs[job_id]["rule_version"] == "caisen-v17"
 
 
 def test_scan_job_status_is_small_and_reads_count_from_paged_result_store():
@@ -81,16 +90,15 @@ def test_scan_job_status_is_small_and_reads_count_from_paged_result_store():
                                                "patterns": [], "mini_bars": []})
     store.update_scan_run("large-scan", status="completed", progress=1, scanned=1, total=1,
                           inventory={"stock_count": 1, "etf_count": 0})
-    api._jobs["large-scan"] = {"status": "completed", "results": [{"payload": "x" * 1_000_000}]}
-    try:
+    runtime = api.ApiRuntimeContext()
+    runtime.jobs["large-scan"] = {"status": "completed", "results": [{"payload": "x" * 1_000_000}]}
+    with api.use_runtime(runtime):
         status = api.get_job("large-scan")
         assert status["status"] == "completed"
         assert status["result_count"] == 1
         assert status["versions"] == {"engine_version": "v-test"}
         assert "results" not in status
         assert len(json.dumps(status)) < 2_000
-    finally:
-        api._jobs.pop("large-scan", None)
 
 
 def test_completed_scan_job_payload_can_be_compacted_only_when_results_match():
@@ -117,7 +125,7 @@ def test_completed_scan_job_payload_can_be_compacted_only_when_results_match():
     assert store.get_job("compact-mismatch") == original
 
 
-def test_scan_exposes_and_uses_exact_same_day_emitted_signal_ids(monkeypatch):
+def test_scan_exposes_and_uses_exact_same_day_emitted_signal_ids():
     instrument = InstrumentFile("000001", "stock", "one.csv")
     daily = _bars(pd.bdate_range("2026-10-12", "2026-10-16"))
     weekly = _bars(pd.to_datetime(["2026-10-16"]))
@@ -129,19 +137,22 @@ def test_scan_exposes_and_uses_exact_same_day_emitted_signal_ids(monkeypatch):
               "patterns": [{"pattern_id": "primary"}, {"pattern_id": "secondary-flag"}]}
     recognition = {"patterns": [], "signals": [signal], "performance": {}}
     seen = {}
-    monkeypatch.setattr(api, "load_daily_bars", lambda item, root: MarketDataResult(item, bars=daily))
-    monkeypatch.setattr(api, "aggregate_weekly", lambda result, **kwargs: MarketDataResult(
-        instrument, bars=weekly, quality_status="usable"))
-    monkeypatch.setattr(api, "recognize_daily_history", lambda *args, **kwargs: recognition)
-    monkeypatch.setattr(api, "current_pattern_snapshot", lambda patterns: patterns)
-    monkeypatch.setattr(api, "synthesize_decision", lambda code, kind, patterns, *args, **kwargs: (
-        seen.update(kwargs) or {"code": code, "kind": kind, "action": "WAIT",
-                                "rank": {"action_priority": 1, "confirmed_timeframes": 0,
-                                         "reward_risk": 0, "risk_pct": 1,
-                                         "confirmation_ordinal": 0,
-                                         "tie_break": {"kind": kind, "code": code}}}))
+    runtime = api.ApiRuntimeContext(
+        load_daily_bars=lambda item, root: MarketDataResult(item, bars=daily),
+        aggregate_weekly=lambda result, **kwargs: MarketDataResult(
+            instrument, bars=weekly, quality_status="usable"),
+        recognize_daily_history=lambda *args, **kwargs: recognition,
+        current_pattern_snapshot=lambda patterns: patterns,
+        synthesize_decision=lambda code, kind, patterns, *args, **kwargs: (
+            seen.update(kwargs) or {"code": code, "kind": kind, "action": "WAIT",
+                                    "rank": {"action_priority": 1, "confirmed_timeframes": 0,
+                                             "reward_risk": 0, "risk_pct": 1,
+                                             "confirmation_ordinal": 0,
+                                             "tie_break": {"kind": kind, "code": code}}}),
+    )
 
-    row, _ = api._analyze_scan_instrument(instrument, {"timeframes": ["1d"]}, root="/tmp")
+    with api.use_runtime(runtime):
+        row, _ = api._analyze_scan_instrument(instrument, {"timeframes": ["1d"]}, root="/tmp")
 
     assert seen["allowed_pattern_ids_by_timeframe"] == {"1d": ["primary"]}
     assert "strategy_events" not in row
@@ -153,14 +164,14 @@ def test_detail_plan_suppresses_same_day_secondary_bull_flag():
                    formed_at="2026-10-01", confirmed_at=3, confirmation_date="2026-10-16")
     plan = {"decision":"CONSIDER_BUY","reason_codes":[]}
 
-    result = api._gate_detail_plan_to_primary_signal(
+    result = _gate_detail_plan_to_primary_signal(
         plan, flag, "1d", "2026-10-16", {"1d":["primary"]})
 
     assert result["decision"] == "WAIT"
     assert result["reason_codes"] == ["not_backtest_primary_event"]
 
 
-def test_analysis_maps_window_indices_to_full_chart(monkeypatch):
+def test_analysis_maps_window_indices_to_full_chart():
     instrument = InstrumentFile("000001", "stock", "one.csv")
     daily = _bars(pd.bdate_range("2010-01-04", "2026-10-28"))
     weekly = _bars(pd.date_range("2010-01-08", "2026-10-23", freq="W-FRI"))
@@ -176,9 +187,6 @@ def test_analysis_maps_window_indices_to_full_chart(monkeypatch):
                   {"code":"neckline_tests","value":[{"group_id":"touch-a","pivot_date":"2021-11-24",
                    "known_date":"2021-11-26","level":12.0,"valid":True}]}],
     )
-    monkeypatch.setattr(api, "_market_data", lambda code, kind: MarketDataResult(instrument, bars=daily, quality_status="usable"))
-    monkeypatch.setattr(api, "aggregate_weekly", lambda result, **kwargs: MarketDataResult(instrument, bars=weekly, quality_status="usable"))
-    monkeypatch.setattr(api, "detect_patterns", lambda *args, **kwargs: [])
     seen_background={}
     def recognize_daily(frame, code, kind, **kwargs):
         seen_background["1d"]=(frame.date.min(),frame.date.max(),len(frame))
@@ -186,14 +194,21 @@ def test_analysis_maps_window_indices_to_full_chart(monkeypatch):
     def recognize_weekly(frame, code, kind, **kwargs):
         seen_background["1w"]=(frame.date.min(),frame.date.max(),len(frame))
         return {"patterns": [], "signals": [], "performance": {}}
-    monkeypatch.setattr(api, "recognize_daily_history", recognize_daily)
-    monkeypatch.setattr(api, "recognize_weekly_history", recognize_weekly)
-    monkeypatch.setattr(api, "current_pattern_snapshot", lambda patterns: patterns)
 
-    result = api.analysis("000001", "stock", "1d")
+    runtime = api.ApiRuntimeContext(
+        market_data=lambda code, kind: MarketDataResult(instrument, bars=daily, quality_status="usable"),
+        aggregate_weekly=lambda result, **kwargs: MarketDataResult(instrument, bars=weekly, quality_status="usable"),
+        detect_patterns=lambda *args, **kwargs: [],
+        recognize_daily_history=recognize_daily,
+        recognize_weekly_history=recognize_weekly,
+        current_pattern_snapshot=lambda patterns: patterns,
+    )
+    with api.use_runtime(runtime):
+        result = api.analysis("000001", "stock", "1d")
+        again = api.analysis("000001", "stock", "1d")
 
-    daily_offset = api._main_bottom_chart_offset(daily, "1d")
-    weekly_offset = api._main_bottom_chart_offset(weekly, "1w")
+    daily_offset = _main_bottom_chart_offset(daily, "1d")
+    weekly_offset = _main_bottom_chart_offset(weekly, "1w")
     assert seen_background == {
         "1d":(daily.date.iloc[daily_offset],daily.date.max(),len(daily)-daily_offset),
         "1w":(weekly.date.iloc[weekly_offset],weekly.date.max(),len(weekly)-weekly_offset),
@@ -202,7 +217,7 @@ def test_analysis_maps_window_indices_to_full_chart(monkeypatch):
     assert result["decision"]["patterns"][0]["chart_offset"] == daily_offset
     assert result["_chart_offset"] == daily_offset
     assert result["_bars"][daily_offset]["date"] == str(daily.date.iloc[daily_offset].date())
-    assert api.analysis("000001", "stock", "1d")["patterns"] == result["patterns"]
+    assert again["patterns"] == result["patterns"]
     from caisen import store
     assert store.get_pattern("main-chart") is None
     assert store.get_lifecycle_events() == []

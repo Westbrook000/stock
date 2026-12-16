@@ -1,48 +1,47 @@
-"""Shared runtime state and facade helpers for the modular API package."""
-# pyright: reportUnusedFunction=false
+"""Shared runtime state helpers for the modular API package."""
+# pyright: reportUnusedFunction=false, reportUnknownVariableType=false, reportPrivateUsage=false
 
 from __future__ import annotations
 
-import os
-import sys
 import threading
 from concurrent.futures import ProcessPoolExecutor
-from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple, cast
 
-from ._legacy import save_job, store_get_job
+from caisen.store import get_job as _raw_store_get_job  # pyright: ignore[reportUnknownVariableType]
 
-ROOT: str = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
-PROJECT_ROOT: Path = Path(__file__).resolve().parents[3]
+from ..runtime import PROJECT_ROOT, ROOT, get_runtime
 
-_jobs: Dict[str, Dict[str, Any]] = {}
-_fixed_backtest_jobs: Dict[str, Dict[str, Any]] = {}
-_daily_backtest_jobs: Dict[str, Dict[str, Any]] = {}
-_active_scan_executors: Dict[ProcessPoolExecutor, threading.Event] = {}
-_scan_executors_lock: threading.Lock = threading.Lock()
-
-
-def api_facade() -> Any:
-    """Return the caisen.api package module so test monkeypatches on api.* take effect."""
-    return sys.modules["caisen.api"]
+_store_get_job = cast(Any, _raw_store_get_job)
 
 
 def _persist_job(job_id: str, payload: Dict[str, Any]) -> None:
-    save_job(job_id, payload)
+    get_runtime().persist_job(job_id, payload)
 
 
 def _load_job_payload(job_id: str) -> Optional[Dict[str, Any]]:
-    jobs: Dict[str, Dict[str, Any]] = getattr(api_facade(), "_jobs", _jobs)
-    if job_id in jobs:
-        return jobs[job_id]
-    return store_get_job(job_id)
+    runtime = get_runtime()
+    if runtime.load_job_payload is not None:
+        return runtime.load_job_payload(job_id)
+    if job_id in runtime.jobs:
+        return runtime.jobs[job_id]
+    return cast(Optional[Dict[str, Any]], _store_get_job(job_id))
 
 
 def _stop_scan_executors() -> None:
-    with _scan_executors_lock:
+    runtime = get_runtime()
+    with runtime.scan_executors_lock:
         executors: Tuple[Tuple[ProcessPoolExecutor, threading.Event], ...] = tuple(
-            _active_scan_executors.items()
+            runtime.active_scan_executors.items()
         )
     for executor, stop_event in executors:
         stop_event.set()
         executor.shutdown(wait=False, cancel_futures=True)
+
+
+__all__ = [
+    "PROJECT_ROOT",
+    "ROOT",
+    "_load_job_payload",
+    "_persist_job",
+    "_stop_scan_executors",
+]

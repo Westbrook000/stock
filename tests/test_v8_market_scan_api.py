@@ -127,12 +127,14 @@ def _wait_for_job(client: _AsgiClient, job_id: str, timeout: float = 5.0) -> dic
 
 
 @pytest.fixture
-def scan_env(tmp_path, monkeypatch):
+def scan_env(tmp_path):
     """Isolated temp CSV root, inline scan executor, and ASGI client."""
-    monkeypatch.setattr(api, "ROOT", str(tmp_path))
-    monkeypatch.setattr(api, "_jobs", {})
-    monkeypatch.setattr(api, "_create_scan_executor", lambda max_workers: _InlineExecutor())
-    return tmp_path, _AsgiClient(api.app)
+    runtime = api.ApiRuntimeContext(
+        root=str(tmp_path),
+        executor_factory=lambda max_workers: _InlineExecutor(),
+    )
+    with api.use_runtime(runtime):
+        yield tmp_path, _AsgiClient(api.create_app(runtime))
 
 
 def _expand_weekly_bars_to_daily(weekly_bars: pd.DataFrame, start_monday: str = "2024-01-08") -> pd.DataFrame:

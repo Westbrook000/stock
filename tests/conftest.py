@@ -3,37 +3,36 @@ import pytest
 from caisen.storage import InMemoryStorageRepository, set_repository, use_repository
 
 
+def _reset_api_runtime() -> None:
+    try:
+        from caisen import api
+    except ImportError:
+        return
+    api.set_runtime(None)
+    runtime = api.get_runtime()
+    runtime.jobs.clear()
+    runtime.fixed_backtest_jobs.clear()
+    runtime.daily_backtest_jobs.clear()
+
+
 @pytest.fixture(autouse=True)
 def isolate_caisen_test_state(request):
-    """Isolate every test with a fresh InMemoryStorageRepository and clean API job caches.
+    """Isolate every test with a fresh InMemoryStorageRepository and clean API runtime state.
 
     Tests that request the ``pg_repo`` fixture explicitly target PostgreSQL ``caisen_test``
     instead of the in-memory default.
     """
-    try:
-        from caisen import api
-    except ImportError:
-        api = None
-    if api is not None:
-        api._jobs.clear()
-        api._fixed_backtest_jobs.clear()
-        api._daily_backtest_jobs.clear()
+    _reset_api_runtime()
     if "pg_repo" in request.fixturenames:
         set_repository(None)
         try:
             yield
         finally:
             set_repository(None)
-            if api is not None:
-                api._jobs.clear()
-                api._fixed_backtest_jobs.clear()
-                api._daily_backtest_jobs.clear()
+            _reset_api_runtime()
     else:
         with use_repository(InMemoryStorageRepository()):
             try:
                 yield
             finally:
-                if api is not None:
-                    api._jobs.clear()
-                    api._fixed_backtest_jobs.clear()
-                    api._daily_backtest_jobs.clear()
+                _reset_api_runtime()

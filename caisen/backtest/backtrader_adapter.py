@@ -5,8 +5,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 import math
-import time
-from typing import Any, Mapping, Sequence
+from typing import Any, Mapping
 
 import backtrader as bt  # pyright: ignore[reportMissingTypeStubs]
 import pandas as pd
@@ -16,9 +15,8 @@ from ..pattern_engine.primitives import flag_structure_exit_buffer
 from .adapter import (
     LOT_SIZE,
     STARTING_CASH,
+    ExecutionPolicy,
     ExecutionResult,
-    check_flag_reentry_eligibility,
-    is_support_spring_only_signal,
     iso_date,
     select_measured_target,
 )
@@ -52,12 +50,10 @@ class _FixedRiskRewardStrategy(bt.Strategy):  # pyright: ignore[reportUntypedBas
     params = (
         ("signals", None),
         ("lot_size", LOT_SIZE),
+        ("stop_fraction", STOP_FRACTION),
         ("last_date", None),
         ("bars", None),
         ("date_to_index", None),
-        ("flag_replay", None),
-        ("flag_accounts", None),
-        ("flag_broker_events", None),
         ("split_date", None),
         ("stop_on_exit", False),
         ("fixed_notional", None),
@@ -75,14 +71,10 @@ class _FixedRiskRewardStrategy(bt.Strategy):  # pyright: ignore[reportUntypedBas
         self.position_meta: dict[str, Any] | None = None
         self.previous_structure_atr: float | None = None
         self.previous_structure_close: float | None = None
-        flag_accounts = self.p.flag_accounts  # pyright: ignore[reportAttributeAccessIssue]
-        self.flag_pole_accounts: dict[str, Any] = flag_accounts if flag_accounts is not None else {}
-        self.flag_position_pattern_id: str | None = None
         self.trades: list[dict[str, Any]] = []
         self.rejections: list[dict[str, Any]] = []
         self.order_events: list[dict[str, Any]] = []
         self.curve: list[dict[str, Any]] = []
-        self.recognition_seconds: float = 0.0
         self._stop_after_exit: bool = False
 
     def _cancel_exit_orders(self, exclude_ref: int | None = None) -> None:
@@ -126,19 +118,6 @@ class _FixedRiskRewardStrategy(bt.Strategy):  # pyright: ignore[reportUntypedBas
         if self.pending:
             return
         for signal in self.by_entry.get(today, []):
-            flag_pattern_id, flag_attempt, reason = check_flag_reentry_eligibility(
-                signal, self.flag_pole_accounts
-            )
-            if reason:
-                self.rejections.append(
-                    {
-                        "signal_date": signal["signal_date"],
-                        "entry_date": today,
-                        "pattern_ids": signal.get("pattern_ids", []),
-                        "reason": reason,
-                    }
-                )
-                continue
             opening = float(self.data.open[0])
             measured = select_measured_target(signal, opening, self.bars, self.date_to_index)
             if measured["status"] == "missing":
@@ -183,39 +162,12 @@ class _FixedRiskRewardStrategy(bt.Strategy):  # pyright: ignore[reportUntypedBas
                 "shares": shares,
                 "signal_date": signal["signal_date"],
                 "measured_target": measured,
-                "flag_attempt": flag_attempt,
-                "flag_pattern_id": flag_pattern_id,
             }
             break
 
     def next(self) -> None:
         today = self.data.datetime.date(0).isoformat()
-        flag_replay = self.p.flag_replay  # pyright: ignore[reportAttributeAccessIssue]
         last_date = self.p.last_date  # pyright: ignore[reportAttributeAccessIssue]
-        split_date = self.p.split_date  # pyright: ignore[reportAttributeAccessIssue]
-        if flag_replay is not None and len(self) <= len(self.bars):
-            started = time.perf_counter()
-            observed_date, observed_signals = next(flag_replay)
-            self.recognition_seconds += time.perf_counter() - started
-            if observed_date != today:
-                raise RuntimeError(f"flag recognition date {observed_date} must match broker bar {today}")
-            for signal in observed_signals:
-                if split_date and signal["signal_date"] >= split_date:
-                    signal["split"] = "historical_holdout_exposed"
-                if is_support_spring_only_signal(signal):
-                    continue
-                entry_date = signal.get("entry_date")
-                if not entry_date or entry_date == last_date:
-                    self.rejections.append(
-                        {
-                            "signal_date": signal["signal_date"],
-                            "entry_date": entry_date,
-                            "pattern_ids": signal.get("pattern_ids", []),
-                            "reason": "no_next_t1_session",
-                        }
-                    )
-                else:
-                    self.by_entry[entry_date].append(signal)
         if self.position.size == 0 and self.exit_orders:
             self._cancel_exit_orders()
         if today == last_date and self.position.size:
@@ -299,27 +251,6 @@ class _FixedRiskRewardStrategy(bt.Strategy):  # pyright: ignore[reportUntypedBas
             self.exit_orders[limit.ref] = limit
             self.order_meta[limit.ref] = {"role": "take_profit"}
 
-    def _record_flag_fill(self, kind: str, order: Any, date: str, **details: Any) -> None:
-        flag_broker_events = self.p.flag_broker_events  # pyright: ignore[reportAttributeAccessIssue]
-        if flag_broker_events is None or self.position_meta is None:
-            return
-        entry = self.position_meta
-        flag_broker_events.append(
-            (
-                self.flag_position_pattern_id,
-                {
-                    "kind": kind,
-                    "date": date,
-                    "price": float(order.executed.price),
-                    "shares": abs(int(order.executed.size)),
-                    "pole_id": entry["flag_pole_id"],
-                    "attempt_id": entry["flag_attempt_id"],
-                    "boundary_version_id": entry["flag_boundary_version_id"],
-                    **details,
-                },
-            )
-        )
-
     def notify_order(self, order: Any) -> None:
         meta = self.order_meta.get(order.ref)
         if not meta:
@@ -355,6 +286,7 @@ class _FixedRiskRewardStrategy(bt.Strategy):  # pyright: ignore[reportUntypedBas
                     if target_fraction is not None
                     else measured.get("price")
                 )
+                stop_fraction = float(self.p.stop_fraction)  # pyright: ignore[reportAttributeAccessIssue]
                 self.position_meta = {
                     "entry_index": self.date_to_index.get(date, len(self) - 1),
                     "entry_bar_offset": len(self) - 1,
@@ -366,7 +298,7 @@ class _FixedRiskRewardStrategy(bt.Strategy):  # pyright: ignore[reportUntypedBas
                     "pattern_types": signal.get("pattern_types", []),
                     "pattern_tags": signal.get("pattern_tags", []),
                     "pattern_labels": signal.get("pattern_labels", []),
-                    "stop_price": executed_price * (1 - STOP_FRACTION),
+                    "stop_price": executed_price * (1 - stop_fraction),
                     "target_price": target_price,
                     "target_fraction": float(target_fraction) if target_fraction is not None else None,
                     "target_method": measured.get("method"),
@@ -386,21 +318,6 @@ class _FixedRiskRewardStrategy(bt.Strategy):  # pyright: ignore[reportUntypedBas
                     self.position_meta["dynamic_structure_exit"] = dynamic_exit
                     self.previous_structure_atr = float(dynamic_exit["confirmation_atr14"])
                     self.previous_structure_close = float(dynamic_exit["confirmation_close"])
-                flag_attempt = meta["flag_attempt"]
-                pole_id = flag_attempt.get("pole_id")
-                if pole_id:
-                    account = self.flag_pole_accounts.setdefault(pole_id, {"fills": 0, "closed_attempts": set()})
-                    self.position_meta.update(
-                        {
-                            "flag_pole_id": pole_id,
-                            "flag_reentry_number": account["fills"],
-                            "flag_attempt_id": flag_attempt["attempt_id"],
-                            "flag_boundary_version_id": flag_attempt["boundary_version_id"],
-                        }
-                    )
-                    account.update(fills=account["fills"] + 1, exit_date=None, exit_reason=None)
-                    self.flag_position_pattern_id = meta["flag_pattern_id"]
-                    self._record_flag_fill("broker_entry_filled", order, date)
                 stop: Any = self.sell(
                     size=self.position_meta["shares"],
                     exectype=bt.Order.Stop,
@@ -445,19 +362,6 @@ class _FixedRiskRewardStrategy(bt.Strategy):  # pyright: ignore[reportUntypedBas
                             "exit_shares": abs(int(order.executed.size)),
                         }
                     )
-                    if entry.get("flag_pole_id"):
-                        account = self.flag_pole_accounts[entry["flag_pole_id"]]
-                        account.update(exit_date=date, exit_reason=role)
-                        account["closed_attempts"].add(entry["flag_attempt_id"])
-                        trigger: dict[str, Any] = {}
-                        if "structure_exit_signal_date" in entry:
-                            trigger = {
-                                "trigger_date": entry["structure_exit_signal_date"],
-                                "threshold": entry["structure_exit_signal_price"],
-                                "close": entry["structure_exit_signal_close"],
-                            }
-                        self._record_flag_fill("broker_exit_filled", order, date, reason=role, **trigger)
-                        self.flag_position_pattern_id = None
                     self.position_meta = None
                     if self.p.stop_on_exit:  # pyright: ignore[reportAttributeAccessIssue]
                         self._stop_after_exit = True
@@ -484,8 +388,14 @@ class BacktraderExecutionAdapter:
 
     engine_name: str = "backtrader_broker"
 
-    def prepare_market_data(self, bars: pd.DataFrame) -> dict[str, Any] | None:
+    def __init__(self) -> None:
+        self._cached_bars: pd.DataFrame | None = None
+        self._cached_prep: dict[str, Any] | None = None
+
+    def _prepare_market_data(self, bars: pd.DataFrame) -> dict[str, Any] | None:
         """Prepare sorted OHLCV rows and date mappings with a final-close sentinel bar."""
+        if self._cached_bars is bars and self._cached_prep is not None:
+            return self._cached_prep
         frame = bars.copy().reset_index(drop=True)
         if frame.empty:
             return None
@@ -513,7 +423,7 @@ class BacktraderExecutionAdapter:
                 broker_frame["volume"],
             )
         )
-        return {
+        prep = {
             "rows": rows,
             "raw_bars": raw_bars,
             "eval_dates": eval_dates,
@@ -521,33 +431,34 @@ class BacktraderExecutionAdapter:
             "valid_dates": set(eval_dates),
             "final_date": final_date,
         }
+        self._cached_bars = bars
+        self._cached_prep = prep
+        return prep
 
-    def simulate_single_sleeve(
+    def execute_trade(
         self,
         bars: pd.DataFrame,
-        signals: Sequence[Mapping[str, Any]],
+        signal: Mapping[str, Any] | None,
         *,
-        cash: float = STARTING_CASH,
-        lot_size: int = LOT_SIZE,
-        sleeve: str | None = None,
-        flag_replay: Any = None,
-        flag_accounts: dict[str, Any] | None = None,
-        flag_broker_events: list[Any] | None = None,
-        split_date: str | None = None,
-        stop_on_exit: bool = False,
-        fixed_notional: float | None = None,
-        feed_start_index: int = 0,
-        prepared: Any = None,
+        policy: ExecutionPolicy | None = None,
     ) -> ExecutionResult:
-        """Submit actual orders to Backtrader's broker for one independent sleeve."""
-        prep = prepared if prepared is not None else self.prepare_market_data(bars)
+        """Execute at most one Independent Pattern Trade on normalized OHLCV bars."""
+        cfg = policy or {}
+        cash = float(cfg.get("cash", STARTING_CASH))
+        lot_size = int(cfg.get("lot_size", LOT_SIZE))
+        stop_fraction = float(cfg.get("stop_fraction", STOP_FRACTION))
+        fixed_notional = cfg.get("fixed_notional", cash)
+        sleeve = cfg.get("sleeve")
+        split_date = cfg.get("split_date")
+
+        prep = self._prepare_market_data(bars)
         if prep is None:
             return {
                 "trades": [],
                 "rejections": [],
                 "daily_equity": [],
                 "order_events": [],
-                "ending_equity": float(cash),
+                "ending_equity": cash,
                 "engine": self.engine_name,
                 "accounting_checks": {
                     "cash_plus_position_equals_equity": True,
@@ -557,43 +468,41 @@ class BacktraderExecutionAdapter:
         date_to_index: dict[str, int] = prep["date_to_index"]
         final_date: str = prep["final_date"]
         valid_dates: set[str] = prep["valid_dates"]
-        dated_signals = [
-            {**dict(signal), "entry_date": iso_date(signal["entry_date"]) if signal.get("entry_date") else None}
-            for signal in signals
-        ]
-        missing = [
-            {
-                "signal_date": signal["signal_date"],
-                "entry_date": signal["entry_date"],
-                "pattern_ids": signal.get("pattern_ids", []),
-                "reason": "no_next_t1_session",
-            }
-            for signal in dated_signals
-            if signal["entry_date"] not in valid_dates or signal["entry_date"] == final_date
-        ]
-        dated_signals = [
-            signal
-            for signal in dated_signals
-            if signal["entry_date"] in valid_dates and signal["entry_date"] != final_date
-        ]
+        missing: list[dict[str, Any]] = []
+        dated_signals: list[dict[str, Any]] = []
+        feed_start_index = 0
+        if signal is not None:
+            entry_key = iso_date(signal["entry_date"]) if signal.get("entry_date") else None
+            dated = {**dict(signal), "entry_date": entry_key}
+            if entry_key not in valid_dates or entry_key == final_date:
+                missing.append(
+                    {
+                        "signal_date": dated["signal_date"],
+                        "entry_date": entry_key,
+                        "pattern_ids": dated.get("pattern_ids", []),
+                        "reason": "no_next_t1_session",
+                    }
+                )
+            else:
+                dated_signals.append(dated)
+                assert entry_key is not None
+                feed_start_index = max(0, date_to_index.get(entry_key, 0) - 1)
         cerebro = bt.Cerebro(cheat_on_open=True, stdstats=False)  # pyright: ignore[reportCallIssue]
-        data = _PreparedArrayData(rows=prep["rows"], start_index=int(feed_start_index))
+        data = _PreparedArrayData(rows=prep["rows"], start_index=feed_start_index)
         cerebro.adddata(data)
         cerebro.addstrategy(
             _FixedRiskRewardStrategy,
             signals=dated_signals,
-            lot_size=int(lot_size),
+            lot_size=lot_size,
+            stop_fraction=stop_fraction,
             last_date=final_date,
             bars=prep["raw_bars"],
             date_to_index=date_to_index,
-            flag_replay=flag_replay,
-            flag_accounts=flag_accounts,
-            flag_broker_events=flag_broker_events,
             split_date=split_date,
-            stop_on_exit=stop_on_exit,
+            stop_on_exit=signal is not None,
             fixed_notional=fixed_notional,
         )
-        cerebro.broker.setcash(float(cash))
+        cerebro.broker.setcash(cash)
         cerebro.broker.setcommission(commission=0.0)
         cerebro.broker.set_coo(True)
         strategy = cerebro.run(runonce=False, preload=False)[0]
@@ -624,13 +533,11 @@ class BacktraderExecutionAdapter:
                     for point in curve
                 ),
                 "realized_pnl_matches_ending_equity": math.isclose(
-                    float(cash) + sum(trade["pnl"] for trade in trades),
+                    cash + sum(trade["pnl"] for trade in trades),
                     ending,
                     rel_tol=1e-9,
                     abs_tol=1e-6,
                 ),
             },
         }
-        if flag_replay is not None:
-            result["recognition_seconds"] = strategy.recognition_seconds
         return result

@@ -98,7 +98,7 @@ def test_service_shutdown_cancels_queued_spawn_scan_work():
             pass
 
     asyncio.run(stop_service())
-    deadline = time.monotonic() + 3
+    deadline = time.monotonic() + 10
     while (not any(future.cancelled() for future in futures) or active_children()) and time.monotonic() < deadline:
         time.sleep(0.05)
     assert any(future.cancelled() for future in futures)

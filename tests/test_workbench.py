@@ -351,9 +351,8 @@ def test_refresh_endpoint_rejects_symbol_missing_from_local_inventory(monkeypatc
     assert not captured
 
 
-def test_scan_history_routes_filter_persisted_results_without_rescanning(monkeypatch, tmp_path):
+def test_scan_history_routes_filter_persisted_results_without_rescanning():
     from caisen.store import create_scan_run, save_scan_result, update_scan_run
-    monkeypatch.setenv("CAISEN_DB", str(tmp_path / "history.sqlite3"))
     create_scan_run("history-1", {"kinds": ["stock"], "date_to": "2026-10-15"}, total=1,
                     rule_version="rules-v1", app_version="app-v1")
     save_scan_result("history-1", 0, {
@@ -405,19 +404,15 @@ def test_fixed_backtest_page_is_removed_but_old_report_routes_remain():
     assert "/api/v1/backtests" in caisen_api
 
 
-def test_fixed_backtest_recovery_marks_active_task_interrupted_and_keeps_checkpoint(monkeypatch, tmp_path):
-    import json
-    from caisen.store import connect
-    monkeypatch.setenv("CAISEN_DB", str(tmp_path / "recovery.sqlite3"))
+def test_fixed_backtest_recovery_marks_active_task_interrupted_and_keeps_checkpoint(tmp_path):
+    from caisen.store import save_job
     output_dir = tmp_path / "fixed-output"
     report_dir = output_dir / "fixed-backtest-20261029T000000Z-ab12cd"
     report_dir.mkdir(parents=True)
     (report_dir / "fixed-backtest-report.html").write_text('<script src="fixed-backtest-report.js"></script>', encoding="utf-8")
     job = {"job_id": "running-fixed", "job_type": "fixed_backtest", "status": "running",
            "progress": .5, "params": {"date_from": "2026-10-01"}, "output_dir": str(output_dir)}
-    with connect() as db:
-        db.execute("INSERT INTO jobs(job_id,status,payload) VALUES(?,?,?)",
-                   (job["job_id"], "running", json.dumps(job)))
+    save_job(job["job_id"], job, status="running")
 
     api._fixed_backtest_jobs.pop("running-fixed", None)
     api._recover_fixed_backtests()
@@ -429,9 +424,8 @@ def test_fixed_backtest_recovery_marks_active_task_interrupted_and_keeps_checkpo
     assert b"/static/fixed-backtest-report.js" in report.body
 
 
-def test_scan_worker_marks_all_instrument_failures_failed_and_keeps_history(monkeypatch, tmp_path):
+def test_scan_worker_marks_all_instrument_failures_failed_and_keeps_history(monkeypatch):
     from caisen.store import create_scan_run, get_scan_run, query_scan_results
-    monkeypatch.setenv("CAISEN_DB", str(tmp_path / "all-failed.sqlite3"))
     instruments = [InstrumentFile("000001", "stock", "bad.csv")]
     monkeypatch.setattr(api, "discover_instruments", lambda root: instruments)
     monkeypatch.setattr(api, "load_daily_bars", lambda instrument, root: (_ for _ in ()).throw(ValueError("bad csv")))
@@ -460,7 +454,7 @@ def test_main_bottom_detail_groups_selected_parent_children_and_volume_support()
     assert "neckline_breakout" in chart
 
 
-def test_scan_worker_uses_at_most_ten_workers_and_persists_ranked_progress(monkeypatch, tmp_path):
+def test_scan_worker_uses_at_most_ten_workers_and_persists_ranked_progress(monkeypatch):
     import threading
     from caisen.store import create_scan_run, get_scan_run, query_scan_results
 
@@ -469,7 +463,6 @@ def test_scan_worker_uses_at_most_ten_workers_and_persists_ranked_progress(monke
     maximum = 0
     lock = threading.Lock()
     first_batch = threading.Barrier(10)
-    monkeypatch.setenv("CAISEN_DB", str(tmp_path / "concurrent.sqlite3"))
     monkeypatch.setattr(api, "discover_instruments", lambda root: instruments)
 
     def load(instrument, root):

@@ -72,10 +72,9 @@ def test_scan_progress_keeps_version_metadata():
             api._jobs[job_id] = previous
 
 
-def test_scan_job_status_is_small_and_reads_count_from_paged_result_store(monkeypatch, tmp_path):
+def test_scan_job_status_is_small_and_reads_count_from_paged_result_store():
     from caisen import store
 
-    monkeypatch.setattr(store, "database_path", lambda: str(tmp_path / "scan.sqlite3"))
     store.create_scan_run("large-scan", {"kinds": ["stock"], "versions": {"engine_version": "v-test"}},
                           total=1, rule_version="caisen-v17", app_version="0.9.0")
     store.save_scan_result("large-scan", 0, {"code": "000001", "kind": "stock", "action": "WAIT",
@@ -94,36 +93,28 @@ def test_scan_job_status_is_small_and_reads_count_from_paged_result_store(monkey
         api._jobs.pop("large-scan", None)
 
 
-def test_completed_scan_job_payload_can_be_compacted_only_when_results_match(monkeypatch, tmp_path):
-    import json
+def test_completed_scan_job_payload_can_be_compacted_only_when_results_match():
     from caisen import store
 
-    monkeypatch.setattr(store, "database_path", lambda: str(tmp_path / "scan.sqlite3"))
     store.create_scan_run("compact-ok", {"kinds": ["stock"], "versions": {"engine_version": "v-test"}},
                           total=1, rule_version="caisen-v17", app_version="0.9.0")
     store.save_scan_result("compact-ok", 0, {"code": "000001", "kind": "stock", "action": "WAIT", "patterns": []})
     store.update_scan_run("compact-ok", status="completed", progress=1, scanned=1, total=1,
                           inventory={"stock_count": 1})
-    with store.connect() as db:
-        db.execute("INSERT INTO jobs(job_id,status,payload) VALUES(?,?,?)",
-                   ("compact-ok", "completed", json.dumps({"status": "completed", "results": [{"large": "x" * 10000}]})))
+    store.save_job("compact-ok", {"status": "completed", "results": [{"large": "x" * 10000}]}, status="completed")
     assert store.compact_completed_scan_job("compact-ok") is True
-    with store.connect() as db:
-        payload = json.loads(db.execute("SELECT payload FROM jobs WHERE job_id='compact-ok'").fetchone()[0])
+    payload = store.get_job("compact-ok")
+    assert payload is not None
     assert "results" not in payload
     assert payload["result_count"] == 1
 
     store.create_scan_run("compact-mismatch", {"kinds": ["stock"]}, total=2,
                           rule_version="caisen-v17", app_version="0.9.0")
     store.update_scan_run("compact-mismatch", status="completed", progress=1, scanned=2, total=2)
-    with store.connect() as db:
-        original = json.dumps({"status": "completed", "results": [{"preserve": True}]})
-        db.execute("INSERT INTO jobs(job_id,status,payload) VALUES(?,?,?)",
-                   ("compact-mismatch", "completed", original))
+    original = {"status": "completed", "results": [{"preserve": True}]}
+    store.save_job("compact-mismatch", original, status="completed")
     assert store.compact_completed_scan_job("compact-mismatch") is False
-    with store.connect() as db:
-        preserved = db.execute("SELECT payload FROM jobs WHERE job_id='compact-mismatch'").fetchone()[0]
-    assert preserved == original
+    assert store.get_job("compact-mismatch") == original
 
 
 def test_scan_exposes_and_uses_exact_same_day_emitted_signal_ids(monkeypatch):
@@ -169,8 +160,7 @@ def test_detail_plan_suppresses_same_day_secondary_bull_flag():
     assert result["reason_codes"] == ["not_backtest_primary_event"]
 
 
-def test_analysis_maps_window_indices_to_full_chart(monkeypatch, tmp_path):
-    monkeypatch.setenv("CAISEN_DB", str(tmp_path / "state.sqlite3"))
+def test_analysis_maps_window_indices_to_full_chart(monkeypatch):
     instrument = InstrumentFile("000001", "stock", "one.csv")
     daily = _bars(pd.bdate_range("2010-01-04", "2026-10-28"))
     weekly = _bars(pd.date_range("2010-01-08", "2026-10-23", freq="W-FRI"))
@@ -213,9 +203,9 @@ def test_analysis_maps_window_indices_to_full_chart(monkeypatch, tmp_path):
     assert result["_chart_offset"] == daily_offset
     assert result["_bars"][daily_offset]["date"] == str(daily.date.iloc[daily_offset].date())
     assert api.analysis("000001", "stock", "1d")["patterns"] == result["patterns"]
-    with api.connect() as db:
-        for table in ("patterns", "pattern_snapshots", "pattern_lifecycle_events"):
-            assert db.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0
+    from caisen import store
+    assert store.get_pattern("main-chart") is None
+    assert store.get_lifecycle_events() == []
 
 
 def test_snapshot_keeps_all_main_events_of_one_existing_family():

@@ -70,7 +70,6 @@ from caisen.scan_summary import (  # pyright: ignore[reportUnknownVariableType]
 from caisen.store import (  # pyright: ignore[reportUnknownVariableType]
     beijing_now_iso as _raw_beijing_now_iso,
     beijing_now_str as _raw_beijing_now_str,
-    connect as _raw_connect,
     create_scan_run as _raw_create_scan_run,
     get_job as _raw_get_job,
     get_scan_run as _raw_get_scan_run,
@@ -155,7 +154,6 @@ refresh_one: Callable[[str, str, str], Dict[str, Any]] = cast(
 
 beijing_now_iso: Callable[[], str] = _raw_beijing_now_iso
 beijing_now_str: Callable[[], str] = _raw_beijing_now_str
-connect: Callable[..., Any] = cast(Callable[..., Any], _raw_connect)
 create_scan_run: Callable[..., Any] = cast(Callable[..., Any], _raw_create_scan_run)
 store_get_job: Callable[[str], Optional[Dict[str, Any]]] = cast(
     Callable[[str], Optional[Dict[str, Any]]], _raw_get_job

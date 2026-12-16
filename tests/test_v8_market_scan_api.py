@@ -128,9 +128,7 @@ def _wait_for_job(client: _AsgiClient, job_id: str, timeout: float = 5.0) -> dic
 
 @pytest.fixture
 def scan_env(tmp_path, monkeypatch):
-    """Isolated temp CSV root, SQLite DB, inline scan executor, and ASGI client."""
-    db_path = tmp_path / "caisen.sqlite3"
-    monkeypatch.setenv("CAISEN_DB", str(db_path))
+    """Isolated temp CSV root, inline scan executor, and ASGI client."""
     monkeypatch.setattr(api, "ROOT", str(tmp_path))
     monkeypatch.setattr(api, "_jobs", {})
     monkeypatch.setattr(api, "_create_scan_executor", lambda max_workers: _InlineExecutor())

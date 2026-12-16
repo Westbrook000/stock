@@ -217,4 +217,214 @@ describe('ScanPage workbench slice', () => {
       expect(screen.getByText('中概ETF')).toBeInTheDocument();
     });
   });
+
+  it('restores history list filters and scroll position after returning from detail', async () => {
+    const scrollTo = vi.fn();
+    Object.defineProperty(window, 'scrollY', { configurable: true, value: 420 });
+    Object.defineProperty(window, 'scrollTo', { configurable: true, value: scrollTo });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/v1/health')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                status: 'ok',
+                system: 'caisen-volume-price',
+                rule_version: 'caisen-v17',
+                app_version: '0.1.0',
+                broker_orders: false,
+                scan_pattern_types: ['w_bottom'],
+                recognition_experiment: 'unified_bull_flag_market',
+                source_identity: {},
+                pid: 1,
+                research_snapshot_date: '2026-12-07',
+              }),
+          };
+        }
+        if (url.includes('/api/v1/scans?page=1')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                items: [
+                  {
+                    run_id: 'scan-001',
+                    status: 'completed',
+                    scanned: 60,
+                    total: 60,
+                    created_at: '2026-12-10T10:00:00',
+                    inventory: { stock_count: 60, etf_count: 0 },
+                    params: { timeframes: ['1d', '1w'] },
+                  },
+                ],
+                total: 1,
+                page: 1,
+                page_size: 50,
+              }),
+          };
+        }
+        if (url.includes('/api/v1/scans/scan-001/results')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                items: [
+                  {
+                    code: '000001',
+                    kind: 'stock',
+                    name: '平安银行',
+                    action: 'CONSIDER_BUY',
+                    latest_close: 12.34,
+                    latest_date: '2026-12-10',
+                    patterns: [],
+                  },
+                ],
+                total: 60,
+                page: 2,
+                page_size: 50,
+                detail_notice: '',
+              }),
+          };
+        }
+        return { ok: false, status: 404, text: async () => '{"detail":"not found"}' };
+      }),
+    );
+
+    renderWorkbench(
+      '/scan?tab=history&run_id=scan-001&q=%E5%B9%B3%E5%AE%89&page=2',
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('平安银行')).toBeInTheDocument();
+    });
+    expect(screen.getByRole('searchbox')).toHaveValue('平安');
+    expect(screen.getByText(/第 2 页/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '查看 000001 的最新详情' }));
+    await waitFor(() => {
+      expect(screen.getByLabelText('代码')).toHaveValue('000001');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '← 返回市场扫描' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('平安银行')).toBeInTheDocument();
+    });
+    expect(screen.getByRole('searchbox')).toHaveValue('平安');
+    expect(screen.getByText(/第 2 页/)).toBeInTheDocument();
+    expect(scrollTo).toHaveBeenCalledWith(0, 420);
+  });
+
+  it('restores new scan results filters, page, and scroll position after returning from detail', async () => {
+    const scrollTo = vi.fn();
+    Object.defineProperty(window, 'scrollY', { configurable: true, value: 300 });
+    Object.defineProperty(window, 'scrollTo', { configurable: true, value: scrollTo });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/v1/health')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                status: 'ok',
+                system: 'caisen-volume-price',
+                rule_version: 'caisen-v17',
+                app_version: '0.1.0',
+                broker_orders: false,
+                scan_pattern_types: ['w_bottom'],
+                recognition_experiment: 'unified_bull_flag_market',
+                source_identity: {},
+                pid: 1,
+                research_snapshot_date: '2026-12-07',
+              }),
+          };
+        }
+        if (url.includes('/api/v1/jobs/job-99')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                job_id: 'job-99',
+                status: 'completed',
+                progress: 1,
+                scanned: 60,
+                total: 60,
+                result_count: 60,
+                pattern_types: ['w_bottom'],
+              }),
+          };
+        }
+        if (url.includes('/api/v1/scans/job-99/results')) {
+          const isSecondPage = url.includes('page=2');
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                items: [
+                  {
+                    code: isSecondPage ? '000002' : '000001',
+                    kind: 'stock',
+                    name: isSecondPage ? '第二页标的' : '第一页标的',
+                    action: isSecondPage ? 'CONSIDER_BUY' : 'WATCH',
+                    latest_close: 10,
+                    latest_date: '2026-12-10',
+                    patterns: [],
+                  },
+                ],
+                total: 60,
+                page: isSecondPage ? 2 : 1,
+                page_size: 50,
+                detail_notice: '',
+              }),
+          };
+        }
+        return { ok: false, status: 404, text: async () => '{"detail":"not found"}' };
+      }),
+    );
+
+    renderWorkbench('/scan?tab=new&job_id=job-99');
+
+    await waitFor(() => {
+      expect(screen.getByText('第一页标的')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '只看可考虑买入' }));
+    const nextPageButton = await screen.findByRole('button', { name: '下一页' });
+    fireEvent.click(nextPageButton);
+
+    await waitFor(() => {
+      expect(screen.getByText('第二页标的')).toBeInTheDocument();
+    });
+    expect(screen.getByText(/第 2 页/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '查看 000002 的最新详情' }));
+    await waitFor(() => {
+      expect(screen.getByLabelText('代码')).toHaveValue('000002');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '← 返回市场扫描' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('第二页标的')).toBeInTheDocument();
+    });
+    expect(screen.getByRole('button', { name: '只看可考虑买入' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.getByText(/第 2 页/)).toBeInTheDocument();
+    expect(scrollTo).toHaveBeenCalledWith(0, 300);
+  });
 });

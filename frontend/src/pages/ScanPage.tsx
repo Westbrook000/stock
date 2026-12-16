@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import {
   createScan,
   getHealth,
@@ -21,6 +21,7 @@ import {
   formatTimestamp,
   getScanPatternOptions,
 } from '../lib/patternCatalog';
+import type { ScanRestoreLocationState } from '../lib/scanReturn';
 
 function parseCsvParam(raw: string | null): string[] {
   if (!raw) return [];
@@ -32,7 +33,10 @@ function parseCsvParam(raw: string | null): string[] {
 
 export function ScanPage() {
   const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
   const queryClient = useQueryClient();
+  const restoreScrollY = (location.state as ScanRestoreLocationState | null)?.scanScrollY;
+  const scrollRestoredRef = useRef(false);
 
   const tab = searchParams.get('tab') === 'new' ? 'new' : 'history';
   const requestedExperiment = searchParams.get('experiment');
@@ -174,9 +178,12 @@ export function ScanPage() {
   }, [availableScanPatterns, scanPatternsInitialized]);
 
   const [activeJobId, setActiveJobId] = useState<string | null>(() => searchParams.get('job_id'));
-  const [newScanActionFilter, setNewScanActionFilter] = useState('');
-  const [newScanShapeFilter, setNewScanShapeFilter] = useState<string[]>([]);
-  const [newScanPage, setNewScanPage] = useState(1);
+  const newScanActionFilter = searchParams.get('new_action') ?? '';
+  const newScanShapeFilter = useMemo(
+    () => parseCsvParam(searchParams.get('new_pattern_types')),
+    [searchParams],
+  );
+  const newScanPage = Math.max(1, Number(searchParams.get('new_page') ?? '1') || 1);
 
   const [refreshJobId, setRefreshJobId] = useState<string | null>(null);
 
@@ -232,12 +239,12 @@ export function ScanPage() {
     onSuccess: (res) => {
       setScanError('');
       setActiveJobId(res.job_id);
-      setNewScanActionFilter('');
-      setNewScanShapeFilter([]);
-      setNewScanPage(1);
       const next = new URLSearchParams(searchParams);
       next.set('tab', 'new');
       next.set('job_id', res.job_id);
+      next.delete('new_action');
+      next.delete('new_pattern_types');
+      next.delete('new_page');
       setSearchParams(next, { replace: true });
     },
     onError: (err: Error) => {
@@ -263,6 +270,17 @@ export function ScanPage() {
     next.set('tab', 'history');
     if (activeRunId && !next.get('run_id')) next.set('run_id', activeRunId);
     if (resetPage) next.set('page', '1');
+    for (const [k, v] of Object.entries(updates)) {
+      if (v) next.set(k, v);
+      else next.delete(k);
+    }
+    setSearchParams(next);
+  };
+
+  const updateNewScanParams = (updates: Record<string, string | null>, resetPage = true) => {
+    const next = new URLSearchParams(searchParams);
+    next.set('tab', 'new');
+    if (resetPage) next.set('new_page', '1');
     for (const [k, v] of Object.entries(updates)) {
       if (v) next.set(k, v);
       else next.delete(k);
@@ -325,6 +343,25 @@ export function ScanPage() {
   const isPollingScan = Boolean(
     activeJobId && (!jobData || !JOB_TERMINAL_STATUSES.has(jobData.status)),
   );
+
+  const activeListReady =
+    tab === 'history'
+      ? Boolean(historyResultsQuery.data) || historyResultsQuery.isError
+      : jobFinishedWithResults
+        ? Boolean(newScanResultsQuery.data) || newScanResultsQuery.isError
+        : false;
+
+  useEffect(() => {
+    if (
+      scrollRestoredRef.current ||
+      typeof restoreScrollY !== 'number' ||
+      !activeListReady
+    ) {
+      return;
+    }
+    scrollRestoredRef.current = true;
+    window.scrollTo(0, restoreScrollY);
+  }, [restoreScrollY, activeListReady]);
 
   return (
     <div className="space-y-6">
@@ -854,10 +891,9 @@ export function ScanPage() {
                     行动
                     <select
                       value={newScanActionFilter}
-                      onChange={(e) => {
-                        setNewScanActionFilter(e.target.value);
-                        setNewScanPage(1);
-                      }}
+                      onChange={(e) =>
+                        updateNewScanParams({ new_action: e.target.value || null })
+                      }
                       className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
                     >
                       <option value="">全部行动</option>
@@ -872,12 +908,12 @@ export function ScanPage() {
                   <button
                     type="button"
                     aria-pressed={newScanActionFilter === 'CONSIDER_BUY'}
-                    onClick={() => {
-                      setNewScanActionFilter((prev) =>
-                        prev === 'CONSIDER_BUY' ? '' : 'CONSIDER_BUY',
-                      );
-                      setNewScanPage(1);
-                    }}
+                    onClick={() =>
+                      updateNewScanParams({
+                        new_action:
+                          newScanActionFilter === 'CONSIDER_BUY' ? null : 'CONSIDER_BUY',
+                      })
+                    }
                     className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${
                       newScanActionFilter === 'CONSIDER_BUY'
                         ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
@@ -890,9 +926,7 @@ export function ScanPage() {
                   <button
                     type="button"
                     onClick={() => {
-                      setNewScanActionFilter('');
-                      setNewScanShapeFilter([]);
-                      setNewScanPage(1);
+                      updateNewScanParams({ new_action: null, new_pattern_types: null });
                     }}
                     className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
                   >
@@ -917,8 +951,12 @@ export function ScanPage() {
                           type="checkbox"
                           checked={newScanShapeFilter.includes(type)}
                           onChange={() => {
-                            toggleItem(newScanShapeFilter, type, setNewScanShapeFilter);
-                            setNewScanPage(1);
+                            const nextShapes = newScanShapeFilter.includes(type)
+                              ? newScanShapeFilter.filter((item) => item !== type)
+                              : [...newScanShapeFilter, type];
+                            updateNewScanParams({
+                              new_pattern_types: nextShapes.length ? nextShapes.join(',') : null,
+                            });
                           }}
                         />
                         {PATTERN_NAMES[type] || type}
@@ -951,7 +989,12 @@ export function ScanPage() {
                   <button
                     type="button"
                     disabled={newScanPage <= 1}
-                    onClick={() => setNewScanPage((p) => Math.max(1, p - 1))}
+                    onClick={() =>
+                      updateNewScanParams(
+                        { new_page: String(Math.max(1, newScanPage - 1)) },
+                        false,
+                      )
+                    }
                     className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-medium disabled:opacity-40"
                   >
                     上一页
@@ -965,7 +1008,9 @@ export function ScanPage() {
                       newScanPage * (newScanResultsQuery.data.page_size || 50) >=
                       newScanResultsQuery.data.total
                     }
-                    onClick={() => setNewScanPage((p) => p + 1)}
+                    onClick={() =>
+                      updateNewScanParams({ new_page: String(newScanPage + 1) }, false)
+                    }
                     className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-medium disabled:opacity-40"
                   >
                     下一页

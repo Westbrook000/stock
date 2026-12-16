@@ -1,7 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import * as echarts from 'echarts';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   getAnalysis,
   getJob,
@@ -37,6 +37,7 @@ import {
 import { JOB_TERMINAL_STATUSES } from '../lib/jobs';
 import { formatRefreshSummary, type RefreshJobLike } from '../lib/refreshReport';
 import { isTerminalPattern } from '../lib/scanFilters';
+import type { ScanRestoreLocationState, ScanReturnLocationState } from '../lib/scanReturn';
 
 function chartVisibleCount(value: string, timeframe: string, total: number, customBars: number): number {
   if (total <= 0) return 0;
@@ -81,6 +82,16 @@ function toPatternLike(pattern: AnalysisPattern, overridePlan?: TradePlanLike | 
 export function DetailPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const scanReturn = (location.state as ScanReturnLocationState | null)?.fromScan;
+  const handleBackToScan = () => {
+    if (!scanReturn) {
+      navigate('/scan');
+      return;
+    }
+    const state: ScanRestoreLocationState = { scanScrollY: scanReturn.scrollY };
+    navigate(`${scanReturn.pathname}${scanReturn.search}`, { replace: true, state });
+  };
 
   const code = searchParams.get('code') || '000001';
   const kind = searchParams.get('kind') === 'etf' ? 'etf' : 'stock';
@@ -448,7 +459,7 @@ export function DetailPage() {
         </div>
         <button
           type="button"
-          onClick={() => navigate('/scan')}
+          onClick={handleBackToScan}
           className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
         >
           ← 返回市场扫描

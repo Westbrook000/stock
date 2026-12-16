@@ -1,10 +1,10 @@
 import pytest
 
-from caisen.daily_incremental import recognize_daily_history
-from caisen.fixed_backtest import simulate_fixed_trades
+from caisen.pattern_engine.session import recognize_daily_history
+from caisen.backtest import simulate_fixed_trades
 from caisen.plans import build_trade_plan
 from caisen.research_config import recognition_experiment, resolve_named_experiment
-from caisen.structure_boundary import confirmation_snapshot
+from caisen.pattern_engine.structure_boundary import confirmation_snapshot
 from tests.flag_bars import _make_bull_flag_v2_bars
 
 
@@ -172,7 +172,7 @@ def test_structure_exit_after_entry_day_cancels_the_just_submitted_protection():
 def test_complete_pole_keeps_the_early_origin_through_at_most_half_retracement(retest, expected):
     from itertools import accumulate
 
-    from caisen.pole_patterns import find_best_prior_thrust
+    from caisen.pattern_engine.pole_patterns import find_best_prior_thrust
 
     lows = [11.1, 10, 11.2, 12.6, retest, retest + 0.05, 13.2, 14.2, 14.8, 15.3]
     closes = [11.5, 10.4, 11.7, 13.3, retest + 0.3, retest + 0.42, 13.8, 14.6, 15.3, 15.8]

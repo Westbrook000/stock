@@ -3,20 +3,16 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
 from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, ThreadPoolExecutor, wait
 from contextlib import nullcontext
-from datetime import datetime, timedelta, date
+from datetime import datetime
 import hashlib
-import html
 import inspect
 import json
-import math
 import multiprocessing
 import os
 from pathlib import Path
 import queue
-import random
 import re
 import resource
 from threading import Lock
@@ -27,29 +23,46 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from ..daily_incremental import BOUNDARY_FIRST_ENGINE_VERSION
-from ..daily_incremental import ENGINE_VERSION as DAILY_ENGINE_VERSION
-from ..main_bottoms import MAIN_RULES
-from ..market import ALIASES, TICK_RULE_VERSION, TICK_SIZE_SOURCE_URLS, discover_instruments, resolve_instrument_tick
+from ..market_data import TICK_RULE_VERSION, TICK_SIZE_SOURCE_URLS, discover_instruments
 from ..pattern_engine.contracts import resolve_legacy_hook
+from ..pattern_engine.main_bottoms import MAIN_RULES
+from ..pattern_engine.session import BOUNDARY_FIRST_ENGINE_VERSION
+from ..pattern_engine.session import ENGINE_VERSION as DAILY_ENGINE_VERSION
 from ..runtime_identity import LOADED_SOURCE_IDENTITY, capture_source_identity
 from .adapter import LOT_SIZE, ExecutionAdapter, iso_date
 from .backtrader_adapter import BacktraderExecutionAdapter
 from .fixed_runner import STRATEGY_VERSION, TARGET_FRACTION, simulate_fixed_trades, simulate_flag_reentry_history
-from .metrics import STARTING_CASH, STOP_FRACTION, calculate_metrics, group_trade_metrics
+from .metrics import STARTING_CASH, STOP_FRACTION, calculate_metrics
 from .research_benchmark import (
     BENCHMARK_PROCESS_TREE_RSS_CAP,
     BENCHMARK_PROTOCOL_VERSION,
-    BENCHMARK_TARGET_SESSIONS,
+    BENCHMARK_TARGET_SESSIONS as BENCHMARK_TARGET_SESSIONS,
     BENCHMARK_WORKER_COUNTS,
     atomic_write,
     json_default,
-    trade_sort_key,
+)
+from .research_report import (
+    AggregateEquityCurve as AggregateEquityCurve,
+    account_summary_row,
+    group_metrics as group_metrics,
+    report_html as report_html,
+    summarize_research as summarize_research,
+    write_research_reports,
+)
+from .snapshot_loader import (
+    UNIVERSE_DATE as UNIVERSE_DATE,
+    UNIVERSE_ID,
+    UNIVERSE_SEED as UNIVERSE_SEED,
+    client_date,
+    create_universe as create_universe,
+    current_execution_source_hashes,
+    instrument_tick as instrument_tick,
+    is_sha256_hex,
+    load_research_bars,
+    load_universe,
+    select_benchmark_members as select_benchmark_members,
 )
 
-UNIVERSE_ID = "daily_800_stock_200_etf_v1"
-UNIVERSE_DATE = "2026-11-01"
-UNIVERSE_SEED = 20261101
 DEFAULT_DATE_TO: str | None = None
 DEFAULT_RECOGNIZER = "boundary_first"
 RECOGNIZER_VERSION = DAILY_ENGINE_VERSION
@@ -100,172 +113,6 @@ def worker_progress_callback(kind: str, code: str) -> Callable[[Mapping[str, Any
             pass
 
     return send
-
-
-def create_universe(
-    instruments: Sequence[Any],
-    path: str | Path,
-    seed: int = UNIVERSE_SEED,
-    sampled_on: str = UNIVERSE_DATE,
-    *,
-    atomic_write_fn: Callable[[str | Path, str], None] = atomic_write,
-) -> dict[str, Any]:
-    """Freeze a reproducible 800-stock/200-ETF sample from local files."""
-    resolved_path = Path(path)
-    if resolved_path.exists():
-        return load_universe(resolved_path)
-    by_kind = {
-        kind: sorted({str(item.code) for item in instruments if item.kind == kind}) for kind in ("stock", "etf")
-    }
-    if len(by_kind["stock"]) < 800 or len(by_kind["etf"]) < 200:
-        raise ValueError("local inventory is insufficient for the fixed sample")
-    rng = random.Random(int(seed))
-    stocks = sorted(rng.sample(by_kind["stock"], 800))
-    etfs = sorted(rng.sample(by_kind["etf"], 200))
-    payload: dict[str, Any] = {
-        "id": UNIVERSE_ID,
-        "date": str(sampled_on),
-        "seed": int(seed),
-        "source": "local data/stocks and data/etfs CSV inventory",
-        "inventory_counts": {"stock": len(by_kind["stock"]), "etf": len(by_kind["etf"])},
-        "counts": {"stock": len(stocks), "etf": len(etfs), "total": len(stocks) + len(etfs)},
-        "stocks": stocks,
-        "etfs": etfs,
-    }
-    resolved_path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_fn(resolved_path, json.dumps(payload, ensure_ascii=False, indent=2))
-    return payload
-
-
-def load_universe(path: str | Path, allow_test: bool = False) -> dict[str, Any]:
-    """Load and validate a frozen research universe JSON manifest."""
-    payload: dict[str, Any] = json.loads(Path(path).read_text(encoding="utf-8"))
-    for kind in ("stocks", "etfs"):
-        values = payload.get(kind)
-        if not isinstance(values, list) or any(not isinstance(code, str) for code in values):
-            raise ValueError("universe %s must be a list of symbol strings" % kind)
-        if len(values) != len(set(values)):
-            raise ValueError("universe %s contains duplicate symbols" % kind)
-        if values != sorted(values):
-            raise ValueError("universe %s must be sorted" % kind)
-    counts = payload.get("counts", {})
-    if not allow_test and (
-        payload.get("id") != UNIVERSE_ID
-        or len(payload["stocks"]) != 800
-        or len(payload["etfs"]) != 200
-        or (counts and counts != {"stock": 800, "etf": 200, "total": 1000})
-    ):
-        raise ValueError("universe must be %s with exactly 800 stocks and 200 ETFs" % UNIVERSE_ID)
-    return payload
-
-
-def client_date() -> str:
-    """Return today's ISO date in Asia/Shanghai."""
-    return datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
-
-
-def instrument_tick(root: str | Path, instrument: Any) -> tuple[float, str]:
-    """Resolve tick size and tick rule source for an instrument."""
-    from ..research_snapshot import MANIFEST, REGISTRY
-
-    root_path = Path(root)
-    if (root_path / MANIFEST).is_file():
-        reg_path = root_path / REGISTRY
-        if not reg_path.is_file() and (root_path / "caisen-system" / REGISTRY).is_file():
-            reg_path = root_path / "caisen-system" / REGISTRY
-        registry = json.loads(reg_path.read_text(encoding="utf-8"))
-        return resolve_instrument_tick(
-            root_path,
-            instrument,
-            registry.get("instruments", {}).get(f"{instrument.kind}:{instrument.code}", {}),
-        )
-    return resolve_instrument_tick(root_path, instrument)
-
-
-def current_execution_source_hashes() -> dict[str, str]:
-    """Hash core execution and recognition source files for benchmark parity checks."""
-    names = (
-        "caisen/daily_incremental.py",
-        "caisen/main_bottoms.py",
-        "caisen/structure_boundary.py",
-        "caisen/market.py",
-        "caisen/rules/patterns.v2.json",
-        "caisen/fixed_backtest.py",
-        "caisen/research_config.py",
-        "caisen/daily_research.py",
-        "scripts/benchmark_current_rule_workers.py",
-    )
-    hashes: dict[str, str] = {}
-    for name in names:
-        digest = hashlib.sha256()
-        with (_REPO_ROOT / name).open("rb") as handle:
-            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                digest.update(chunk)
-        hashes[name] = digest.hexdigest()
-    return hashes
-
-
-def is_sha256_hex(value: Any) -> bool:
-    """Return True when value is a 64-character hex digest."""
-    return (
-        isinstance(value, str)
-        and len(value) == 64
-        and all(character in "0123456789abcdefABCDEF" for character in value)
-    )
-
-
-def load_research_bars(instrument: Any, root: str | Path = ".") -> dict[str, Any]:
-    """Read one local CSV directly; record stat revision without hash gates."""
-    path = Path(instrument.path)
-    before = path.stat()
-    raw = pd.read_csv(path, encoding="utf-8-sig")
-    after = path.stat()
-    if (before.st_mtime_ns, before.st_size) != (after.st_mtime_ns, after.st_size):
-        raise RuntimeError("market file changed while being read")
-    names = {str(column).lstrip("\ufeff").lower(): column for column in raw.columns}
-    rename: dict[Any, str] = {}
-    for canonical, aliases in ALIASES.items():
-        found = next((names[alias.lower()] for alias in aliases if alias.lower() in names), None)
-        if found is not None:
-            rename[found] = canonical
-    bars = raw.rename(columns=rename).copy()
-    required = ["date", "open", "high", "low", "close", "volume"]
-    missing = [column for column in required if column not in bars.columns]
-    if missing:
-        raise ValueError("missing required columns: " + ", ".join(missing))
-    bars = bars[required]
-    bars["date"] = pd.to_datetime(bars["date"], errors="coerce")
-    for column in required[1:]:
-        bars[column] = pd.to_numeric(bars[column], errors="coerce")
-    valid = pd.DataFrame(bars[required]).notna().all(axis=1)
-    prices = bars[["open", "high", "low", "close"]]
-    valid &= (prices > 0).all(axis=1)
-    valid &= bars["volume"] >= 0
-    valid &= bars["high"] >= bars[["open", "low", "close"]].max(axis=1)
-    valid &= bars["low"] <= bars[["open", "high", "close"]].min(axis=1)
-    rejected_rows = int((~valid).sum())
-    bars = bars.loc[valid].sort_values("date", kind="mergesort")
-    bars = bars.drop_duplicates("date", keep="last").reset_index(drop=True)
-    tick_size, tick_source = instrument_tick(root, instrument)
-    bars.attrs["quality"] = {
-        "tick_size": tick_size,
-        "tick_size_source": tick_source,
-        "tick_rule_version": TICK_RULE_VERSION,
-    }
-    data_revision = "mtime_ns:%d,size:%d" % (after.st_mtime_ns, after.st_size)
-    return {
-        "bars": bars,
-        "data_revision": data_revision,
-        "first_date": bars.date.min().date().isoformat() if not bars.empty else None,
-        "last_date": bars.date.max().date().isoformat() if not bars.empty else None,
-        "normalized_rows": len(bars),
-        "rejected_rows": rejected_rows,
-        "tick_size": tick_size,
-        "tick_size_source": tick_source,
-        "tick_size_source_urls": list(TICK_SIZE_SOURCE_URLS.values()),
-        "tick_rule_version": TICK_RULE_VERSION,
-        "source": "local_csv",
-    }
 
 
 def _default_benchmark_candidates(benchmark_path: Path = BENCHMARK_PATH) -> list[Path]:
@@ -352,7 +199,7 @@ def validated_benchmark_config(
             selected_ledger_signature = selected_run.get("ledger_signature_sha256")
             selected_event_signature = selected_run.get("event_signature_sha256")
             rss_cap = resolve_legacy_hook(
-                "caisen.daily_research",
+                "caisen.backtest",
                 "BENCHMARK_PROCESS_TREE_RSS_CAP",
                 BENCHMARK_PROCESS_TREE_RSS_CAP,
             )
@@ -580,48 +427,6 @@ def resolve_daily_research_config(
             "end_of_period_close": True,
         },
     }
-
-
-def select_benchmark_members(records: Sequence[Mapping[str, Any]], per_history: int = 2) -> list[dict[str, Any]]:
-    """Choose near-target histories while balancing stock and ETF members."""
-    count = max(1, int(per_history))
-    kind_order: dict[str, int] = {"stock": 0, "etf": 1}
-    selected: list[dict[str, Any]] = []
-    for band in ("short", "medium", "long"):
-        target = BENCHMARK_TARGET_SESSIONS[band]
-        eligible = [dict(item) for item in records if item.get("history_band") == band]
-        eligible.sort(
-            key=lambda item: (
-                abs(int(item.get("sessions", 0)) - target),
-                kind_order.get(str(item.get("kind", "")), 2),
-                str(item.get("code", "")),
-            )
-        )
-        band_selected: list[dict[str, Any]] = []
-        if count >= 2:
-            per_kind = count // 2
-            for kind in ("stock", "etf"):
-                same_kind = [item for item in eligible if item.get("kind") == kind]
-                band_selected.extend(same_kind[:per_kind])
-        selected_keys = {(item.get("kind"), item.get("code")) for item in band_selected}
-        if len(band_selected) < count:
-            for item in eligible:
-                key = (item.get("kind"), item.get("code"))
-                if key in selected_keys:
-                    continue
-                band_selected.append(item)
-                selected_keys.add(key)
-                if len(band_selected) >= count:
-                    break
-        band_selected.sort(
-            key=lambda item: (
-                kind_order.get(str(item.get("kind", "")), 2),
-                abs(int(item.get("sessions", 0)) - target),
-                str(item.get("code", "")),
-            )
-        )
-        selected.extend(band_selected[:count])
-    return selected
 
 
 def recognition_config_value(recognition_config: Any) -> Any:
@@ -907,7 +712,7 @@ def prepare_account(
     recognized = time.perf_counter()
     if getattr(recognition_config, "flag_stop_reentry", False):
         reentry_fn = resolve_legacy_hook(
-            "caisen.fixed_backtest", "simulate_flag_reentry_history", simulate_flag_reentry_history
+            "caisen.backtest", "simulate_flag_reentry_history", simulate_flag_reentry_history
         )
         replay = reentry_fn(
             bars,
@@ -948,7 +753,7 @@ def prepare_account(
             "recognition_config": recognition_config,
             "causal_replay": replay,
         }
-    from ..daily_incremental import generate_daily_signals
+    from ..pattern_engine.session import generate_daily_signals
 
     recognition_stats: dict[str, Any] = {}
     patterns = []
@@ -975,7 +780,7 @@ def prepare_account(
         )
         with config_context:
             if include_pattern_history:
-                from ..daily_incremental import recognize_daily_history
+                from ..pattern_engine.session import recognize_daily_history
 
                 recognized_result = recognize_daily_history(
                     bars,
@@ -1101,7 +906,7 @@ def account_from_prepared(
         if replay is None:
             replay_started = time.perf_counter()
             sim_fn = resolve_legacy_hook(
-                "caisen.daily_research", "simulate_fixed_trades", simulate_fixed_trades
+                "caisen.backtest", "simulate_fixed_trades", simulate_fixed_trades
             )
             replay = sim_fn(
                 prepared["bars"],
@@ -1125,48 +930,6 @@ def account_from_prepared(
             }
         )
     return finalize_account(account, strategy_version=strategy_version)
-
-
-def account_summary_row(
-    account: Mapping[str, Any],
-    account_path: str | Path,
-    output_dir: str | Path,
-) -> dict[str, Any]:
-    """Build compact summary row for an account persisted on disk."""
-    row: dict[str, Any] = {
-        key: account.get(key)
-        for key in (
-            "code",
-            "kind",
-            "status",
-            "provenance",
-            "metrics",
-            "timings",
-            "accounting_checks",
-            "error",
-            "strategy_version",
-            "recognizer_version",
-            "engine_version",
-            "source_rule_version",
-            "recognition_stats",
-            "recognizer",
-        )
-    }
-    row.update(
-        {
-            "signal_count": len(account["signals"]),
-            "trade_count": len(account["trades"]),
-            "starting_cash": float(account["starting_cash"]),
-            "ending_equity": float(account["ending_equity"]),
-            "account_json": str(Path(account_path).resolve()),
-            "account_json_relative": Path(account_path).resolve().relative_to(Path(output_dir).resolve()).as_posix(),
-        }
-    )
-    experiment = account.get("recognition_experiment")
-    if experiment:
-        row["recognition_experiment_id"] = experiment["experiment_id"]
-        row["recognition_config"] = experiment
-    return row
 
 
 def complete_account_task(
@@ -1197,115 +960,6 @@ def complete_account_task(
     account = account_from_prepared(prepared, instrument.code, instrument.kind)
     atomic_write(account_path, json.dumps(account, ensure_ascii=False, indent=2, default=json_default))
     return account_summary_row(account, account_path, Path(account_path).parent.parent)
-
-
-class AggregateEquityCurve:
-    """Combine account curves with date change events in linear time."""
-
-    @staticmethod
-    def add_account(
-        events: dict[str, list[float]],
-        initial_cash: float,
-        points: Sequence[Mapping[str, Any]],
-    ) -> None:
-        previous_equity = float(initial_cash)
-        previous_invested = 0.0
-        for point in points:
-            day = str(point["date"])
-            event = events.setdefault(day, [0.0, 0.0])
-            equity = float(point["equity"])
-            invested = float(point.get("invested_value", 0.0))
-            event[0] += equity - previous_equity
-            event[1] += invested - previous_invested
-            previous_equity, previous_invested = equity, invested
-
-    @staticmethod
-    def build(events: Mapping[str, Sequence[float]], starting_capital: float) -> list[dict[str, Any]]:
-        equity, invested = float(starting_capital), 0.0
-        curve: list[dict[str, Any]] = []
-        if not events:
-            return curve
-        day, final_day = date.fromisoformat(min(events)), date.fromisoformat(max(events))
-        while day <= final_day:
-            day_key = day.isoformat()
-            if day_key in events:
-                equity_delta, invested_delta = events[day_key]
-                equity += equity_delta
-                invested += invested_delta
-                curve.append({"date": day_key, "equity": equity, "invested_value": invested})
-            day += timedelta(days=1)
-        return curve
-
-
-def group_metrics(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """Compute grouped trade metrics for a subset of trades."""
-    return group_trade_metrics(rows)
-
-
-def summarize_research(
-    accounts: Sequence[Mapping[str, Any]],
-    trades: Sequence[Mapping[str, Any]],
-    capital: float,
-    ending: float,
-    curve: Sequence[Mapping[str, Any]],
-) -> dict[str, Any]:
-    """Aggregate research summary, kind/shape groups, trades, and equity curve."""
-    metrics = calculate_metrics(trades, capital, ending, curve)
-    groups: dict[str, dict[str, Any]] = {"kind": {}, "shape": {}}
-    for kind in ("stock", "etf"):
-        rows = [trade for trade in trades if trade["kind"] == kind]
-        groups["kind"][kind] = group_metrics(rows)
-    shapes: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
-    distinct_patterns: set[tuple[Any, str]] = set()
-    for trade in trades:
-        tags = trade.get("pattern_tags") or [
-            {"pattern_id": pid, "pattern_type": ptype}
-            for pid, ptype in zip(trade.get("pattern_ids", []), trade.get("pattern_types", []))
-        ]
-        types = sorted({str(tag.get("pattern_type", "unknown")) for tag in tags}) or ["unknown"]
-        for shape in types:
-            shapes[shape].append(trade)
-        for tag in tags:
-            distinct_patterns.add((trade["code"], str(tag.get("pattern_id", ""))))
-    for shape, rows in sorted(shapes.items()):
-        groups["shape"][shape] = group_metrics(rows)
-    summary = {
-        **metrics,
-        "account_count": len(accounts),
-        "successful_account_count": sum(account.get("status") == "complete" for account in accounts),
-        "failed_account_count": sum(
-            account.get("status") not in ("complete", "no_data", "no_bars_before_cutoff") for account in accounts
-        ),
-        "no_data_account_count": sum(
-            account.get("status") in ("no_data", "no_bars_before_cutoff") for account in accounts
-        ),
-        "signal_count": sum(int(account.get("signal_count", 0)) for account in accounts),
-        "distinct_traded_patterns": len(distinct_patterns),
-        "starting_capital": capital,
-        "ending_equity": ending,
-        "net_pnl": ending - capital,
-        "note": "Overall trade totals count each executed trade once under independent per-pattern execution.",
-    }
-    return {"summary": summary, "groups": groups, "trades": list(trades), "daily_equity": list(curve)}
-
-
-def report_html(payload: Mapping[str, Any]) -> str:
-    """Render standalone HTML summary report for a completed daily research run."""
-    embedded = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
-    summary = payload["summary"]
-    cards = "".join(
-        "<article><b>%s</b><span>%s</span></article>" % (html.escape(str(summary[key])), html.escape(label))
-        for key, label in (
-            ("account_count", "账户数"),
-            ("trade_count", "成交数"),
-            ("cumulative_return", "累计收益率"),
-            ("maximum_drawdown", "最大回撤"),
-        )
-    )
-    return (
-        """<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>固定日线研究报告</title><style>body{font:15px/1.5 system-ui,sans-serif;max-width:1100px;margin:30px auto;padding:0 16px;color:#182230;background:#f5f7fa}h1{font-size:24px}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}article,section{padding:14px;background:white;border:1px solid #dde3e9;border-radius:8px}article b{display:block;font-size:22px}section{margin-top:14px}pre{white-space:pre-wrap;overflow-wrap:anywhere}table{border-collapse:collapse;width:100%%}td,th{text-align:left;padding:7px;border-bottom:1px solid #e7eaee}</style><main><h1>固定日线研究报告</h1><p>本地固定股票与 ETF 样本；每个标的独立账户，统一报告按已完成交易汇总。</p><div class="cards">%s</div><section><h2>分组结果</h2><pre id="groups"></pre></section><section><h2>账户和数据版本</h2><div id="accounts"></div></section></main><script type="application/json" id="data">%s</script><script>const d=JSON.parse(document.getElementById('data').textContent);document.getElementById('groups').textContent=JSON.stringify(d.groups,null,2);document.getElementById('accounts').innerHTML='<table><thead><tr><th>标的</th><th>类型</th><th>状态</th><th>信号</th><th>交易</th><th>数据修订</th><th>账户文件</th></tr></thead><tbody>'+d.account_summaries.map(a=>'<tr><td>'+a.code+'</td><td>'+a.kind+'</td><td>'+a.status+'</td><td>'+a.signal_count+'</td><td>'+a.trade_count+'</td><td>'+((a.provenance||{}).data_revision||'')+'</td><td><a href="'+a.account_json_relative+'">JSON</a></td></tr>').join('')+'</tbody></table>'</script></html>"""
-        % (cards, embedded)
-    )
 
 
 def run_daily_research(
@@ -1367,7 +1021,7 @@ def run_daily_research(
         raise ValueError("pattern history requires recognition without signal cache")
     snapshot: dict[str, Any] | None = None
     if snapshot_root is not None:
-        from ..research_snapshot import UNIVERSE, verify_snapshot
+        from ..market_data.snapshot import UNIVERSE, verify_snapshot
 
         resolved_root = Path(snapshot_root).resolve()
         snapshot = verify_snapshot(resolved_root)
@@ -1377,12 +1031,12 @@ def run_daily_research(
         universe_path = resolved_root / UNIVERSE
     else:
         resolved_root = Path(root) if root else _REPO_ROOT
-    time_mod = resolve_legacy_hook("caisen.daily_research", "time", time)
+    time_mod = resolve_legacy_hook("caisen.backtest", "time", time)
     loaded_identity = resolve_legacy_hook(
-        "caisen.daily_research", "LOADED_SOURCE_IDENTITY", LOADED_SOURCE_IDENTITY
+        "caisen.backtest", "LOADED_SOURCE_IDENTITY", LOADED_SOURCE_IDENTITY
     )
     capture_identity_fn = resolve_legacy_hook(
-        "caisen.daily_research", "capture_source_identity", capture_source_identity
+        "caisen.backtest", "capture_source_identity", capture_source_identity
     )
     release_started = time_mod.perf_counter()
     universe = load_universe(universe_path, allow_test=allow_test_universe)
@@ -1494,9 +1148,7 @@ def run_daily_research(
     started = time_mod.perf_counter()
     last_progress_write = time.monotonic()
     account_summaries: list[dict[str, Any]] = []
-    trades: list[dict[str, Any]] = []
     errors: list[dict[str, Any]] = []
-    equity_events: dict[str, list[float]] = {}
     starting_capital = total * STARTING_CASH
     timings = {"load_seconds": 0.0, "recognition_seconds": 0.0, "backtrader_seconds": 0.0}
     rss_start = rss_peak_bytes()
@@ -1688,7 +1340,7 @@ def run_daily_research(
                         )
                     else:
                         prepare_fn = resolve_legacy_hook(
-                            "caisen.daily_research", "_prepare_account", prepare_account
+                            "caisen.backtest", "_prepare_account", prepare_account
                         )
                         if prepare_fn is prepare_account:
                             future = executor.submit(
@@ -1784,77 +1436,29 @@ def run_daily_research(
     if progress_queue is not None:
         progress_queue.close()
         progress_queue.join_thread()
-    account_summaries.sort(key=lambda item: (0 if item["kind"] == "stock" else 1, item["code"]))
-    for summary in account_summaries:
-        with open(summary["account_json"], encoding="utf-8") as handle:
-            account_data = json.load(handle)
-        AggregateEquityCurve.add_account(equity_events, STARTING_CASH, account_data["daily_equity"])
-        trades.extend(dict(trade, code=account_data["code"], kind=account_data["kind"]) for trade in account_data["trades"])
-    trades.sort(key=trade_sort_key)
-    ending_equity = math.fsum(float(account_item["ending_equity"]) for account_item in account_summaries)
-    equity_curve = AggregateEquityCurve.build(equity_events, starting_capital)
-    report = summarize_research(account_summaries, trades, starting_capital, ending_equity, equity_curve)
-    report.update(metadata)
-    report.update(
-        {
-            "date_to": resolved_date_to,
-            "status": "partial_failed" if errors else "complete",
-            "account_summaries": account_summaries,
-            "account_files": [item["account_json"] for item in account_summaries],
-            "timings": {**timings, "total_seconds": time.perf_counter() - started},
-            "memory": {"rss_peak_bytes": rss_peak_bytes(), "rss_peak_at_start_bytes": rss_start},
-            "errors": errors,
-        }
-    )
-    report["artifacts"] = {
-        "json_path": str(json_path.resolve()),
-        "html_path": str(html_path.resolve()),
-        "manifest_path": str(manifest_path.resolve()),
-        "progress_path": str(progress_path.resolve()),
-        "account_directory": str(account_dir.resolve()),
-    }
-    write_started = time_mod.perf_counter()
-    atomic_write_fn(html_path, report_html(report))
-    report["timings"]["write_seconds"] = time_mod.perf_counter() - write_started
-    atomic_write_fn(json_path, json.dumps(report, ensure_ascii=False, indent=2, default=json_default))
-    release_wall_seconds = time_mod.perf_counter() - release_started
-    successful_accounts = report["summary"]["successful_account_count"]
-    release_evidence = {
-        "schema_version": 1,
-        "account_count": len(account_summaries),
-        "successful_account_count": successful_accounts,
-        "failed_account_count": len(account_summaries) - successful_accounts,
-        "error_count": len(errors),
-        "accounting_checks": {
-            key: bool(account_summaries)
-            and all(item.get("accounting_checks", {}).get(key) is True for item in account_summaries)
-            for key in ("cash_plus_position_equals_equity", "realized_pnl_matches_ending_equity")
-        },
-        "wall_seconds": release_wall_seconds,
-        "source_unchanged": (
-            loaded_identity["commit"] is not None and capture_identity_fn() == loaded_identity
-        ),
-    }
-    manifest.update(
-        status=report["status"],
+    return write_research_reports(
+        account_summaries=account_summaries,
+        metadata=metadata,
+        manifest=manifest,
+        progress_state=progress_state,
+        resolved_date_to=resolved_date_to,
+        starting_capital=starting_capital,
+        timings=timings,
+        errors=errors,
         completed=completed,
         total=total,
-        finished_at=datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(),
-        artifacts=report["artifacts"],
-        summary=report["summary"],
-        release_evidence=release_evidence,
+        started=started,
+        release_started=release_started,
+        rss_start=rss_start,
+        rss_peak_bytes_fn=rss_peak_bytes,
+        loaded_identity=loaded_identity,
+        capture_identity_fn=capture_identity_fn,
+        json_path=json_path,
+        html_path=html_path,
+        manifest_path=manifest_path,
+        progress_path=progress_path,
+        account_dir=account_dir,
+        time_mod=time_mod,
+        atomic_write_fn=atomic_write_fn,
+        progress_callback=progress_callback,
     )
-    atomic_write_fn(manifest_path, json.dumps(manifest, ensure_ascii=False, indent=2, default=json_default))
-    progress_state.update(
-        status=report["status"],
-        stage="report_written",
-        completed=completed,
-        total=total,
-        elapsed_seconds=time_mod.perf_counter() - started,
-        report_path=str(json_path.resolve()),
-        active_symbols=[],
-    )
-    atomic_write_fn(progress_path, json.dumps(progress_state, ensure_ascii=False, indent=2))
-    if progress_callback:
-        progress_callback(dict(progress_state))
-    return report

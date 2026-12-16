@@ -1,28 +1,24 @@
 """Market data refresh worker and service."""
-# pyright: reportUnusedFunction=false, reportPrivateUsage=false
+# pyright: reportUnusedFunction=false, reportPrivateUsage=false, reportUnknownVariableType=false
 
 from __future__ import annotations
 
 import re
-import threading
-import time
 import uuid
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, cast
+from typing import Any, Dict, List, Optional, cast
 
 from fastapi import HTTPException
 
-from ._legacy import InstrumentFile, discover_instruments, refresh_one
-from .state import ROOT, _jobs, api_facade
+from caisen.market_data import InstrumentFile  # pyright: ignore[reportUnknownVariableType]
+
+from ..runtime import get_runtime
 
 
 def _refresh_worker(job_id: str, params: Dict[str, Any]) -> None:
-    facade = api_facade()
-    root: str = str(getattr(facade, "ROOT", ROOT))
-    jobs = cast(Dict[str, Dict[str, Any]], getattr(facade, "_jobs", _jobs))
-    discover_fn = cast(Callable[[str], List[Any]], getattr(facade, "discover_instruments", discover_instruments))
-    refresh_fn = cast(Callable[[str, str, str], Dict[str, Any]], getattr(facade, "refresh_one", refresh_one))
-    time_mod = getattr(facade, "time", time)
+    runtime = get_runtime()
+    root = str(runtime.root)
+    jobs = runtime.jobs
 
     payload: Dict[str, Any] = {
         **params,
@@ -41,7 +37,7 @@ def _refresh_worker(job_id: str, params: Dict[str, Any]) -> None:
         if inventory is None:
             inventory = [
                 {"code": item.code, "kind": item.kind, "path": str(item.path)}
-                for item in discover_fn(root)
+                for item in runtime.discover_instruments(root)
                 if not params.get("code")
                 or (item.code == params["code"] and item.kind == params["kind"])
             ]
@@ -50,7 +46,7 @@ def _refresh_worker(job_id: str, params: Dict[str, Any]) -> None:
         failures = cast(List[Dict[str, Any]], payload["failures"])
         for index, item in enumerate(inventory):
             try:
-                results.append(refresh_fn(root, str(item["code"]), str(item["kind"])))
+                results.append(runtime.refresh_one(root, str(item["code"]), str(item["kind"])))
             except Exception as error:
                 failures.append({"code": item["code"], "kind": item["kind"], "error": str(error)})
             payload.update(
@@ -60,19 +56,16 @@ def _refresh_worker(job_id: str, params: Dict[str, Any]) -> None:
                 failure_count=len(failures),
             )
             if params.get("scope") == "all" and index + 1 < len(inventory):
-                time_mod.sleep(0.25)
+                runtime.sleep(0.25)
         payload.update(status="completed", progress=1)
     except Exception as error:
         payload.update(status="failed", error=str(error))
 
 
 def start_data_refresh_service(params: Dict[str, Any]) -> Dict[str, Any]:
-    facade = api_facade()
-    root: str = str(getattr(facade, "ROOT", ROOT))
-    discover_fn = cast(Callable[[str], List[Any]], getattr(facade, "discover_instruments", discover_instruments))
-    jobs = cast(Dict[str, Dict[str, Any]], getattr(facade, "_jobs", _jobs))
-    threading_mod = getattr(facade, "threading", threading)
-    worker_fn = getattr(facade, "_refresh_worker", _refresh_worker)
+    runtime = get_runtime()
+    root = str(runtime.root)
+    worker_fn = runtime.refresh_worker or _refresh_worker
 
     code = params.get("code")
     kind = params.get("kind")
@@ -86,10 +79,10 @@ def start_data_refresh_service(params: Dict[str, Any]) -> Dict[str, Any]:
         raise HTTPException(400, "请指定单个代码，或 scope=all 扫描全部本地标的")
     if code is not None:
         path = Path(root) / "data" / ("stocks" if kind == "stock" else "etfs") / f"{code}.csv"
-        instruments = [InstrumentFile(str(code), kind, str(path))]
+        instruments = [InstrumentFile(str(code), str(kind), str(path))]
         scope = "single"
     else:
-        instruments = discover_fn(root)
+        instruments = runtime.discover_instruments(root)
         scope = "all"
     inventory = [{"code": item.code, "kind": item.kind, "path": str(item.path)} for item in instruments]
     job_id = uuid.uuid4().hex
@@ -106,6 +99,6 @@ def start_data_refresh_service(params: Dict[str, Any]) -> Dict[str, Any]:
         "success_count": 0,
         "failure_count": 0,
     }
-    jobs[job_id] = job_payload
-    threading_mod.Thread(target=worker_fn, args=(job_id, job_payload), daemon=True).start()
+    runtime.jobs[job_id] = job_payload
+    runtime.thread_factory(target=worker_fn, args=(job_id, job_payload), daemon=True).start()
     return {"job_id": job_id, "status": "queued", "scope": scope}

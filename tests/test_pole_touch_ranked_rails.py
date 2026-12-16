@@ -45,7 +45,7 @@ def test_pole_rail_experiment_cache_keys_encode_only_enabled_fit_rules():
 def test_independent_touch_selection_uses_mse_to_break_equal_count_ties():
     import numpy as np
 
-    from caisen.pole_patterns import _best_independent_touch_sequence
+    from caisen.pattern_engine.pole_patterns import _best_independent_touch_sequence
 
     high = np.full(20, 100.0)
     low = np.full(20, 80.0)
@@ -91,7 +91,7 @@ def test_pole_rail_profiles_can_run_each_shape_standalone_without_cross_shape_si
 
 
 def test_triangle_top_uses_anchored_max_touch_rails_through_daily_recognition():
-    from caisen.daily_incremental import recognize_daily_history
+    from caisen.pattern_engine.session import recognize_daily_history
     from caisen.indicators import atr
     from caisen.research_config import recognition_experiment
     from tests.test_triangle_top import _make_triangle_top_bars

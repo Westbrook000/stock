@@ -3,9 +3,9 @@ from pathlib import Path
 import pandas as pd
 import numpy as np
 
-from caisen.daily_incremental import (DailyRecognitionSession, generate_daily_signals,
+from caisen.pattern_engine.session import (DailyRecognitionSession, generate_daily_signals,
                                      recognize_daily_history)
-from caisen.main_bottoms import MAIN_RULES
+from caisen.pattern_engine.main_bottoms import MAIN_RULES
 from tests.local_inputs import require_local_input
 
 
@@ -322,7 +322,7 @@ def test_confirmed_flag_reaches_first_recorded_target_when_not_invalidated():
 def test_flag_freezes_forming_geometry_before_a_later_bar_can_confirm(monkeypatch):
     from caisen.schemas import Pivot
 
-    monkeypatch.setattr("caisen.daily_incremental._neckline_formation_coverage",
+    monkeypatch.setattr("caisen.pattern_engine.session._neckline_formation_coverage",
                         lambda *args, **kwargs: {"passed": True})
     session = DailyRecognitionSession("FLAG", "stock", tick_size=0.01)
     dates = pd.date_range("2026-01-01", periods=21, freq="D")
@@ -373,7 +373,7 @@ def test_flag_freezes_forming_geometry_before_a_later_bar_can_confirm(monkeypatc
 def test_flag_confirmation_is_suppressed_by_active_main_and_not_released_retroactively(monkeypatch):
     from caisen.schemas import Pattern, Pivot
 
-    monkeypatch.setattr("caisen.daily_incremental._neckline_formation_coverage",
+    monkeypatch.setattr("caisen.pattern_engine.session._neckline_formation_coverage",
                         lambda *args, **kwargs: {"passed": True})
     session = DailyRecognitionSession("FLAG", "stock", tick_size=0.01)
     dates = pd.date_range("2026-01-01", periods=21, freq="D")
@@ -435,7 +435,7 @@ def test_flag_confirmation_is_suppressed_by_active_main_and_not_released_retroac
 def test_flag_forming_snapshot_invalidates_when_price_breaks_consolidation_low(monkeypatch):
     from caisen.schemas import Pivot
 
-    monkeypatch.setattr("caisen.daily_incremental._neckline_formation_coverage",
+    monkeypatch.setattr("caisen.pattern_engine.session._neckline_formation_coverage",
                         lambda *args, **kwargs: {"passed": True})
     session = DailyRecognitionSession("FLAG", "stock", tick_size=0.01)
     dates = pd.date_range("2026-01-01", periods=21, freq="D")
@@ -472,7 +472,7 @@ def test_flag_forming_snapshot_invalidates_when_price_breaks_consolidation_low(m
 def test_flag_forming_snapshot_is_retired_when_its_anchor_is_replaced(monkeypatch):
     from caisen.schemas import Pivot
 
-    monkeypatch.setattr("caisen.daily_incremental._neckline_formation_coverage",
+    monkeypatch.setattr("caisen.pattern_engine.session._neckline_formation_coverage",
                         lambda *args, **kwargs: {"passed": True})
     session = DailyRecognitionSession("FLAG", "stock", tick_size=0.01)
     dates = pd.date_range("2026-01-01", periods=21, freq="D")
@@ -516,7 +516,7 @@ def test_flag_forming_snapshot_is_retired_when_its_anchor_is_replaced(monkeypatc
 def test_flag_buffered_cross_during_pairing_cannot_rearm_after_reset(monkeypatch):
     from caisen.schemas import Pivot
 
-    monkeypatch.setattr("caisen.daily_incremental._neckline_formation_coverage",
+    monkeypatch.setattr("caisen.pattern_engine.session._neckline_formation_coverage",
                         lambda *args, **kwargs: {"passed": True})
     session = DailyRecognitionSession("FLAG", "stock", tick_size=0.01)
     dates = pd.date_range("2026-01-01", periods=21, freq="D")
@@ -591,7 +591,7 @@ def test_flag_forming_snapshot_invalidates_when_existing_500_bar_search_window_e
 
 def test_same_boundary_new_pressure_test_does_not_move_original_pairing_date():
     from caisen.schemas import Pattern
-    from caisen.structure_boundary import attach_joint_lifecycle
+    from caisen.pattern_engine.structure_boundary import attach_joint_lifecycle
 
     line = {"slope": 0.0, "intercept": 12.0}
     tests = [{"pivot_date": "2024-11-01", "level": 12.0, "group_id": "touch-a"},
@@ -698,7 +698,7 @@ def test_session_registry_preserves_first_pair_and_terminal_across_scale_aliases
 
 
 def test_new_main_instance_cross_on_pairing_bar_is_consumed_without_entry(monkeypatch):
-    import caisen.daily_incremental as incremental
+    import caisen.pattern_engine.session as incremental
     from caisen.schemas import Pattern, Pivot
 
     session = DailyRecognitionSession("PAIR", "stock", tick_size=0.01)
@@ -925,7 +925,7 @@ def test_expired_candidate_can_be_replaced_by_a_new_frozen_boundary_version():
 
 
 def test_batch_detail_and_daily_signal_share_frozen_instance_on_159718_confirmation():
-    from caisen.daily_incremental import recognize_daily_history
+    from caisen.pattern_engine.session import recognize_daily_history
 
     source = Path(__file__).parents[1] / "data" / "etfs" / "159718.csv"
     bars = pd.read_csv(require_local_input(source), parse_dates=["date"])
@@ -1025,7 +1025,7 @@ def test_159699_retires_each_neckline_that_broke_before_maturity():
 
 
 def test_premature_boundary_reselection_can_confirm_a_distinct_line(monkeypatch):
-    import caisen.daily_incremental as incremental
+    import caisen.pattern_engine.session as incremental
     from caisen.schemas import Pattern, Pivot
 
     session = DailyRecognitionSession("PAIR", "stock", tick_size=0.01)

@@ -50,7 +50,7 @@ def test_period_replay_reads_the_frozen_source_map(tmp_path):
     assert bars.close.tolist() == [10, 10]
 
     # The period broker receives the mapped snapshot bars and starts with a fresh account.
-    from caisen.fixed_backtest import STARTING_CASH, simulate_fixed_trades
+    from caisen.backtest import STARTING_CASH, simulate_fixed_trades
     replay = simulate_fixed_trades(bars, [], cash=STARTING_CASH)
     assert replay["trades"] == []
     assert replay["ending_equity"] == STARTING_CASH

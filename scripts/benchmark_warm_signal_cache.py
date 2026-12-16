@@ -14,7 +14,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from caisen.daily_research import (  # noqa: E402
+from caisen.backtest import (  # noqa: E402
     BENCHMARK_PROCESS_TREE_RSS_CAP,
     BOUNDARY_FIRST_ENGINE_VERSION,
     RECOGNIZER_VERSION,
@@ -31,9 +31,9 @@ from caisen.daily_research import (  # noqa: E402
     load_research_bars,
     run_daily_research,
 )
-from caisen.daily_incremental import ENGINE_VERSION as DAILY_ENGINE_VERSION  # noqa: E402
-from caisen.market import discover_instruments  # noqa: E402
-from caisen.main_bottoms import MAIN_RULES  # noqa: E402
+from caisen.pattern_engine.session import ENGINE_VERSION as DAILY_ENGINE_VERSION  # noqa: E402
+from caisen.market_data import discover_instruments  # noqa: E402
+from caisen.pattern_engine.main_bottoms import MAIN_RULES  # noqa: E402
 
 
 def _stamp_revision(path: Path) -> str:
@@ -179,7 +179,7 @@ def seed_cache(source_map_path, baseline_report_path, snapshot_root, cache_dir,
 
 
 def run(args):
-    from caisen.daily_research import _atomic_write, _compare_account_ledgers, _all_ledger_checks_pass
+    from caisen.backtest import _atomic_write, _compare_account_ledgers, _all_ledger_checks_pass
 
     output = args.output.resolve()
     if output.exists() and any(output.iterdir()):

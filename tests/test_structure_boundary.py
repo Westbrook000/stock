@@ -1,4 +1,4 @@
-from caisen.structure_boundary import FrozenBoundary, JointPatternInstance, advance_instance
+from caisen.pattern_engine.structure_boundary import FrozenBoundary, JointPatternInstance, advance_instance
 
 
 def test_frozen_instance_uses_own_line_and_cannot_revive():
@@ -30,7 +30,7 @@ def test_threshold_is_strict_and_events_cannot_be_replayed():
 
 
 def test_frozen_confirmation_attempt_keeps_price_until_cancel_or_confirm():
-    from caisen.structure_boundary import start_confirmation_attempt, advance_confirmation_attempt
+    from caisen.pattern_engine.structure_boundary import start_confirmation_attempt, advance_confirmation_attempt
 
     # The attempt begins on an unbuffered close; the threshold does not move
     # when ATR shrinks or the neckline projects lower.
@@ -47,7 +47,7 @@ def test_frozen_confirmation_attempt_keeps_price_until_cancel_or_confirm():
 
 
 def test_frozen_confirmation_attempt_cancels_below_boundary_then_retries():
-    from caisen.structure_boundary import start_confirmation_attempt, advance_confirmation_attempt
+    from caisen.pattern_engine.structure_boundary import start_confirmation_attempt, advance_confirmation_attempt
 
     attempt, _ = start_confirmation_attempt(
         'candidate-a', 0.0, 10.0, 2, '2025-01-02', 9.9, 10.0, 10.1, 1.0, .01, 1.0, .5
@@ -75,7 +75,7 @@ def test_confirmed_instance_records_target_and_terminal_state():
 
 
 def test_boundary_selection_uses_confirmed_touches_and_full_high_coverage():
-    from caisen.structure_boundary import PressureTouch, select_boundary
+    from caisen.pattern_engine.structure_boundary import PressureTouch, select_boundary
     touches = [PressureTouch(0, 1, 10), PressureTouch(3, 4, 10), PressureTouch(6, 7, 10)]
     highs = [10, 9, 9, 10, 9, 9, 10, 9]
     line = select_boundary(touches, highs, [1] * len(highs), observed_index=7, tick_size=.01)
@@ -87,7 +87,7 @@ def test_boundary_selection_uses_confirmed_touches_and_full_high_coverage():
 
 
 def test_future_touch_is_not_used_and_extension_not_counted_as_span():
-    from caisen.structure_boundary import PressureTouch, select_boundary
+    from caisen.pattern_engine.structure_boundary import PressureTouch, select_boundary
     touches = [PressureTouch(0, 1, 10), PressureTouch(3, 8, 10), PressureTouch(6, 9, 10)]
     highs = [10, 9, 9, 10, 9, 9, 10, 9, 9, 9]
     assert select_boundary(touches, highs, [1] * 10, observed_index=7, tick_size=.01) is None
@@ -97,7 +97,7 @@ def test_future_touch_is_not_used_and_extension_not_counted_as_span():
 
 def test_bidirectional_search_uses_observation_window_not_first_trough():
     import pandas as pd
-    from caisen.structure_boundary import pressure_search_start
+    from caisen.pattern_engine.structure_boundary import pressure_search_start
     dates = pd.bdate_range('2010-01-01', '2026-10-30')
     i = pressure_search_start(dates, '1d')
     assert dates[i] >= pd.Timestamp('2021-10-30')
@@ -108,13 +108,13 @@ def test_bidirectional_search_uses_observation_window_not_first_trough():
 
 
 def test_formation_starts_at_first_independent_pressure_test():
-    from caisen.structure_boundary import formation_start_index
+    from caisen.pattern_engine.structure_boundary import formation_start_index
     assert formation_start_index(50, [{'coverage_start_index': 100}]) == 100
     assert formation_start_index(150, [{'coverage_start_index': 100}]) == 100
 
 
 def test_nearby_distinct_lines_are_not_same_boundary():
-    from caisen.main_bottoms import _same_neckline_boundary_phase
+    from caisen.pattern_engine.main_bottoms import _same_neckline_boundary_phase
     tests = [{'pivot_index': 10, 'coverage_start_index': 10, 'coverage_end_index': 20, 'tolerance': .5}, {'pivot_index': 20, 'coverage_start_index': 10, 'coverage_end_index': 20, 'tolerance': .5}]
     old = {'line': {'slope': 0, 'intercept': 10}, 'tests': tests}
     shifted = {'line': {'slope': 0, 'intercept': 10.1}, 'tests': tests}
@@ -124,7 +124,7 @@ def test_nearby_distinct_lines_are_not_same_boundary():
 
 
 def test_failed_boundary_does_not_reject_distinct_price_zone():
-    from caisen.main_bottoms import _boundary_was_rejected
+    from caisen.pattern_engine.main_bottoms import _boundary_was_rejected
     tests = [{'pivot_index': 10}, {'pivot_index': 20}]
     old = {'line': {'slope': 0, 'intercept': 10}, 'tests': tests}
     other = {'line': {'slope': 0, 'intercept': 10.1}, 'tests': tests}
@@ -134,7 +134,7 @@ def test_failed_boundary_does_not_reject_distinct_price_zone():
 
 
 def test_first_crossing_is_causal_and_repeated_breakout_is_not_first():
-    from caisen.structure_boundary import first_buffered_crossing
+    from caisen.pattern_engine.structure_boundary import first_buffered_crossing
     closes = [9, 9, 12, 9, 12]
     atr = [1, 1, 1, 1, 1]
     line = FrozenBoundary('b', 0, 10)
@@ -145,13 +145,13 @@ def test_first_crossing_is_causal_and_repeated_breakout_is_not_first():
 
 
 def test_line_already_broken_at_freeze_cannot_be_rearmed():
-    from caisen.structure_boundary import first_buffered_crossing
+    from caisen.pattern_engine.structure_boundary import first_buffered_crossing
     line = FrozenBoundary('b', 0, 10)
     assert first_buffered_crossing([9, 12, 9, 12], [1, 1, 1, 1], line, 2, 3, .01, {}) == 1
 
 
 def test_short_prefix_before_freeze_does_not_poison_first_crossing_cache():
-    from caisen.structure_boundary import first_buffered_crossing
+    from caisen.pattern_engine.structure_boundary import first_buffered_crossing
     line = FrozenBoundary('b', 0, 10)
     cache = {}
     closes, atr = [9, 12, 9, 12], [1, 1, 1, 1]
@@ -160,7 +160,7 @@ def test_short_prefix_before_freeze_does_not_poison_first_crossing_cache():
 
 
 def test_first_crossing_cache_advances_only_new_bars_and_is_rule_scoped():
-    from caisen.structure_boundary import first_buffered_crossing
+    from caisen.pattern_engine.structure_boundary import first_buffered_crossing
     line = FrozenBoundary('b', 0, 10)
     cache = {}
     closes, atr = [9, 9], [1, 1]
@@ -175,7 +175,7 @@ def test_first_crossing_cache_advances_only_new_bars_and_is_rule_scoped():
 
 
 def test_new_line_after_failure_needs_two_new_confirmed_tests():
-    from caisen.structure_boundary import has_new_tests_after_failure
+    from caisen.pattern_engine.structure_boundary import has_new_tests_after_failure
     tests = [{'pivot_index': 2, 'known_index': 3}, {'pivot_index': 11, 'known_index': 12}, {'pivot_index': 14, 'known_index': 16}]
     assert not has_new_tests_after_failure(tests, failure_index=10, observed_index=15)
     assert has_new_tests_after_failure(tests, failure_index=10, observed_index=16)
@@ -185,7 +185,7 @@ def test_new_line_after_failure_needs_two_new_confirmed_tests():
 def test_joint_instance_identity_binds_structure_to_frozen_boundary_and_event_history():
     from copy import deepcopy
     from caisen.schemas import Pattern
-    from caisen.structure_boundary import attach_joint_lifecycle
+    from caisen.pattern_engine.structure_boundary import attach_joint_lifecycle
 
     pattern = Pattern("p1", "600108", "stock", "1d", "w_bottom", "bullish", "invalidated",
                       "2024-02-06", 100,
@@ -231,7 +231,7 @@ def test_joint_instance_identity_binds_structure_to_frozen_boundary_and_event_hi
 
 def test_lifecycle_structure_known_at_falls_back_to_selected_neckline_evidence():
     from caisen.schemas import Pattern
-    from caisen.structure_boundary import attach_joint_lifecycle
+    from caisen.pattern_engine.structure_boundary import attach_joint_lifecycle
 
     pattern = Pattern("fallback-known", "600108", "stock", "1d", "w_bottom", "bullish", "forming",
                       "2024-02-06", None,
@@ -251,7 +251,7 @@ def test_lifecycle_structure_known_at_falls_back_to_selected_neckline_evidence()
 
 def test_lifecycle_expires_instance_after_a_consumed_early_breakout():
     from caisen.schemas import Pattern
-    from caisen.structure_boundary import attach_joint_lifecycle
+    from caisen.pattern_engine.structure_boundary import attach_joint_lifecycle
 
     pattern = Pattern(
         "early-w", "000008", "stock", "1d", "w_bottom", "bullish", "forming",
@@ -289,7 +289,7 @@ def test_lifecycle_expires_instance_after_a_consumed_early_breakout():
 def test_delayed_materialization_records_pair_and_early_cross_at_discovery_date():
     from copy import deepcopy
     from caisen.schemas import Pattern
-    from caisen.structure_boundary import attach_joint_lifecycle
+    from caisen.pattern_engine.structure_boundary import attach_joint_lifecycle
 
     pattern = Pattern(
         "delayed-w", "000008", "stock", "1d", "w_bottom", "bullish", "forming",
@@ -334,7 +334,7 @@ def test_delayed_materialization_records_pair_and_early_cross_at_discovery_date(
 
 def test_early_breakout_from_old_line_does_not_expire_a_new_boundary_version():
     from caisen.schemas import Pattern
-    from caisen.structure_boundary import attach_joint_lifecycle
+    from caisen.pattern_engine.structure_boundary import attach_joint_lifecycle
 
     pattern = Pattern(
         "new-line-w", "000008", "stock", "1d", "w_bottom", "bullish", "forming",
@@ -369,7 +369,7 @@ def test_early_breakout_from_old_line_does_not_expire_a_new_boundary_version():
 
 def test_parent_suppressed_flag_keeps_historical_confirmation_eligibility():
     from caisen.schemas import Pattern
-    from caisen.structure_boundary import attach_joint_lifecycle
+    from caisen.pattern_engine.structure_boundary import attach_joint_lifecycle
 
     flag = Pattern(
         "nested-flag", "600684", "stock", "1d", "bull_flag", "bullish", "confirmed",
@@ -398,7 +398,7 @@ def test_parent_suppressed_flag_keeps_historical_confirmation_eligibility():
 
 def test_flag_suppressed_at_confirmation_records_historical_ineligibility():
     from caisen.schemas import Pattern
-    from caisen.structure_boundary import attach_joint_lifecycle
+    from caisen.pattern_engine.structure_boundary import attach_joint_lifecycle
 
     flag = Pattern(
         "suppressed-flag", "600684", "stock", "1d", "bull_flag", "bullish", "confirmed",
@@ -427,7 +427,7 @@ def test_flag_suppressed_at_confirmation_records_historical_ineligibility():
 
 def test_invalidated_flag_preserves_recorded_confirmation_eligibility():
     from caisen.schemas import Pattern
-    from caisen.structure_boundary import attach_joint_lifecycle
+    from caisen.pattern_engine.structure_boundary import attach_joint_lifecycle
 
     flag = Pattern(
         "later-invalidated-flag", "600684", "stock", "1d", "bull_flag", "bullish", "confirmed",
@@ -454,7 +454,7 @@ def test_invalidated_flag_preserves_recorded_confirmation_eligibility():
 
 def test_flag_breakout_is_not_eligible_when_geometry_was_not_yet_known():
     from caisen.schemas import Pattern
-    from caisen.structure_boundary import attach_joint_lifecycle
+    from caisen.pattern_engine.structure_boundary import attach_joint_lifecycle
 
     flag = Pattern(
         "unknown-geometry-flag", "600684", "stock", "1d", "bull_flag", "bullish", "confirmed",
@@ -475,7 +475,7 @@ def test_flag_breakout_is_not_eligible_when_geometry_was_not_yet_known():
 
 def test_legacy_flag_without_confirmation_provenance_is_unknown_not_inferred():
     from caisen.schemas import Pattern
-    from caisen.structure_boundary import attach_joint_lifecycle
+    from caisen.pattern_engine.structure_boundary import attach_joint_lifecycle
 
     flag = Pattern(
         "legacy-flag-no-provenance", "600684", "stock", "1d", "bull_flag", "bullish", "confirmed",
@@ -492,7 +492,7 @@ def test_legacy_flag_without_confirmation_provenance_is_unknown_not_inferred():
 
 def test_legacy_v2_flag_lifecycle_true_is_not_trusted_as_historical_qualification():
     from caisen.schemas import Pattern
-    from caisen.structure_boundary import attach_joint_lifecycle
+    from caisen.pattern_engine.structure_boundary import attach_joint_lifecycle
 
     flag = Pattern(
         "legacy-v2-flag", "600684", "stock", "1d", "bull_flag", "bullish", "invalidated",
@@ -514,7 +514,7 @@ def test_legacy_v2_flag_lifecycle_true_is_not_trusted_as_historical_qualificatio
 def test_pattern_geometry_identity_is_stable_across_data_versions():
     from copy import deepcopy
     from caisen.schemas import Pattern
-    from caisen.structure_boundary import attach_joint_lifecycle
+    from caisen.pattern_engine.structure_boundary import attach_joint_lifecycle
 
     def pattern(data_version):
         return Pattern(
@@ -544,7 +544,7 @@ def test_pattern_geometry_identity_is_stable_across_data_versions():
 def test_explicit_production_context_is_not_overwritten_by_ambient_experiment():
     from caisen.research_config import RecognitionExperimentConfig, recognition_experiment
     from caisen.schemas import Pattern
-    from caisen.structure_boundary import attach_joint_lifecycle
+    from caisen.pattern_engine.structure_boundary import attach_joint_lifecycle
 
     pattern = Pattern("production-shape", "000001", "stock", "1d", "w_bottom", "bullish",
                       "forming", "2024-01-01", None,
@@ -562,7 +562,7 @@ def test_explicit_production_context_is_not_overwritten_by_ambient_experiment():
 
 def test_g1_pattern_context_survives_reattachment_in_default_scope():
     from caisen.schemas import Pattern
-    from caisen.structure_boundary import attach_joint_lifecycle
+    from caisen.pattern_engine.structure_boundary import attach_joint_lifecycle
 
     context = {"recognition_experiment": {"experiment_id": "internal_rebound_coverage_g1_v1",
                 "require_internal_rebound_coverage": True,
@@ -582,7 +582,7 @@ def test_g1_pattern_context_survives_reattachment_in_default_scope():
 
 def test_confirmed_bull_flag_lifecycle_marks_its_real_breakout_entry_eligible():
     from caisen.schemas import Pattern
-    from caisen.structure_boundary import attach_joint_lifecycle
+    from caisen.pattern_engine.structure_boundary import attach_joint_lifecycle
 
     flag = Pattern(
         "flag", "600684", "stock", "1d", "bull_flag", "bullish", "confirmed",
@@ -611,7 +611,7 @@ def test_confirmed_bull_flag_lifecycle_marks_its_real_breakout_entry_eligible():
 
 def test_confirmed_legacy_flag_without_history_stays_unknown_on_reattachment():
     from caisen.schemas import Pattern
-    from caisen.structure_boundary import attach_joint_lifecycle
+    from caisen.pattern_engine.structure_boundary import attach_joint_lifecycle
 
     flag = Pattern(
         "legacy-confirmed-flag", "600684", "stock", "1d", "bull_flag", "bullish", "confirmed",
@@ -651,7 +651,7 @@ def test_confirmed_legacy_flag_without_history_stays_unknown_on_reattachment():
 
 def test_flag_confirmation_selection_and_history_are_immutable_across_later_evidence():
     from caisen.schemas import Pattern
-    from caisen.structure_boundary import attach_joint_lifecycle
+    from caisen.pattern_engine.structure_boundary import attach_joint_lifecycle
 
     def make_flag(pattern_id, selected):
         return Pattern(
@@ -669,7 +669,7 @@ def test_flag_confirmation_selection_and_history_are_immutable_across_later_evid
                                                        "selected": selected}}}],
         )
 
-    from caisen.daily_incremental import DailyRecognitionSession
+    from caisen.pattern_engine.session import DailyRecognitionSession
     session = DailyRecognitionSession("600684", "stock", tick_size=0.01)
 
     selected = make_flag("selected-flag", True)
@@ -713,7 +713,7 @@ def test_flag_confirmation_selection_and_history_are_immutable_across_later_evid
 
 
 def test_refitted_rail_can_start_attempt_on_next_close_above_it():
-    from caisen.structure_boundary import start_confirmation_attempt
+    from caisen.pattern_engine.structure_boundary import start_confirmation_attempt
 
     attempt, _ = start_confirmation_attempt(
         "flag", -0.1, 34.0, 1, "2026-01-06",

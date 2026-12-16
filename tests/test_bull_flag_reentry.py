@@ -3,7 +3,7 @@ from copy import deepcopy
 import pandas as pd
 import pytest
 
-from caisen.fixed_backtest import simulate_fixed_trades
+from caisen.backtest import simulate_fixed_trades
 from test_fixed_backtest import _signal_with_pattern
 
 
@@ -52,8 +52,8 @@ def test_same_pole_reentry_requires_a_stop_fill_and_caps_completed_entries(
 def test_losing_000926_position_rearms_at_its_actual_exit_close():
     from pathlib import Path
 
-    from caisen.daily_incremental import recognize_daily_history
-    from caisen.fixed_backtest import simulate_flag_reentry_history
+    from caisen.pattern_engine.session import recognize_daily_history
+    from caisen.backtest import simulate_flag_reentry_history
     from caisen.paired_replay import compact_pattern_history
     from caisen.research_config import recognition_experiment, resolve_named_experiment
 

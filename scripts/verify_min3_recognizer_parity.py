@@ -13,10 +13,10 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from caisen.daily_research import load_research_bars  # noqa: E402
-from caisen.daily_incremental import generate_daily_signals  # noqa: E402
-from caisen.fixed_backtest import EXPERIMENT_PATTERN_TYPES  # noqa: E402
-from caisen.market import InstrumentFile  # noqa: E402
+from caisen.backtest import load_research_bars  # noqa: E402
+from caisen.pattern_engine.session import generate_daily_signals  # noqa: E402
+from caisen.backtest import EXPERIMENT_PATTERN_TYPES  # noqa: E402
+from caisen.market_data import InstrumentFile  # noqa: E402
 from caisen.research_config import RecognitionExperimentConfig, recognition_experiment  # noqa: E402
 
 

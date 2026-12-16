@@ -241,7 +241,7 @@ from caisen.research_config import MARKET_RECOGNITION_EXPERIMENT, resolve_named_
 profile = resolve_named_experiment(MARKET_RECOGNITION_EXPERIMENT)
 result = {"profile": {"experiment_id": profile.experiment_id, "cache_key": list(profile.cache_key())}}
 if sys.argv[1] == "verify":
-    from caisen.research_snapshot import verify_snapshot
+    from caisen.market_data.snapshot import verify_snapshot
     result["snapshot"] = verify_snapshot(sys.argv[2])
 print(json.dumps(result))
 """

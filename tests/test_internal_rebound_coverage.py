@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from caisen.main_bottoms import (detect_main_bottoms, _internal_rebound_coverage,
+from caisen.pattern_engine.main_bottoms import (detect_main_bottoms, _internal_rebound_coverage,
                                  _recognition_experiment_cache_key)
 from caisen.research_config import RecognitionExperimentConfig
 from caisen.research_config import recognition_experiment
@@ -123,10 +123,10 @@ def test_experiment_switch_defaults_off_and_is_part_of_cache_identity():
     with recognition_experiment(strict):
         strict_key = _recognition_experiment_cache_key()
     assert baseline_key != strict_key
-    from caisen.daily_research import _recognition_experiment_metadata
+    from caisen.backtest import _recognition_experiment_metadata
     assert _recognition_experiment_metadata(strict)["require_internal_rebound_coverage"] is True
-    from caisen.daily_research import _signal_cache_identity
-    from caisen.market import InstrumentFile
+    from caisen.backtest import _signal_cache_identity
+    from caisen.market_data import InstrumentFile
     instrument = InstrumentFile("603009", "stock", "/snapshot/603009.csv")
     provenance = {"data_revision": "frozen", "normalized_rows": 310,
                   "used_last_date": "2015-11-12", "tick_size": 0.01}
@@ -138,7 +138,7 @@ def test_experiment_switch_defaults_off_and_is_part_of_cache_identity():
 
 
 def test_recognition_metadata_decodes_none_and_explicit_admission_types():
-    from caisen.daily_research import _recognition_experiment_metadata
+    from caisen.backtest import _recognition_experiment_metadata
 
     unrestricted = RecognitionExperimentConfig(
         "g1-v1", minimum_neckline_tests=2, require_internal_rebound_coverage=True)
@@ -151,7 +151,7 @@ def test_recognition_metadata_decodes_none_and_explicit_admission_types():
 
 
 def test_recognition_metadata_decodes_current_and_legacy_cache_tuples():
-    from caisen.daily_research import _recognition_experiment_metadata
+    from caisen.backtest import _recognition_experiment_metadata
 
     current = ("g1-v1", 2, "test_count_first", None, True)
     legacy = ("g1-v1", 2, ("w_bottom", "triangle_bottom"))
@@ -174,7 +174,7 @@ def test_minimum_anchor_span_experiment_is_opt_in_and_cache_keyed():
 
 
 def test_s1_anchor_span_metadata_decodes_current_cache_tuple_and_keeps_old_tuple():
-    from caisen.daily_research import _recognition_experiment_metadata
+    from caisen.backtest import _recognition_experiment_metadata
 
     current = ("s1-v1", None, "test_count_first", None, True, True)
     legacy_g1 = ("g1-v1", None, "test_count_first", None, True)
@@ -190,7 +190,7 @@ def test_s1_anchor_span_metadata_decodes_current_cache_tuple_and_keeps_old_tuple
 
 
 def test_minimum_anchor_span_uses_structure_anchors_and_calendar_boundaries_only():
-    from caisen.main_bottoms import _minimum_anchor_span_evidence
+    from caisen.pattern_engine.main_bottoms import _minimum_anchor_span_evidence
     from caisen.schemas import Pivot
 
     def pivot(index, date, kind="low"):
@@ -226,7 +226,7 @@ def test_minimum_anchor_span_uses_structure_anchors_and_calendar_boundaries_only
 
 
 def test_s1_exempts_flags_accepts_real_long_structures_and_ignores_future_observations():
-    from caisen.main_bottoms import _minimum_anchor_span_evidence
+    from caisen.pattern_engine.main_bottoms import _minimum_anchor_span_evidence
     from caisen.schemas import Pivot
 
     first = Pivot(0, "2024-01-01", 10.0, "low", 1, "2024-01-02", "fixture")

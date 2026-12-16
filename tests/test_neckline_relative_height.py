@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from caisen import main_bottoms as bottoms
+from caisen.pattern_engine import main_bottoms as bottoms
 from tests.local_inputs import require_local_input
 
 

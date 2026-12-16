@@ -10,7 +10,7 @@ from typing import Any, Mapping, Protocol, Sequence, TypedDict
 
 import pandas as pd
 
-from ..patterns import PATTERN_LABELS
+from ..pattern_engine.patterns import PATTERN_LABELS
 from .metrics import STARTING_CASH
 
 LOT_SIZE = 100
@@ -39,33 +39,30 @@ class ExecutionResult(_ExecutionResultBase, total=False):
     recognition_seconds: float
 
 
+class ExecutionPolicy(TypedDict, total=False):
+    """Fixed-notional execution policy for a single Independent Pattern Trade."""
+
+    cash: float
+    lot_size: int
+    stop_fraction: float
+    fixed_notional: float | None
+    sleeve: str | None
+    split_date: str | None
+
+
 class ExecutionAdapter(Protocol):
-    """Broker-framework adapter isolating order mechanics from pattern-level domain rules."""
+    """Broker-framework adapter executing a single Independent Pattern Trade."""
 
     engine_name: str
 
-    def prepare_market_data(self, bars: pd.DataFrame) -> Any:
-        """Preprocess OHLCV bars into an adapter-specific reusable representation."""
-        ...
-
-    def simulate_single_sleeve(
+    def execute_trade(
         self,
         bars: pd.DataFrame,
-        signals: Sequence[Mapping[str, Any]],
+        signal: Mapping[str, Any] | None,
         *,
-        cash: float = STARTING_CASH,
-        lot_size: int = LOT_SIZE,
-        sleeve: str | None = None,
-        flag_replay: Any = None,
-        flag_accounts: dict[str, Any] | None = None,
-        flag_broker_events: list[Any] | None = None,
-        split_date: str | None = None,
-        stop_on_exit: bool = False,
-        fixed_notional: float | None = None,
-        feed_start_index: int = 0,
-        prepared: Any = None,
+        policy: ExecutionPolicy | None = None,
     ) -> ExecutionResult:
-        """Execute a signal sequence on a single isolated broker account."""
+        """Execute at most one Independent Pattern Trade on normalized OHLCV bars."""
         ...
 
 
@@ -544,6 +541,37 @@ def assemble_independent_result(
     return result
 
 
+def _normalize_eval_bars(bars: pd.DataFrame) -> dict[str, Any]:
+    """Extract sorted evaluation dates and index mappings from OHLCV bars."""
+    frame = bars.copy().reset_index(drop=True)
+    if frame.empty:
+        return {"eval_dates": [], "date_to_index": {}, "valid_dates": set(), "final_date": ""}
+    frame["date"] = pd.to_datetime(frame["date"])
+    frame = frame.sort_values("date", kind="mergesort").drop_duplicates("date", keep="last").reset_index(drop=True)
+    eval_dates = [d.strftime("%Y-%m-%d") for d in frame["date"]]
+    return {
+        "eval_dates": eval_dates,
+        "date_to_index": {d: index for index, d in enumerate(eval_dates)},
+        "valid_dates": set(eval_dates),
+        "final_date": eval_dates[-1],
+    }
+
+
+def _empty_execution_result(engine_name: str, cash: float, rejections: list[dict[str, Any]] | None = None) -> ExecutionResult:
+    return {
+        "trades": [],
+        "rejections": rejections or [],
+        "order_events": [],
+        "daily_equity": [],
+        "ending_equity": float(cash),
+        "engine": engine_name,
+        "accounting_checks": {
+            "cash_plus_position_equals_equity": True,
+            "realized_pnl_matches_ending_equity": True,
+        },
+    }
+
+
 def _run_isolated_pattern_trade(
     adapter: ExecutionAdapter,
     frame: pd.DataFrame,
@@ -552,37 +580,88 @@ def _run_isolated_pattern_trade(
     lot_size: int,
     flag_accounts: dict[str, Any],
     pending_updates: dict[str, list[tuple[str, dict[str, Any]]]],
-    feed_start_index: int,
     *,
     split_date: str | None = None,
     pending_broker_events: dict[str, list[tuple[Any, dict[str, Any]]]] | None = None,
-    prepared: Any = None,
 ) -> ExecutionResult:
     entry_date = signal.get("entry_date")
     entry_key = iso_date(entry_date) if entry_date else None
     snapshot_accounts = snapshot_flag_accounts(flag_accounts, pending_updates, entry_key)
-    item_broker_events: list[Any] | None = [] if pending_broker_events is not None else None
-    sim = adapter.simulate_single_sleeve(
-        frame,
-        [signal],
-        cash=cash,
-        lot_size=lot_size,
-        sleeve=("support_spring" if is_support_spring_only_signal(signal) else "main"),
-        flag_accounts=snapshot_accounts,
-        flag_broker_events=item_broker_events,
-        split_date=split_date,
-        stop_on_exit=True,
-        fixed_notional=cash,
-        feed_start_index=feed_start_index,
-        prepared=prepared,
-    )
-    for trade in sim["trades"]:
-        if trade.get("flag_pole_id"):
+    flag_pattern_id, flag_attempt, reason = check_flag_reentry_eligibility(signal, snapshot_accounts)
+    if reason:
+        return _empty_execution_result(
+            adapter.engine_name,
+            cash,
+            rejections=[
+                {
+                    "signal_date": signal["signal_date"],
+                    "entry_date": entry_key,
+                    "pattern_ids": signal.get("pattern_ids", []),
+                    "reason": reason,
+                }
+            ],
+        )
+    policy: ExecutionPolicy = {
+        "cash": cash,
+        "lot_size": lot_size,
+        "fixed_notional": cash,
+        "sleeve": "support_spring" if is_support_spring_only_signal(signal) else "main",
+    }
+    if split_date is not None:
+        policy["split_date"] = split_date
+    sim = adapter.execute_trade(frame, signal, policy=policy)
+    pole_id = flag_attempt.get("pole_id")
+    if pole_id:
+        reentry_number = snapshot_accounts.get(pole_id, {}).get("fills", 0)
+        for trade in sim["trades"]:
+            trade.update(
+                {
+                    "flag_pole_id": pole_id,
+                    "flag_reentry_number": reentry_number,
+                    "flag_attempt_id": flag_attempt["attempt_id"],
+                    "flag_boundary_version_id": flag_attempt["boundary_version_id"],
+                }
+            )
             pending_updates[trade["entry_date"]].append(("entry", trade))
             pending_updates[trade["exit_date"]].append(("exit", trade))
-    if pending_broker_events is not None and item_broker_events:
-        for pid, payload in item_broker_events:
-            pending_broker_events[payload["date"]].append((pid, payload))
+            if pending_broker_events is not None:
+                pending_broker_events[trade["entry_date"]].append(
+                    (
+                        flag_pattern_id,
+                        {
+                            "kind": "broker_entry_filled",
+                            "date": trade["entry_date"],
+                            "price": float(trade["entry_price"]),
+                            "shares": int(trade["shares"]),
+                            "pole_id": pole_id,
+                            "attempt_id": flag_attempt["attempt_id"],
+                            "boundary_version_id": flag_attempt["boundary_version_id"],
+                        },
+                    )
+                )
+                trigger: dict[str, Any] = {}
+                if "structure_exit_signal_date" in trade:
+                    trigger = {
+                        "trigger_date": trade["structure_exit_signal_date"],
+                        "threshold": trade["structure_exit_signal_price"],
+                        "close": trade["structure_exit_signal_close"],
+                    }
+                pending_broker_events[trade["exit_date"]].append(
+                    (
+                        flag_pattern_id,
+                        {
+                            "kind": "broker_exit_filled",
+                            "date": trade["exit_date"],
+                            "price": float(trade["exit_price"]),
+                            "shares": int(trade.get("exit_shares", trade["shares"])),
+                            "pole_id": pole_id,
+                            "attempt_id": flag_attempt["attempt_id"],
+                            "boundary_version_id": flag_attempt["boundary_version_id"],
+                            "reason": trade["exit_reason"],
+                            **trigger,
+                        },
+                    )
+                )
     return sim
 
 
@@ -596,31 +675,17 @@ def simulate_independent_trades(
 ) -> ExecutionResult:
     """Execute signals as independent fixed-notional per-pattern trades via adapter."""
     if bars is None or bars.empty:
-        return {
-            "trades": [],
-            "rejections": [],
-            "daily_equity": [],
-            "order_events": [],
-            "ending_equity": float(cash),
-            "engine": adapter.engine_name,
-            "accounting_checks": {
-                "cash_plus_position_equals_equity": True,
-                "realized_pnl_matches_ending_equity": True,
-            },
-        }
+        return _empty_execution_result(adapter.engine_name, cash)
     expanded_signals = [item for signal in signals for item in expand_signal_patterns(signal)]
-    if not expanded_signals or len(expanded_signals) == 1:
-        return adapter.simulate_single_sleeve(
+    if not expanded_signals:
+        return adapter.execute_trade(
             bars,
-            expanded_signals,
-            cash=cash,
-            lot_size=lot_size,
-            fixed_notional=cash,
+            None,
+            policy={"cash": cash, "lot_size": lot_size, "fixed_notional": cash},
         )
 
-    prep = adapter.prepare_market_data(bars)
+    prep = _normalize_eval_bars(bars)
     eval_dates: list[str] = prep["eval_dates"]
-    date_to_index: dict[str, int] = prep["date_to_index"]
 
     ordered_signals = sorted(
         expanded_signals,
@@ -636,7 +701,6 @@ def simulate_independent_trades(
         entry_key = iso_date(signal["entry_date"]) if signal.get("entry_date") else None
         if entry_key:
             apply_flag_account_events(flag_accounts, pending_updates, entry_key)
-        feed_start = max(0, date_to_index.get(entry_key, 0) - 1) if entry_key else 0
         sim = _run_isolated_pattern_trade(
             adapter,
             bars,
@@ -645,8 +709,6 @@ def simulate_independent_trades(
             lot_size,
             flag_accounts,
             pending_updates,
-            feed_start,
-            prepared=prep,
         )
         trades.extend(sim["trades"])
         rejections.extend(sim["rejections"])
@@ -680,7 +742,7 @@ def simulate_flag_reentry(
     progress_callback: Any = None,
 ) -> dict[str, Any]:
     """Replay causal recognition on each close and execute via adapter."""
-    from ..daily_incremental import _daily_history_replay  # pyright: ignore[reportPrivateUsage]
+    from ..pattern_engine.session import _daily_history_replay  # pyright: ignore[reportPrivateUsage]
     from ..research_config import current_recognition_experiment, recognition_experiment
 
     if recognition_config is None:
@@ -718,7 +780,7 @@ def simulate_flag_reentry(
             flag_broker_events=flag_broker_events,
             progress_callback=progress_callback,
         )
-        prep = adapter.prepare_market_data(evaluation)
+        prep = _normalize_eval_bars(evaluation)
         eval_dates: list[str] = prep["eval_dates"]
         valid_dates: set[str] = prep["valid_dates"]
         final_date: str = prep["final_date"]
@@ -729,7 +791,7 @@ def simulate_flag_reentry(
         order_events: list[dict[str, Any]] = []
         trade_curves: list[list[dict[str, Any]]] = []
         recognition_seconds = 0.0
-        for bar_idx, today in enumerate(eval_dates):
+        for today in eval_dates:
             apply_flag_account_events(flag_accounts, pending_updates, today)
             for event_date in sorted(d for d in pending_broker_events if d <= today):
                 flag_broker_events.extend(pending_broker_events.pop(event_date))
@@ -762,10 +824,8 @@ def simulate_flag_reentry(
                         LOT_SIZE,
                         flag_accounts,
                         pending_updates,
-                        bar_idx,
                         split_date=split_date,
                         pending_broker_events=pending_broker_events,
-                        prepared=prep,
                     )
                     trades.extend(sim["trades"])
                     rejections.extend(sim["rejections"])

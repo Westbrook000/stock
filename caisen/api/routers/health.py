@@ -1,28 +1,31 @@
 """Health check router."""
+# pyright: reportPrivateUsage=false, reportUnknownVariableType=false
 
 from __future__ import annotations
 
 import os
-from typing import Any, Callable, Dict, Optional, cast
+from typing import Any, Dict, cast
 
 from fastapi import APIRouter
 
-from ..schemas import HealthResponse
-from ..services._legacy import APP_RULE_VERSION, APP_VERSION, SNAPSHOT_DATE
-from ..services.recognition import MARKET_SCAN_PATTERN_TYPES, _scan_version_metadata  # pyright: ignore[reportPrivateUsage]
-from ..services.state import api_facade
+from caisen import (  # pyright: ignore[reportUnknownVariableType]
+    RULE_VERSION as APP_RULE_VERSION,
+    __version__ as APP_VERSION,
+)
+from caisen.market_data.snapshot import (  # pyright: ignore[reportUnknownVariableType]
+    SNAPSHOT_DATE as _RAW_SNAPSHOT_DATE,
+)
 
+from ..schemas import HealthResponse
+from ..services.recognition import MARKET_SCAN_PATTERN_TYPES, _scan_version_metadata
+
+SNAPSHOT_DATE: str = cast(str, _RAW_SNAPSHOT_DATE)
 router = APIRouter(tags=["health"])
 
 
 @router.get("/api/v1/health", response_model=HealthResponse)
 def health() -> Dict[str, Any]:
-    facade = api_facade()
-    version_meta_fn = cast(
-        Callable[[Optional[str]], Dict[str, Any]],
-        getattr(facade, "_scan_version_metadata", _scan_version_metadata),
-    )
-    versions = version_meta_fn(None)
+    versions = _scan_version_metadata(None)
     payload: Dict[str, Any] = {
         "status": "ok",
         "system": "caisen-volume-price",

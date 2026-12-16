@@ -3,7 +3,7 @@ import pytest
 from concurrent.futures import ThreadPoolExecutor
 from fastapi import HTTPException
 
-from caisen.market import InstrumentFile, MarketDataResult
+from caisen.market_data import InstrumentFile, MarketDataResult
 from caisen import api
 from caisen.schemas import Pattern
 
@@ -21,23 +21,26 @@ def make_bars():
     return frame
 
 
-def test_scan_worker_applies_kind_and_limit_before_loading(monkeypatch):
+def test_scan_worker_applies_kind_and_limit_before_loading():
     instruments = [InstrumentFile("000001", "stock", "one.csv"),
                    InstrumentFile("000002", "etf", "two.csv"),
                    InstrumentFile("000003", "stock", "three.csv")]
     loaded = []
-    monkeypatch.setattr(api, "discover_instruments", lambda root: instruments)
     def load(instrument, root):
         loaded.append(instrument.code)
         return MarketDataResult(instrument, bars=make_bars(), quality_status="usable_with_warnings")
-    monkeypatch.setattr(api, "load_daily_bars", load)
-    monkeypatch.setattr(api, "aggregate_weekly", lambda result, **kwargs: MarketDataResult(result.instrument, quality_status="insufficient"))
-    monkeypatch.setattr(api, "detect_patterns", lambda *args, **kwargs: [])
-    monkeypatch.setattr(api, "current_pattern_snapshot", lambda patterns: patterns)
+    runtime = api.ApiRuntimeContext(
+        discover_instruments=lambda root: instruments,
+        load_daily_bars=load,
+        aggregate_weekly=lambda result, **kwargs: MarketDataResult(result.instrument, quality_status="insufficient"),
+        detect_patterns=lambda *args, **kwargs: [],
+        current_pattern_snapshot=lambda patterns: patterns,
+    )
 
-    api._scan_worker("prefilter-job", {"kinds": ["etf"], "limit": 1, "timeframes": ["1d"]}, executor_factory=ThreadPoolExecutor)
+    with api.use_runtime(runtime):
+        api._scan_worker("prefilter-job", {"kinds": ["etf"], "limit": 1, "timeframes": ["1d"]}, executor_factory=ThreadPoolExecutor)
 
-    result = api._jobs["prefilter-job"]
+    result = runtime.jobs["prefilter-job"]
     assert loaded == ["000002"]
     assert result["total"] == 1
     assert result["inventory"]["stock_count"] == 0
@@ -55,12 +58,10 @@ def test_scan_request_rejects_invalid_prefilters():
         api.start_scan({"timeframes": ["1d"], "date_from": "not-a-date"})
 
 
-def test_scan_date_cutoff_precedes_weekly_aggregation_but_keeps_earlier_background(monkeypatch):
+def test_scan_date_cutoff_precedes_weekly_aggregation_but_keeps_earlier_background():
     result = MarketDataResult(InstrumentFile("000001", "stock", "one.csv"), bars=make_bars())
     weekly_dates = []
     detected_dates = []
-    monkeypatch.setattr(api, "discover_instruments", lambda root: [result.instrument])
-    monkeypatch.setattr(api, "load_daily_bars", lambda instrument, root: result)
     def aggregate(sliced, **kwargs):
         source = sliced.bars if isinstance(sliced, MarketDataResult) else sliced
         weekly_dates.append(source.date.dt.strftime("%Y-%m-%d").tolist())
@@ -70,37 +71,44 @@ def test_scan_date_cutoff_precedes_weekly_aggregation_but_keeps_earlier_backgrou
     def recognize_weekly(frame, *args, **kwargs):
         detected_dates.extend(frame.date.dt.strftime("%Y-%m-%d").tolist())
         return {"patterns": [], "signals": [], "performance": {}}
-    monkeypatch.setattr(api, "aggregate_weekly", aggregate)
     def recognize_daily(frame, *args, **kwargs):
         detected_dates.extend(frame.date.dt.strftime("%Y-%m-%d").tolist())
         return {"patterns": [], "signals": [], "performance": {}}
-    monkeypatch.setattr(api, "recognize_daily_history", recognize_daily)
-    monkeypatch.setattr(api, "recognize_weekly_history", recognize_weekly)
-    monkeypatch.setattr(api, "current_pattern_snapshot", lambda patterns: patterns)
 
-    api._scan_worker("window-job", {"timeframes": ["1d", "1w"], "date_from": "2026-10-15", "date_to": "2026-10-15"}, executor_factory=ThreadPoolExecutor)
+    runtime = api.ApiRuntimeContext(
+        discover_instruments=lambda root: [result.instrument],
+        load_daily_bars=lambda instrument, root: result,
+        aggregate_weekly=aggregate,
+        recognize_daily_history=recognize_daily,
+        recognize_weekly_history=recognize_weekly,
+        current_pattern_snapshot=lambda patterns: patterns,
+    )
+    with api.use_runtime(runtime):
+        api._scan_worker("window-job", {"timeframes": ["1d", "1w"], "date_from": "2026-10-15", "date_to": "2026-10-15"}, executor_factory=ThreadPoolExecutor)
 
-    row = api._jobs["window-job"]["results"][0]
+    row = runtime.jobs["window-job"]["results"][0]
     assert weekly_dates == [["2026-10-14", "2026-10-15"]]
     assert detected_dates == ["2026-10-14", "2026-10-15", "2026-10-15"]
     assert row["latest_date"] == "2026-10-15"
     assert "analysis_window" not in row
 
 
-def test_scan_date_window_with_no_rows_keeps_insufficient_data_row(monkeypatch):
+def test_scan_date_window_with_no_rows_keeps_insufficient_data_row():
     result = MarketDataResult(InstrumentFile("000001", "stock", "one.csv"), bars=make_bars())
-    monkeypatch.setattr(api, "discover_instruments", lambda root: [result.instrument])
-    monkeypatch.setattr(api, "load_daily_bars", lambda instrument, root: result)
+    runtime = api.ApiRuntimeContext(
+        discover_instruments=lambda root: [result.instrument],
+        load_daily_bars=lambda instrument, root: result,
+    )
+    with api.use_runtime(runtime):
+        api._scan_worker("empty-window-job", {"timeframes": ["1d"], "date_from": "2027-01-01"}, executor_factory=ThreadPoolExecutor)
 
-    api._scan_worker("empty-window-job", {"timeframes": ["1d"], "date_from": "2027-01-01"}, executor_factory=ThreadPoolExecutor)
-
-    row = api._jobs["empty-window-job"]["results"][0]
+    row = runtime.jobs["empty-window-job"]["results"][0]
     assert row["action"] == "INSUFFICIENT_DATA"
     assert row["reason_codes"] == ["no_market_data_in_selected_date_range"]
     assert row.get("latest_date") is None
 
 
-def test_scan_pattern_display_prefilter_does_not_narrow_scan_or_decision_inputs(monkeypatch):
+def test_scan_pattern_display_prefilter_does_not_narrow_scan_or_decision_inputs():
     instrument = InstrumentFile("000001", "stock", "one.csv")
     w_bottom = Pattern(pattern_id="w", code="000001", kind="stock", timeframe="1d",
                        pattern_type="w_bottom", direction="bullish", state="confirmed",
@@ -110,29 +118,29 @@ def test_scan_pattern_display_prefilter_does_not_narrow_scan_or_decision_inputs(
     m_top = Pattern(pattern_id="m", code="000001", kind="stock", timeframe="1d",
                     pattern_type="m_top", direction="bearish", state="confirmed",
                     formed_at="2026-10-01", confirmed_at=2, confirmation_date="2026-10-15")
-    monkeypatch.setattr(api, "discover_instruments", lambda root: [instrument])
-    monkeypatch.setattr(api, "load_daily_bars", lambda item, root: MarketDataResult(item, bars=make_bars()))
-    monkeypatch.setattr(api, "aggregate_weekly", lambda result, **kwargs: MarketDataResult(result.instrument, quality_status="insufficient"))
-    monkeypatch.setattr(api, "recognize_daily_history", lambda *args, **kwargs: {
-        "patterns": [w_bottom, m_top], "signals": [], "performance": {}})
-    monkeypatch.setattr(api, "recognize_weekly_history", lambda *args, **kwargs: {
-        "patterns": [], "signals": [], "performance": {}})
-    monkeypatch.setattr(api, "detect_patterns", lambda *args, **kwargs: (_ for _ in ()).throw(
-        AssertionError("scan must not call the legacy recognizer")))
-    monkeypatch.setattr(api, "current_pattern_snapshot", lambda patterns: patterns)
     decision_inputs = []
     def synthesize(code, kind, patterns_by_tf, *args, **kwargs):
         decision_inputs.append(patterns_by_tf)
         return {"code":code,"kind":kind,"action":"WAIT","rank":{"action_priority":1,
                 "confirmed_timeframes":0,"reward_risk":0,"risk_pct":1,"confirmation_ordinal":0,
                 "tie_break":{"kind":kind,"code":code}}}
-    monkeypatch.setattr(api, "synthesize_decision", synthesize)
 
-    api._scan_worker("shape-job", {"timeframes": ["1d"]}, executor_factory=ThreadPoolExecutor)
+    runtime = api.ApiRuntimeContext(
+        discover_instruments=lambda root: [instrument],
+        load_daily_bars=lambda item, root: MarketDataResult(item, bars=make_bars()),
+        aggregate_weekly=lambda result, **kwargs: MarketDataResult(result.instrument, quality_status="insufficient"),
+        recognize_daily_history=lambda *args, **kwargs: {"patterns": [w_bottom, m_top], "signals": [], "performance": {}},
+        recognize_weekly_history=lambda *args, **kwargs: {"patterns": [], "signals": [], "performance": {}},
+        detect_patterns=lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("scan must not call the legacy recognizer")),
+        current_pattern_snapshot=lambda patterns: patterns,
+        synthesize_decision=synthesize,
+    )
+    with api.use_runtime(runtime):
+        api._scan_worker("shape-job", {"timeframes": ["1d"]}, executor_factory=ThreadPoolExecutor)
 
-    assert {pattern["pattern_type"] for pattern in api._jobs["shape-job"]["results"][0]["patterns"]} == {"w_bottom"}
+    assert {pattern["pattern_type"] for pattern in runtime.jobs["shape-job"]["results"][0]["patterns"]} == {"w_bottom"}
     assert {pattern.pattern_type for pattern in decision_inputs[0]["1d"]} == {"w_bottom"}
-    assert "pattern_migration" not in api._jobs["shape-job"]["results"][0]
+    assert "pattern_migration" not in runtime.jobs["shape-job"]["results"][0]
 
 
 def test_backtest_job_ui_respects_saved_historical_target_metadata():
@@ -194,13 +202,15 @@ def test_detail_chart_returns_full_history_and_preview_weekly_bars(monkeypatch):
         quality_status="insufficient",
         warnings=["calendar missing"],
     )
-    monkeypatch.setattr(api, "_market_data", lambda code, kind: daily_result)
-    monkeypatch.setattr(api, "aggregate_weekly", lambda result, calendar=None: weekly_result)
-    monkeypatch.setattr(api, "detect_patterns", lambda *args, **kwargs: [])
-    monkeypatch.setattr(api, "current_pattern_snapshot", lambda patterns: patterns)
-
-    daily_payload = api.analysis("000001", timeframe="1d")
-    weekly_payload = api.analysis("000001", timeframe="1w")
+    runtime = api.ApiRuntimeContext(
+        market_data=lambda code, kind: daily_result,
+        aggregate_weekly=lambda result, calendar=None: weekly_result,
+        detect_patterns=lambda *args, **kwargs: [],
+        current_pattern_snapshot=lambda patterns: patterns,
+    )
+    with api.use_runtime(runtime):
+        daily_payload = api.analysis("000001", timeframe="1d")
+        weekly_payload = api.analysis("000001", timeframe="1w")
 
     assert len(daily_payload["_bars"]) == len(daily)
     assert daily_payload["_chart_offset"] == 0  # fewer than five calendar years
@@ -208,24 +218,26 @@ def test_detail_chart_returns_full_history_and_preview_weekly_bars(monkeypatch):
     assert len(weekly_payload["_bars"]) == len(weekly_preview)
 
 
-def test_weekly_analysis_uses_full_weekly_prefix_in_shared_session(monkeypatch):
+def test_weekly_analysis_uses_full_weekly_prefix_in_shared_session():
     daily = MarketDataResult(InstrumentFile("000001", "stock", "one.csv"), bars=make_bars())
     weekly = MarketDataResult(daily.instrument, bars=daily.bars.tail(1).copy(), quality_status="usable")
     seen = {}
-    monkeypatch.setattr(api, "_market_data", lambda code, kind: daily)
-    monkeypatch.setattr(api, "aggregate_weekly", lambda result, calendar=None: weekly)
     def recognize_weekly(frame, code, kind, **kwargs):
         seen["1w"] = frame.date.dt.strftime("%Y-%m-%d").tolist()
         return {"patterns": [], "signals": [], "performance": {}}
     def recognize_daily(frame, code, kind, **kwargs):
         seen["1d"] = frame.date.dt.strftime("%Y-%m-%d").tolist()
         return {"patterns": [], "signals": [], "performance": {}}
-    monkeypatch.setattr(api, "recognize_daily_history", recognize_daily)
-    monkeypatch.setattr(api, "recognize_weekly_history", recognize_weekly)
-    monkeypatch.setattr(api, "current_pattern_snapshot", lambda patterns: patterns)
-    monkeypatch.setattr(api, "synthesize_decision", lambda *args, **kwargs: {"action": "WAIT"})
-
-    api.analysis("000001", timeframe="1w")
+    runtime = api.ApiRuntimeContext(
+        market_data=lambda code, kind: daily,
+        aggregate_weekly=lambda result, calendar=None: weekly,
+        recognize_daily_history=recognize_daily,
+        recognize_weekly_history=recognize_weekly,
+        current_pattern_snapshot=lambda patterns: patterns,
+        synthesize_decision=lambda *args, **kwargs: {"action": "WAIT"},
+    )
+    with api.use_runtime(runtime):
+        api.analysis("000001", timeframe="1w")
 
     expected = daily.bars.date.dt.strftime("%Y-%m-%d").tolist()
     assert seen["1d"] == expected
@@ -272,19 +284,21 @@ def test_refresh_report_shows_provenance_dates_attempts_and_safe_failures():
 
 
 
-def test_refresh_worker_reports_partial_successes_and_failure_counts(monkeypatch):
+def test_refresh_worker_reports_partial_successes_and_failure_counts():
     instruments = [InstrumentFile("000001", "stock", "one.csv"),
                    InstrumentFile("510300", "etf", "two.csv")]
-    monkeypatch.setattr(api, "discover_instruments", lambda root: instruments)
     def refresh(root, code, kind):
         if code == "510300":
             raise RuntimeError("provider throttled")
         return {"code": code, "kind": kind, "rows": 100}
-    monkeypatch.setattr(api, "refresh_one", refresh)
-    monkeypatch.setattr(api.time, "sleep", lambda duration: None)
-
-    api._refresh_worker("refresh-fixture", {"scope": "all"})
-    result = api._jobs["refresh-fixture"]
+    runtime = api.ApiRuntimeContext(
+        discover_instruments=lambda root: instruments,
+        refresh_one=refresh,
+        sleep=lambda duration: None,
+    )
+    with api.use_runtime(runtime):
+        api._refresh_worker("refresh-fixture", {"scope": "all"})
+    result = runtime.jobs["refresh-fixture"]
 
     assert result["status"] == "completed"
     assert result["total"] == 2
@@ -307,22 +321,19 @@ def test_refresh_worker_reports_partial_successes_and_failure_counts(monkeypatch
 
 
 
-def test_refresh_endpoint_requires_single_symbol_or_explicit_all_scope(monkeypatch, tmp_path):
+def test_refresh_endpoint_requires_single_symbol_or_explicit_all_scope(tmp_path):
     captured = {}
-    from pathlib import Path
     root = tmp_path
     path = root / "data" / "stocks" / "000001.csv"
     path.parent.mkdir(parents=True)
     path.write_text("date,open,high,low,close,volume\n2026-01-01,1,1,1,1,1\n", encoding="utf-8")
-    monkeypatch.setattr(api, "ROOT", root)
     class FakeThread:
         def __init__(self, target, args, daemon):
             captured.update(target=target, args=args, daemon=daemon)
         def start(self):
             captured["started"] = True
-    monkeypatch.setattr(api.threading, "Thread", FakeThread)
-
-    result = api.start_data_refresh({"code": "000001", "kind": "stock"})
+    with api.use_runtime(api.ApiRuntimeContext(root=str(root), thread_factory=FakeThread)):
+        result = api.start_data_refresh({"code": "000001", "kind": "stock"})
 
     assert result["status"] == "queued"
     assert result["scope"] == "single"
@@ -334,26 +345,23 @@ def test_refresh_endpoint_requires_single_symbol_or_explicit_all_scope(monkeypat
     assert payload["inventory"][0]["kind"] == "stock"
 
 
-def test_refresh_endpoint_rejects_symbol_missing_from_local_inventory(monkeypatch, tmp_path):
+def test_refresh_endpoint_rejects_symbol_missing_from_local_inventory(tmp_path):
     captured = {}
-    monkeypatch.setattr(api, "ROOT", tmp_path)
     class FakeThread:
         def __init__(self, target, args, daemon):
             captured["created"] = True
         def start(self):
             captured["started"] = True
-    monkeypatch.setattr(api.threading, "Thread", FakeThread)
-
-    with pytest.raises(HTTPException) as error:
-        api.start_data_refresh({"code": "000001", "kind": "stock"})
+    with api.use_runtime(api.ApiRuntimeContext(root=str(tmp_path), thread_factory=FakeThread)):
+        with pytest.raises(HTTPException) as error:
+            api.start_data_refresh({"code": "000001", "kind": "stock"})
 
     assert error.value.status_code == 404
     assert not captured
 
 
-def test_scan_history_routes_filter_persisted_results_without_rescanning(monkeypatch, tmp_path):
+def test_scan_history_routes_filter_persisted_results_without_rescanning():
     from caisen.store import create_scan_run, save_scan_result, update_scan_run
-    monkeypatch.setenv("CAISEN_DB", str(tmp_path / "history.sqlite3"))
     create_scan_run("history-1", {"kinds": ["stock"], "date_to": "2026-10-15"}, total=1,
                     rule_version="rules-v1", app_version="app-v1")
     save_scan_result("history-1", 0, {
@@ -405,21 +413,18 @@ def test_fixed_backtest_page_is_removed_but_old_report_routes_remain():
     assert "/api/v1/backtests" in caisen_api
 
 
-def test_fixed_backtest_recovery_marks_active_task_interrupted_and_keeps_checkpoint(monkeypatch, tmp_path):
-    import json
-    from caisen.store import connect
-    monkeypatch.setenv("CAISEN_DB", str(tmp_path / "recovery.sqlite3"))
+def test_fixed_backtest_recovery_marks_active_task_interrupted_and_keeps_checkpoint(tmp_path):
+    from caisen.store import save_job
     output_dir = tmp_path / "fixed-output"
     report_dir = output_dir / "fixed-backtest-20261029T000000Z-ab12cd"
     report_dir.mkdir(parents=True)
     (report_dir / "fixed-backtest-report.html").write_text('<script src="fixed-backtest-report.js"></script>', encoding="utf-8")
     job = {"job_id": "running-fixed", "job_type": "fixed_backtest", "status": "running",
            "progress": .5, "params": {"date_from": "2026-10-01"}, "output_dir": str(output_dir)}
-    with connect() as db:
-        db.execute("INSERT INTO jobs(job_id,status,payload) VALUES(?,?,?)",
-                   (job["job_id"], "running", json.dumps(job)))
+    save_job(job["job_id"], job, status="running")
 
-    api._fixed_backtest_jobs.pop("running-fixed", None)
+    runtime = api.get_runtime()
+    runtime.fixed_backtest_jobs.pop("running-fixed", None)
     api._recover_fixed_backtests()
 
     recovered = api.get_fixed_backtest_job("running-fixed")
@@ -429,16 +434,18 @@ def test_fixed_backtest_recovery_marks_active_task_interrupted_and_keeps_checkpo
     assert b"/static/fixed-backtest-report.js" in report.body
 
 
-def test_scan_worker_marks_all_instrument_failures_failed_and_keeps_history(monkeypatch, tmp_path):
+def test_scan_worker_marks_all_instrument_failures_failed_and_keeps_history():
     from caisen.store import create_scan_run, get_scan_run, query_scan_results
-    monkeypatch.setenv("CAISEN_DB", str(tmp_path / "all-failed.sqlite3"))
     instruments = [InstrumentFile("000001", "stock", "bad.csv")]
-    monkeypatch.setattr(api, "discover_instruments", lambda root: instruments)
-    monkeypatch.setattr(api, "load_daily_bars", lambda instrument, root: (_ for _ in ()).throw(ValueError("bad csv")))
     create_scan_run("all-failed", {"kinds": ["stock"], "timeframes": ["1d"]}, total=1,
                     rule_version="rules-v1", app_version="app-v1")
 
-    api._scan_worker("all-failed", {"kinds": ["stock"], "timeframes": ["1d"]}, executor_factory=ThreadPoolExecutor)
+    runtime = api.ApiRuntimeContext(
+        discover_instruments=lambda root: instruments,
+        load_daily_bars=lambda instrument, root: (_ for _ in ()).throw(ValueError("bad csv")),
+    )
+    with api.use_runtime(runtime):
+        api._scan_worker("all-failed", {"kinds": ["stock"], "timeframes": ["1d"]}, executor_factory=ThreadPoolExecutor)
 
     run = get_scan_run("all-failed")
     rows, count = query_scan_results("all-failed")
@@ -460,7 +467,7 @@ def test_main_bottom_detail_groups_selected_parent_children_and_volume_support()
     assert "neckline_breakout" in chart
 
 
-def test_scan_worker_uses_at_most_ten_workers_and_persists_ranked_progress(monkeypatch, tmp_path):
+def test_scan_worker_uses_at_most_ten_workers_and_persists_ranked_progress():
     import threading
     from caisen.store import create_scan_run, get_scan_run, query_scan_results
 
@@ -469,8 +476,6 @@ def test_scan_worker_uses_at_most_ten_workers_and_persists_ranked_progress(monke
     maximum = 0
     lock = threading.Lock()
     first_batch = threading.Barrier(10)
-    monkeypatch.setenv("CAISEN_DB", str(tmp_path / "concurrent.sqlite3"))
-    monkeypatch.setattr(api, "discover_instruments", lambda root: instruments)
 
     def load(instrument, root):
         nonlocal active, maximum
@@ -487,28 +492,32 @@ def test_scan_worker_uses_at_most_ten_workers_and_persists_ranked_progress(monke
             with lock:
                 active -= 1
 
-    monkeypatch.setattr(api, "load_daily_bars", load)
-    monkeypatch.setattr(api, "aggregate_weekly", lambda result, **kwargs: MarketDataResult(result.instrument, quality_status="insufficient"))
-    monkeypatch.setattr(api, "detect_patterns", lambda *args, **kwargs: [])
-    monkeypatch.setattr(api, "current_pattern_snapshot", lambda patterns: patterns)
-    monkeypatch.setattr(api, "synthesize_decision", lambda code, kind, *args, **kwargs: {
-        "code": code, "kind": kind, "action": "CONSIDER_BUY" if code == "000009" else "WAIT",
-        "patterns": [], "rank": {"action_priority": 0 if code == "000009" else 1,
-                                   "confirmed_timeframes": 0, "reward_risk": 0, "risk_pct": 1,
-                                   "confirmation_ordinal": 0, "tie_break": {"kind": kind, "code": code}},
-    })
-    original_update = api.update_scan_run
+    original_update = api.ApiRuntimeContext().update_scan_run
     progress_updates = []
     def record_progress(run_id, **fields):
         if "scanned" in fields:
             progress_updates.append(fields["scanned"])
         return original_update(run_id, **fields)
-    monkeypatch.setattr(api, "update_scan_run", record_progress)
+    runtime = api.ApiRuntimeContext(
+        discover_instruments=lambda root: instruments,
+        load_daily_bars=load,
+        aggregate_weekly=lambda result, **kwargs: MarketDataResult(result.instrument, quality_status="insufficient"),
+        detect_patterns=lambda *args, **kwargs: [],
+        current_pattern_snapshot=lambda patterns: patterns,
+        synthesize_decision=lambda code, kind, *args, **kwargs: {
+            "code": code, "kind": kind, "action": "CONSIDER_BUY" if code == "000009" else "WAIT",
+            "patterns": [], "rank": {"action_priority": 0 if code == "000009" else 1,
+                                       "confirmed_timeframes": 0, "reward_risk": 0, "risk_pct": 1,
+                                       "confirmation_ordinal": 0, "tie_break": {"kind": kind, "code": code}},
+        },
+        update_scan_run=record_progress,
+    )
     create_scan_run("concurrent-scan", {"kinds": ["stock"], "timeframes": ["1d"]}, total=len(instruments))
 
-    api._scan_worker("concurrent-scan", {"kinds": ["stock"], "timeframes": ["1d"]}, executor_factory=ThreadPoolExecutor)
+    with api.use_runtime(runtime):
+        api._scan_worker("concurrent-scan", {"kinds": ["stock"], "timeframes": ["1d"]}, executor_factory=ThreadPoolExecutor)
 
-    result = api._jobs["concurrent-scan"]
+    result = runtime.jobs["concurrent-scan"]
     saved, total = query_scan_results("concurrent-scan", limit=20)
     run = get_scan_run("concurrent-scan")
     assert maximum == 10

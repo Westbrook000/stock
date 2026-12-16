@@ -45,7 +45,7 @@ def test_000514_early_flag_requires_the_lower_pole_gain_gate():
 
     import pandas as pd
 
-    from caisen.daily_incremental import recognize_daily_history
+    from caisen.pattern_engine.session import recognize_daily_history
 
     # Local 000514 daily bars from 2023-12-01 through 2024-03-12, including ATR warmup.
     fixture = Path(__file__).parent / "fixtures" / "bull_flag_pole_gain_000514.csv"
@@ -80,30 +80,32 @@ def test_000514_early_flag_requires_the_lower_pole_gain_gate():
     assert evidence["flag_breakout"]["close"] == 3.26
 
 
-def test_workbench_accepts_stop_reentry_profile_for_a_flag_scan_and_fixed_backtest(monkeypatch):
+def test_workbench_accepts_stop_reentry_profile_for_a_flag_scan_and_fixed_backtest():
     from types import SimpleNamespace
 
-    from caisen import api, daily_research
+    from caisen import api, backtest as daily_research
 
-    monkeypatch.setattr(api, "discover_instruments", lambda root: [])
-    monkeypatch.setattr(api, "create_scan_run", lambda *args, **kwargs: None)
-    monkeypatch.setattr(api, "_persist_job", lambda *args: None)
-    monkeypatch.setattr(api, "_jobs", {})
-    monkeypatch.setattr(api, "_daily_backtest_jobs", {})
-    monkeypatch.setattr(api.threading, "Thread", lambda **kwargs: SimpleNamespace(start=lambda: None))
     resolve_config = daily_research.resolve_daily_research_config
-    monkeypatch.setattr(daily_research, "resolve_daily_research_config",
-                        lambda **kwargs: resolve_config(workers=2, recognizer="boundary_first", **kwargs))
+    runtime = api.ApiRuntimeContext(
+        discover_instruments=lambda root: [],
+        create_scan_run=lambda *args, **kwargs: None,
+        persist_job=lambda *args: None,
+        thread_factory=lambda **kwargs: SimpleNamespace(start=lambda: None),
+        resolve_daily_research_config=lambda **kwargs: resolve_config(
+            workers=2, recognizer="boundary_first", **kwargs
+        ),
+    )
 
     experiment = "unified_bull_flag_stop_reentry"
-    scan = api.start_scan({"experiment": experiment, "pattern_types": ["bull_flag"]})
-    backtest = api.start_daily_backtest({"experiment": experiment})
-    scan_versions = api._jobs[scan["job_id"]]["versions"]
-    backtest_params = backtest["params"]
+    with api.use_runtime(runtime):
+        scan = api.start_scan({"experiment": experiment, "pattern_types": ["bull_flag"]})
+        backtest = api.start_daily_backtest({"experiment": experiment})
+        scan_versions = runtime.jobs[scan["job_id"]]["versions"]
+        backtest_params = backtest["params"]
 
-    assert scan_versions["recognition_experiment"] == experiment
-    assert backtest_params["recognition_experiment"] == experiment
-    assert scan_versions["recognition_config"] == backtest_params["recognition_config"]
+        assert scan_versions["recognition_experiment"] == experiment
+        assert backtest_params["recognition_experiment"] == experiment
+        assert scan_versions["recognition_config"] == backtest_params["recognition_config"]
 
 
 def test_daily_reentry_archives_signals_and_orders_from_one_causal_replay(tmp_path, monkeypatch):
@@ -111,8 +113,9 @@ def test_daily_reentry_archives_signals_and_orders_from_one_causal_replay(tmp_pa
 
     import pandas as pd
 
-    from caisen import daily_research, fixed_backtest
-    from caisen.market import InstrumentFile
+    from caisen import backtest as daily_research
+    from caisen import backtest as fixed_backtest
+    from caisen.market_data import InstrumentFile
 
     universe = tmp_path / "universe.json"
     universe.write_text(json.dumps({"id": "fixture", "stocks": ["600001"], "etfs": []}))
@@ -165,33 +168,36 @@ def test_daily_reentry_archives_signals_and_orders_from_one_causal_replay(tmp_pa
     assert options["recognition_config"] == config
 
 
-def test_default_workbench_scans_and_replays_the_combined_flag_strategy(monkeypatch):
+def test_default_workbench_scans_and_replays_the_combined_flag_strategy():
     from types import SimpleNamespace
 
-    from caisen import api, daily_research
+    from caisen import api, backtest as daily_research
 
-    monkeypatch.setattr(api, "discover_instruments", lambda root: [])
-    monkeypatch.setattr(api, "create_scan_run", lambda *args, **kwargs: None)
-    monkeypatch.setattr(api, "_persist_job", lambda *args, **kwargs: None)
-    monkeypatch.setattr(api, "_jobs", {})
-    monkeypatch.setattr(api, "_daily_backtest_jobs", {})
-    monkeypatch.setattr(api.threading, "Thread", lambda **kwargs: SimpleNamespace(start=lambda: None))
     resolve_config = daily_research.resolve_daily_research_config
-    monkeypatch.setattr(daily_research, "resolve_daily_research_config",
-                        lambda **kwargs: resolve_config(workers=2, recognizer="boundary_first", **kwargs))
+    runtime = api.ApiRuntimeContext(
+        discover_instruments=lambda root: [],
+        create_scan_run=lambda *args, **kwargs: None,
+        persist_job=lambda *args, **kwargs: None,
+        thread_factory=lambda **kwargs: SimpleNamespace(start=lambda: None),
+        resolve_daily_research_config=lambda **kwargs: resolve_config(
+            workers=2, recognizer="boundary_first", **kwargs
+        ),
+    )
 
-    scan = api.start_scan({})
-    backtest = api.start_daily_backtest({})
-    scan_versions = api._jobs[scan["job_id"]]["versions"]
-    report_config = backtest["params"]["recognition_config"]
+    with api.use_runtime(runtime):
+        scan = api.start_scan({})
+        backtest = api.start_daily_backtest({})
+        scan_versions = runtime.jobs[scan["job_id"]]["versions"]
+        report_config = backtest["params"]["recognition_config"]
 
-    assert scan_versions["recognition_experiment"] == "unified_bull_flag_market"
-    assert scan_versions["recognition_config"] == report_config
-    config = resolve_named_experiment(scan_versions["recognition_experiment"])
-    assert config.dynamic_flag_exit is True
-    assert config.flag_stop_reentry is True
-    assert config.bull_flag_v2_pole_min_gain_atr == 2.0
-    assert "bull_flag" in api.health()["scan_pattern_types"]
+        assert scan_versions["recognition_experiment"] == "unified_bull_flag_market"
+        assert scan_versions["recognition_config"] == report_config
+        config = resolve_named_experiment(scan_versions["recognition_experiment"])
+        assert config.dynamic_flag_exit is True
+        assert config.flag_stop_reentry is True
+        assert config.bull_flag_v2_pole_min_gain_atr == 2.0
+        assert "bull_flag" in api.health()["scan_pattern_types"]
     assert "triangle_top" not in api.health()["scan_pattern_types"]
-    with pytest.raises(api.HTTPException, match="统一下飘旗形"):
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException, match="统一下飘旗形"):
         api.start_scan({"pattern_types": ["triangle_top"]})

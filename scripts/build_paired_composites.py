@@ -12,7 +12,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
-from caisen.daily_research import STARTING_CASH, _aggregate_equity_curve, _summarize  # noqa: E402
+from caisen.backtest import STARTING_CASH, _aggregate_equity_curve, _summarize  # noqa: E402
 
 REPORTS = REPO / "reports" / "daily-research"
 SNAPSHOT = REPORTS / "paired-input-snapshot-20261105-v1"

@@ -19,8 +19,8 @@ REPO = Path(__file__).resolve().parents[1]
 ROOT = REPO.parent
 sys.path.insert(0, str(REPO))
 
-from caisen.daily_research import load_research_bars  # noqa: E402
-from caisen.market import discover_instruments  # noqa: E402
+from caisen.backtest import load_research_bars  # noqa: E402
+from caisen.market_data import discover_instruments  # noqa: E402
 
 
 def _bucket_stats(rows):

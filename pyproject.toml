@@ -23,10 +23,18 @@ dev = [
     "pytest>=8.4,<9",
     "ruff>=0.9",
     "pyright>=1.1.390",
+    "pytest-xdist>=3.8.0",
 ]
 
 [tool.uv]
 package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+markers = [
+    "slow: multi-stock 5-year parity tests (skipped in fast check_tests.sh unless CAISEN_INCLUDE_SLOW=1)",
+]
 
 [tool.ruff]
 target-version = "py39"
@@ -34,22 +42,13 @@ line-length = 120
 extend-exclude = [
     ".venv",
     ".worktrees",
-    "caisen/static",
     "docs",
     "reports",
     "research",
     "third_party",
     # Legacy files grandfathered until refactored by subsequent slices:
-    "caisen/daily_incremental.py",
-    "caisen/daily_research.py",
-    "caisen/fixed_backtest.py",
     "caisen/indicators.py",
-    "caisen/main_bottoms.py",
     "caisen/paired_replay.py",
-    "caisen/patterns.py",
-    "caisen/pole_patterns.py",
-    "caisen/pure_neckline.py",
-    "caisen/support_spring.py",
     "caisen/v16_baseline",
     "tests/test_data_refresh.py",
     "tests/test_delayed_maturity_breakout.py",
@@ -61,7 +60,6 @@ extend-exclude = [
     "tests/test_run_e1_lifecycle_replay.py",
     "tests/test_scan_process_workers.py",
     "tests/test_scan_windows_watch.py",
-    "tests/test_store.py",
     "tests/test_structure_boundary.py",
     "tests/test_structure_boundary_study.py",
     "tests/test_support_spring.py",
@@ -74,6 +72,16 @@ extend-exclude = [
 # Baseline rules that catch syntax, undefined-name, and import bugs without
 # churn on legacy monoliths; tighten per newly refactored deep module.
 select = ["E4", "E7", "E9", "F"]
+
+[tool.ruff.lint.per-file-ignores]
+# Re-export shims intentionally import symbols for backward-compatible callers.
+"caisen/backtest/__init__.py" = ["F401"]
+"caisen/daily_incremental.py" = ["F401", "F403"]
+"caisen/main_bottoms.py" = ["F401", "F403"]
+"caisen/patterns.py" = ["F401", "F403"]
+"caisen/pole_patterns.py" = ["F401", "F403"]
+"caisen/pure_neckline.py" = ["F401", "F403"]
+"caisen/support_spring.py" = ["F401", "F403"]
 
 [tool.pyright]
 pythonVersion = "3.9"
@@ -89,21 +97,10 @@ reportMissingImports = "warning"
 reportMissingModuleSource = "none"
 # Legacy files grandfathered until refactored by subsequent slices; all new modules are checked.
 ignore = [
-    "caisen/daily_incremental.py",
-    "caisen/daily_research.py",
-    "caisen/data_refresh.py",
     "caisen/decision.py",
-    "caisen/fixed_backtest.py",
-    "caisen/main_bottoms.py",
-    "caisen/market.py",
     "caisen/paired_replay.py",
-    "caisen/patterns.py",
-    "caisen/pole_patterns.py",
-    "caisen/pure_neckline.py",
     "caisen/research_config.py",
     "caisen/scan_summary.py",
-    "caisen/structure_boundary.py",
-    "caisen/support_spring.py",
     "tests/critical/test_accel_parity.py",
     "tests/critical/test_daily_incremental_guards.py",
     "tests/critical/test_scan_backtest_strategy_parity.py",
@@ -133,8 +130,6 @@ ignore = [
     "tests/test_render_e1_lifecycle_comparison.py",
     "tests/test_research_lifecycle_snapshot_collector.py",
     "tests/test_scan_process_workers.py",
-    "tests/test_scan_summary_storage.py",
-    "tests/test_store.py",
     "tests/test_strategy_experiments.py",
     "tests/test_structure_boundary.py",
     "tests/test_support_spring.py",

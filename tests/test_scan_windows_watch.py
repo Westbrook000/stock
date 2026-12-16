@@ -3,7 +3,7 @@ import pytest
 
 from caisen import api
 from caisen.decision import synthesize_decision
-from caisen.daily_incremental import DailyRecognitionSession, recognize_daily_history
+from caisen.pattern_engine.session import DailyRecognitionSession, recognize_daily_history
 from caisen.schemas import Pattern, Pivot
 
 
@@ -114,9 +114,8 @@ def test_watch_does_not_use_mismatched_or_incomplete_week():
         assert result["action"] == "WAIT"
 
 
-def test_scan_history_filters_watch_without_relabeling_wait(monkeypatch, tmp_path):
+def test_scan_history_filters_watch_without_relabeling_wait():
     from caisen.store import create_scan_run, save_scan_result, query_scan_results
-    monkeypatch.setenv("CAISEN_DB", str(tmp_path / "scans.sqlite"))
     create_scan_run("test", {}, total=2, rule_version="test", app_version="test")
     for index, action in enumerate(["WATCH","WAIT"]):
         save_scan_result("test", index, {"code":str(index), "kind":"stock", "patterns":[], "action":action})
@@ -147,22 +146,25 @@ def test_buy_priority_and_watch_uses_the_frozen_instance(monkeypatch):
         "CONSIDER_BUY", "WATCH", "WAIT"]
 
 
-def test_scan_and_detail_report_same_current_watch(monkeypatch):
-    from caisen.market import InstrumentFile, MarketDataResult
+def test_scan_and_detail_report_same_current_watch():
+    from caisen.market_data import InstrumentFile, MarketDataResult
     instrument = InstrumentFile("test", "stock", "fixture")
     day = pd.Timestamp("2025-01-03")
     bars = pd.DataFrame([{"date":day,"open":9.,"high":9.5,"low":8.5,"close":9.,"volume":100.}])
     result = MarketDataResult(instrument, bars=bars, quality_status="usable")
     weekly = MarketDataResult(instrument, bars=bars.iloc[:0], quality_status="insufficient")
-    monkeypatch.setattr(api, "load_daily_bars", lambda *a, **kw: result)
-    monkeypatch.setattr(api, "_market_data", lambda *a, **kw: result)
-    monkeypatch.setattr(api, "aggregate_weekly", lambda *a, **kw: weekly)
-    monkeypatch.setattr(api, "recognize_daily_history", lambda *a, **kw: {
-        "patterns":[forming()], "signals":[],
-        "latest_bar":{"date":"2025-01-03","index":0,"previous_atr":1.}})
-    scan, _ = api._analyze_scan_instrument(instrument, {"timeframes":["1d"]})
-    detail = api.analysis("test")["decision"]
-    assert scan["action"] == detail["action"] == "WATCH"
-    assert scan["watch"] == [{key: value for key, value in detail["watch"][0].items()
-                              if key in {"timeframe", "pattern_type", "observed_date", "boundary", "distance_atr"}}]
-    assert "strategy_events" not in scan
+    runtime = api.ApiRuntimeContext(
+        load_daily_bars=lambda *a, **kw: result,
+        market_data=lambda *a, **kw: result,
+        aggregate_weekly=lambda *a, **kw: weekly,
+        recognize_daily_history=lambda *a, **kw: {
+            "patterns":[forming()], "signals":[],
+            "latest_bar":{"date":"2025-01-03","index":0,"previous_atr":1.}},
+    )
+    with api.use_runtime(runtime):
+        scan, _ = api._analyze_scan_instrument(instrument, {"timeframes":["1d"]})
+        detail = api.analysis("test")["decision"]
+        assert scan["action"] == detail["action"] == "WATCH"
+        assert scan["watch"] == [{key: value for key, value in detail["watch"][0].items()
+                                  if key in {"timeframe", "pattern_type", "observed_date", "boundary", "distance_atr"}}]
+        assert "strategy_events" not in scan

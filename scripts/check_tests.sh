@@ -42,7 +42,11 @@ else
 fi
 
 # pytest uses a nonzero exit code for test, collection, and infrastructure failures.
-"$PYTHON_BIN" -m pytest "$@"
+if [ "${CAISEN_INCLUDE_SLOW:-0}" = "1" ]; then
+    "$PYTHON_BIN" -m pytest -n auto --dist loadgroup "$@"
+else
+    "$PYTHON_BIN" -m pytest -n auto --dist loadgroup -m "not slow" "$@"
+fi
 
 if [ -d frontend/node_modules ]; then
     npm --prefix frontend run typecheck

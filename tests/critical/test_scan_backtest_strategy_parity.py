@@ -4,9 +4,9 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from caisen import api, fixed_backtest, plans
-from caisen.daily_incremental import recognize_daily_history
-from caisen.market import InstrumentFile
+from caisen import api, backtest as fixed_backtest, plans
+from caisen.pattern_engine.session import recognize_daily_history
+from caisen.market_data import InstrumentFile
 from caisen.research_config import (
     MARKET_RECOGNITION_EXPERIMENT,
     UNIFIED_BULL_FLAG_EXPERIMENTS,
@@ -126,6 +126,7 @@ _KNOWN_TERMINAL_SIGNAL_REEMISSIONS = {
 }
 
 
+@pytest.mark.slow
 @pytest.mark.skipif(_LOCAL_DATA_ROOT is None, reason="local /data/stocks CSVs unavailable in clean CI checkout")
 @pytest.mark.parametrize("code", _TOP10_MULTI_SIGNAL_STOCKS)
 def test_local_multi_signal_stocks_match_backtest_and_scan_over_five_years(code):

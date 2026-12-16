@@ -382,9 +382,9 @@ def collect_cases(case_root, output_path, diagnostics_path=None):
     if diagnostics_path is not None and Path(diagnostics_path).resolve() == output_path.resolve():
         raise ValueError("compact case output and full diagnostics must use different paths")
     import pandas as pd
-    from caisen.daily_incremental import ENGINE_VERSION, recognize_daily_history
-    from caisen.daily_research import load_research_bars
-    from caisen.market import InstrumentFile, TICK_RULE_VERSION
+    from caisen.pattern_engine.session import ENGINE_VERSION, recognize_daily_history
+    from caisen.backtest import load_research_bars
+    from caisen.market_data import InstrumentFile, TICK_RULE_VERSION
     from caisen.research_config import RecognitionExperimentConfig, recognition_experiment
 
     case_root = Path(case_root).resolve()

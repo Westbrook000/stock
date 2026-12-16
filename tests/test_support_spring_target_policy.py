@@ -5,7 +5,7 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
-from caisen.fixed_backtest import simulate_fixed_trades
+from caisen.backtest import simulate_fixed_trades
 from caisen.plans import build_trade_plan
 
 
@@ -228,7 +228,7 @@ def test_support_spring_sleeve_does_not_crowd_out_main_patterns_and_vice_versa()
 
 
 def test_calculate_metrics_returns_none_annualized_when_ending_equity_non_positive():
-    from caisen.fixed_backtest import calculate_metrics
+    from caisen.backtest import calculate_metrics
 
     metrics = calculate_metrics(
         trades=[{"pnl": -110000.0, "entry_date": "2024-01-02", "exit_date": "2025-01-02", "exit_reason": "stop_loss"}],

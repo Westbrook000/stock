@@ -13,7 +13,7 @@ import pandas as pd
 import pytest
 
 from caisen import api
-from caisen.market import default_china_calendar
+from caisen.market_data import default_china_calendar
 from tests.test_triangle_top import _make_triangle_top_bars
 
 
@@ -127,14 +127,14 @@ def _wait_for_job(client: _AsgiClient, job_id: str, timeout: float = 5.0) -> dic
 
 
 @pytest.fixture
-def scan_env(tmp_path, monkeypatch):
-    """Isolated temp CSV root, SQLite DB, inline scan executor, and ASGI client."""
-    db_path = tmp_path / "caisen.sqlite3"
-    monkeypatch.setenv("CAISEN_DB", str(db_path))
-    monkeypatch.setattr(api, "ROOT", str(tmp_path))
-    monkeypatch.setattr(api, "_jobs", {})
-    monkeypatch.setattr(api, "_create_scan_executor", lambda max_workers: _InlineExecutor())
-    return tmp_path, _AsgiClient(api.app)
+def scan_env(tmp_path):
+    """Isolated temp CSV root, inline scan executor, and ASGI client."""
+    runtime = api.ApiRuntimeContext(
+        root=str(tmp_path),
+        executor_factory=lambda max_workers: _InlineExecutor(),
+    )
+    with api.use_runtime(runtime):
+        yield tmp_path, _AsgiClient(api.create_app(runtime))
 
 
 def _expand_weekly_bars_to_daily(weekly_bars: pd.DataFrame, start_monday: str = "2024-01-08") -> pd.DataFrame:

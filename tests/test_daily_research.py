@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pandas as pd
 
-from caisen.market import InstrumentFile
-from caisen.daily_research import create_universe, run_daily_research, _load_universe
-from caisen.fixed_backtest import calculate_metrics, simulate_fixed_trades
+from caisen.market_data import InstrumentFile
+from caisen.backtest import create_universe, run_daily_research, _load_universe
+from caisen.backtest import calculate_metrics, simulate_fixed_trades
 
 
 def test_universe_sampling_is_deterministic_sorted_and_without_replacement(tmp_path):
@@ -50,7 +50,7 @@ def test_production_universe_rejects_wrong_id_or_sample_counts(tmp_path):
 
 
 def test_recognition_stats_roll_up_pressure_window_cache_counters():
-    from caisen.daily_research import _sum_recognition_stats
+    from caisen.backtest import _sum_recognition_stats
 
     rows = [
         {"recognition_stats": {"pressure_window_builds": 4,
@@ -87,7 +87,7 @@ def test_runner_cuts_off_future_bars_and_writes_once_with_grouped_metrics(tmp_pa
                 "first_date": "2026-10-29", "last_date": "2026-11-02", "normalized_rows": len(frame),
                 "tick_size": 0.01, "tick_size_source": "default"}
 
-    incremental = types.ModuleType("caisen.daily_incremental")
+    incremental = types.ModuleType("caisen.pattern_engine.session")
     def generate(bars, code, kind, trade_start=None, progress_callback=None,
                  recognizer="v7", performance=None):
         assert bars["date"].max().strftime("%Y-%m-%d") == "2026-10-30"
@@ -110,14 +110,14 @@ def test_runner_cuts_off_future_bars_and_writes_once_with_grouped_metrics(tmp_pa
                  "pattern_tags": [{"pattern_id": "p1", "pattern_type": "w_bottom"},
                                   {"pattern_id": "p2", "pattern_type": "triangle_bottom"}]}]
     incremental.generate_daily_signals = generate
-    monkeypatch.setitem(sys.modules, "caisen.daily_incremental", incremental)
-    monkeypatch.setattr("caisen.daily_research.discover_instruments", lambda root: [
+    monkeypatch.setitem(sys.modules, "caisen.pattern_engine.session", incremental)
+    monkeypatch.setattr("caisen.backtest.discover_instruments", lambda root: [
         InstrumentFile("600001", "stock", str(tmp_path / "600001.csv")),
         InstrumentFile("510001", "etf", str(tmp_path / "510001.csv")),
     ])
-    monkeypatch.setattr("caisen.daily_research.load_research_bars", fake_load)
+    monkeypatch.setattr("caisen.backtest.load_research_bars", fake_load)
     writes = []
-    from caisen import daily_research
+    from caisen import backtest as daily_research
     atomic_write = daily_research._atomic_write
     def counted_write(path, content):
         writes.append(str(path))
@@ -168,17 +168,17 @@ def test_runner_cuts_off_future_bars_and_writes_once_with_grouped_metrics(tmp_pa
 def test_missing_and_failed_symbols_are_saved_and_counted_in_progress(tmp_path, monkeypatch):
     universe_path = tmp_path / "universe.json"
     universe_path.write_text(json.dumps({"id": "fixture", "stocks": ["600001", "600002"], "etfs": []}))
-    monkeypatch.setattr("caisen.daily_research.discover_instruments", lambda root: [
+    monkeypatch.setattr("caisen.backtest.discover_instruments", lambda root: [
         InstrumentFile("600001", "stock", str(tmp_path / "600001.csv")),
     ])
-    monkeypatch.setattr("caisen.daily_research.load_research_bars", lambda instrument, root: {
+    monkeypatch.setattr("caisen.backtest.load_research_bars", lambda instrument, root: {
         "bars": pd.DataFrame([("2026-01-01", 10, 10, 10, 10, 100)],
                               columns=["date", "open", "high", "low", "close", "volume"]),
         "source": "local_csv", "data_revision": "mtime_ns:broken,size:1", "first_date": "2026-01-01",
         "last_date": "2026-01-01", "normalized_rows": 1, "tick_size": 0.01, "tick_size_source": "default"})
-    incremental = types.ModuleType("caisen.daily_incremental")
+    incremental = types.ModuleType("caisen.pattern_engine.session")
     incremental.generate_daily_signals = lambda *args, **kwargs: (_ for _ in ()).throw(ValueError("recognizer failed"))
-    monkeypatch.setitem(sys.modules, "caisen.daily_incremental", incremental)
+    monkeypatch.setitem(sys.modules, "caisen.pattern_engine.session", incremental)
     snapshots = []
     payload = run_daily_research(universe_path, tmp_path / "run", workers=1,
                                  progress_callback=snapshots.append, root=tmp_path,
@@ -198,7 +198,7 @@ def test_missing_and_failed_symbols_are_saved_and_counted_in_progress(tmp_path, 
 
 
 def test_equity_delta_sweep_matches_forward_filled_account_curves():
-    from caisen.daily_research import _aggregate_equity_curve
+    from caisen.backtest import _aggregate_equity_curve
     events = {}
     _aggregate_equity_curve.add_account(events, 100000, [
         {"date": "2026-01-01", "equity": 100000, "invested_value": 0},
@@ -216,14 +216,14 @@ def test_equity_delta_sweep_matches_forward_filled_account_curves():
 
 
 def test_benchmark_worker_selection_uses_one_when_threads_do_not_pay_off():
-    from caisen.daily_research import _select_benchmark_workers
+    from caisen.backtest import _select_benchmark_workers
     assert _select_benchmark_workers(100, 104, 103) == 1
     assert _select_benchmark_workers(110, 100, 104) == 2
     assert _select_benchmark_workers(110, 105.1, 100) == 4
 
 
 def test_signal_cache_is_keyed_to_data_cutoff_quote_and_rules(tmp_path):
-    from caisen.daily_research import (_read_signal_cache, _signal_cache_identity,
+    from caisen.backtest import (_read_signal_cache, _signal_cache_identity,
                                        _write_signal_cache)
 
     instrument = InstrumentFile("600001", "stock", str(tmp_path / "600001.csv"))
@@ -259,7 +259,7 @@ def test_signal_cache_is_keyed_to_data_cutoff_quote_and_rules(tmp_path):
         frozenset({"bull_flag", "inverse_head_shoulders", "triangle_bottom", "w_bottom"}))
     assert _signal_cache_identity(instrument, provenance, "2026-10-30", None,
                                   "boundary_first", strict)[0] != key
-    from caisen import daily_research
+    from caisen import backtest as daily_research
     pure_execution_key, _ = _signal_cache_identity(instrument, provenance, "2026-10-30", None,
                                                    "boundary_first")
     monkeypatch = __import__("pytest").MonkeyPatch()
@@ -276,7 +276,7 @@ def test_signal_cache_is_keyed_to_data_cutoff_quote_and_rules(tmp_path):
 
 def test_prepare_account_reuses_valid_signal_cache(tmp_path, monkeypatch):
     import types
-    from caisen import daily_research
+    from caisen import backtest as daily_research
 
     instrument = InstrumentFile("600001", "stock", str(tmp_path / "600001.csv"))
     bars = pd.DataFrame([("2026-10-29", 10, 10, 10, 10, 100),
@@ -287,12 +287,12 @@ def test_prepare_account_reuses_valid_signal_cache(tmp_path, monkeypatch):
         "first_date": "2026-10-29", "last_date": "2026-10-30", "normalized_rows": 2,
         "tick_size": 0.01, "tick_size_source": "registry"})
     calls = []
-    incremental = types.ModuleType("caisen.daily_incremental")
+    incremental = types.ModuleType("caisen.pattern_engine.session")
     def generate(frame, code, kind, **kwargs):
         calls.append(code)
         return [{"signal_date": pd.Timestamp("2026-10-29"), "entry_date": "2026-10-30"}]
     incremental.generate_daily_signals = generate
-    monkeypatch.setitem(sys.modules, "caisen.daily_incremental", incremental)
+    monkeypatch.setitem(sys.modules, "caisen.pattern_engine.session", incremental)
 
     first = daily_research._prepare_account(instrument, tmp_path, "2026-10-30", None,
                                             recognizer="v7", signal_cache_dir=tmp_path / "cache")
@@ -308,7 +308,7 @@ def test_prepare_account_reuses_valid_signal_cache(tmp_path, monkeypatch):
 
 def test_prepare_account_can_require_cache_and_fails_before_recognition(tmp_path, monkeypatch):
     import types
-    from caisen import daily_research
+    from caisen import backtest as daily_research
 
     instrument = InstrumentFile("600001", "stock", str(tmp_path / "600001.csv"))
     bars = pd.DataFrame([("2026-10-30", 10, 10, 10, 10, 100)],
@@ -318,9 +318,9 @@ def test_prepare_account_can_require_cache_and_fails_before_recognition(tmp_path
         "first_date": "2026-10-30", "last_date": "2026-10-30", "normalized_rows": 1,
         "tick_size": 0.01, "tick_size_source": "registry"})
     calls = []
-    incremental = types.ModuleType("caisen.daily_incremental")
+    incremental = types.ModuleType("caisen.pattern_engine.session")
     incremental.generate_daily_signals = lambda *args, **kwargs: calls.append(True)
-    monkeypatch.setitem(sys.modules, "caisen.daily_incremental", incremental)
+    monkeypatch.setitem(sys.modules, "caisen.pattern_engine.session", incremental)
 
     try:
         daily_research._prepare_account(instrument, tmp_path, "2026-10-30", None,
@@ -334,7 +334,7 @@ def test_prepare_account_can_require_cache_and_fails_before_recognition(tmp_path
 
 
 def test_account_payload_stamps_experiment_on_account_and_signals_only_when_configured(tmp_path):
-    from caisen.daily_research import _account_from_prepared, _account_summary_row
+    from caisen.backtest import _account_from_prepared, _account_summary_row
     from caisen.research_config import RecognitionExperimentConfig
 
     config = RecognitionExperimentConfig("neckline_min3_v1", 3,
@@ -364,7 +364,7 @@ def test_account_payload_stamps_experiment_on_account_and_signals_only_when_conf
 
 
 def test_spawn_worker_selection_excludes_over_limit_and_unverified_process_trees():
-    from caisen.daily_research import _select_safe_worker_count
+    from caisen.backtest import _select_safe_worker_count
     cap = 12 * 1024 ** 3
     selected, fastest, eligible = _select_safe_worker_count(
         {"1": 130, "2": 120, "4": 110, "6": 100, "8": 95},
@@ -378,7 +378,7 @@ def test_spawn_worker_selection_excludes_over_limit_and_unverified_process_trees
 
 
 def test_current_benchmark_requires_every_expected_account_ledger_check():
-    from caisen.daily_research import _all_ledger_checks_pass
+    from caisen.backtest import _all_ledger_checks_pass
     assert not _all_ledger_checks_pass({"account_summaries": []}, 0)
     assert _all_ledger_checks_pass({"account_summaries": [{
         "status": "complete", "accounting_checks": {
@@ -391,7 +391,7 @@ def test_current_benchmark_requires_every_expected_account_ledger_check():
 
 
 def test_v8_benchmark_uses_36_frozen_ledgers_then_all_worker_counts(tmp_path, monkeypatch):
-    from caisen import daily_research
+    from caisen import backtest as daily_research
 
     stocks = ["%06d" % (100000 + index) for index in range(800)]
     etfs = ["%06d" % (500000 + index) for index in range(200)]
@@ -485,7 +485,7 @@ def test_v8_benchmark_uses_36_frozen_ledgers_then_all_worker_counts(tmp_path, mo
 
 
 def test_benchmark_progress_report_written_follows_readable_report(tmp_path):
-    from caisen.daily_research import _write_benchmark_progress
+    from caisen.backtest import _write_benchmark_progress
     report = tmp_path / "benchmark-result.json"
     report.write_text(json.dumps({"status": "complete"}), encoding="utf-8")
     progress_path = tmp_path / "progress.json"
@@ -499,7 +499,7 @@ def test_benchmark_progress_report_written_follows_readable_report(tmp_path):
 
 
 def test_benchmark_cohort_prefers_target_length_and_balances_stocks_with_etfs():
-    from caisen.daily_research import _select_benchmark_members
+    from caisen.backtest import _select_benchmark_members
 
     records = [
         {"kind": "stock", "code": "S-short-far", "history_band": "short", "sessions": 30},
@@ -522,7 +522,7 @@ def test_benchmark_cohort_prefers_target_length_and_balances_stocks_with_etfs():
 
 
 def test_benchmark_parity_signature_includes_account_trades_and_equity(tmp_path):
-    from caisen.daily_research import _result_signature
+    from caisen.backtest import _result_signature
     account_path = tmp_path / "account.json"
     account = {"code": "600001", "kind": "stock", "status": "complete",
                "signals": [{"signal_date": "2026-01-01"}],
@@ -544,7 +544,7 @@ def test_benchmark_parity_signature_includes_account_trades_and_equity(tmp_path)
 
 
 def test_account_ledger_signature_is_stable_across_report_row_order(tmp_path):
-    from caisen.daily_research import _account_ledger_signature
+    from caisen.backtest import _account_ledger_signature
     paths = []
     for kind, code in (("stock", "600001"), ("etf", "510001")):
         path = tmp_path / (code + ".json")
@@ -560,7 +560,7 @@ def test_account_ledger_signature_is_stable_across_report_row_order(tmp_path):
 
 
 def test_benchmark_normalizes_real_backtrader_refs_but_detects_fill_or_equity_changes(tmp_path):
-    from caisen.daily_research import _result_signature
+    from caisen.backtest import _result_signature
     bars = pd.DataFrame([
         ("2026-01-01", 10, 10, 10, 10, 1000),
         ("2026-01-02", 10, 10.1, 9.9, 10, 1000),
@@ -602,7 +602,7 @@ def test_benchmark_normalizes_real_backtrader_refs_but_detects_fill_or_equity_ch
 
 
 def test_benchmark_uses_one_frozen_mixed_history_cohort_for_all_worker_counts(tmp_path, monkeypatch):
-    from caisen import daily_research
+    from caisen import backtest as daily_research
     universe_path = tmp_path / "universe.json"
     stocks = ["00000%d" % index for index in range(6)] + ["1%05d" % index for index in range(794)]
     stocks.sort()
@@ -664,7 +664,7 @@ def test_benchmark_uses_one_frozen_mixed_history_cohort_for_all_worker_counts(tm
 
 
 def test_direct_research_loader_records_stat_revision_without_hashing_or_quality_gates(tmp_path):
-    from caisen.daily_research import load_research_bars
+    from caisen.backtest import load_research_bars
     path = tmp_path / "600001.csv"
     path.write_text("date,open,high,low,close,volume\n2026-01-01,10,11,9,10.5,0\n", encoding="utf-8")
     result = load_research_bars(InstrumentFile("600001", "stock", str(path)), root=tmp_path)
@@ -675,7 +675,7 @@ def test_direct_research_loader_records_stat_revision_without_hashing_or_quality
 
 
 def test_daily_research_propagates_loaded_revision_into_real_pattern_context():
-    from caisen.daily_research import _prepare_account
+    from caisen.backtest import _prepare_account
     from caisen.research_config import RecognitionExperimentConfig
 
     source = Path(__file__).parent / "fixtures" / "600108-structure-boundary-20241009.csv.gz"
@@ -706,7 +706,7 @@ def test_daily_research_propagates_loaded_revision_into_real_pattern_context():
 
 
 def test_workers_none_consumes_only_a_completed_parity_checked_recommendation(tmp_path, monkeypatch):
-    from caisen import daily_research
+    from caisen import backtest as daily_research
     assert daily_research.BENCHMARK_PATH.name == \
         "benchmark-execution-v7-current-rules-36-flag-history.json"
     path = tmp_path / "benchmark.json"
@@ -778,7 +778,7 @@ def test_workers_none_consumes_only_a_completed_parity_checked_recommendation(tm
     path.write_text(json.dumps(missing_signature))
     assert daily_research._resolve_workers(None) == (1, "default_ineligible_benchmark")
     corrupted_hash = json.loads(json.dumps(valid_certificate))
-    corrupted_hash["source_sha256_after"] = {"caisen/main_bottoms.py": "stale"}
+    corrupted_hash["source_sha256_after"] = {"caisen/pattern_engine/main_bottoms.py": "stale"}
     path.write_text(json.dumps(corrupted_hash))
     assert daily_research._resolve_workers(None) == (1, "default_ineligible_benchmark")
     assert daily_research.resolve_daily_research_config()["workers"] == 1
@@ -828,7 +828,7 @@ def test_workers_none_consumes_only_a_completed_parity_checked_recommendation(tm
 
 
 def test_signal_event_signature_tracks_instance_frozen_boundary_and_events(tmp_path):
-    from caisen.daily_research import _signal_event_signature_sha256
+    from caisen.backtest import _signal_event_signature_sha256
 
     account_path = tmp_path / "account.json"
     report = {"account_summaries": [{"kind": "stock", "code": "600001",
@@ -861,7 +861,7 @@ def test_signal_event_signature_tracks_instance_frozen_boundary_and_events(tmp_p
 
 
 def test_signal_event_signature_normalizes_only_ephemeral_broker_order_refs(tmp_path):
-    from caisen.daily_research import _signal_event_signature_sha256
+    from caisen.backtest import _signal_event_signature_sha256
 
     account_path = tmp_path / "account.json"
     report = {"account_summaries": [{"kind": "stock", "code": "600001",
@@ -891,7 +891,7 @@ def test_signal_event_signature_normalizes_only_ephemeral_broker_order_refs(tmp_
 
 
 def test_default_daily_config_uses_current_recognizer_and_exposes_effective_rules(tmp_path, monkeypatch):
-    from caisen import daily_research
+    from caisen import backtest as daily_research
     stale_path = tmp_path / "stale-benchmark.json"
     stale_path.write_text("{}")
     monkeypatch.setattr(daily_research, "BENCHMARK_PATH", stale_path)
@@ -916,7 +916,7 @@ def test_default_daily_config_uses_current_recognizer_and_exposes_effective_rule
 
 
 def test_spawn_pool_smoke_writes_one_independent_account(tmp_path):
-    from caisen.daily_research import run_daily_research
+    from caisen.backtest import run_daily_research
     import json
 
     market = tmp_path / "data" / "stocks"
@@ -940,7 +940,7 @@ def test_spawn_pool_smoke_writes_one_independent_account(tmp_path):
 
 
 def test_default_multiprocess_fallback_activates_on_missing_or_stale_benchmark_but_blocks_parity_failed(tmp_path, monkeypatch):
-    from caisen import daily_research
+    from caisen import backtest as daily_research
 
     assert daily_research.default_multiprocess_workers(cpu_count=12) == 8
     assert daily_research.default_multiprocess_workers(cpu_count=4) == 4
@@ -960,7 +960,7 @@ def test_default_multiprocess_fallback_activates_on_missing_or_stale_benchmark_b
     stale_path.write_text(json.dumps({
         "status": "complete",
         "parity_passed": True,
-        "source_sha256": {"caisen/main_bottoms.py": "stale"},
+        "source_sha256": {"caisen/pattern_engine/main_bottoms.py": "stale"},
     }), encoding="utf-8")
     monkeypatch.setattr(daily_research, "BENCHMARK_PATH", stale_path)
     assert daily_research._resolve_workers(None, fallback_workers="auto") == (

@@ -1,7 +1,7 @@
 import pandas as pd
 import pytest
 
-from caisen.fixed_backtest import simulate_fixed_trades
+from caisen.backtest import simulate_fixed_trades
 
 
 @pytest.mark.parametrize(
@@ -51,7 +51,7 @@ def test_frozen_dynamic_rail_uses_previous_atr_and_preserves_gap_priority(next_o
 
 
 def test_scan_and_replay_share_the_confirmed_rail_and_dynamic_exit_close():
-    from caisen.daily_incremental import recognize_daily_history
+    from caisen.pattern_engine.session import recognize_daily_history
     from caisen.plans import build_trade_plan
     from caisen.research_config import recognition_experiment, resolve_named_experiment
     from tests.flag_bars import _make_bull_flag_v2_bars
@@ -88,7 +88,7 @@ def test_scan_and_replay_share_the_confirmed_rail_and_dynamic_exit_close():
 
 
 def test_entry_day_target_touch_precedes_target_order_activation():
-    from caisen.daily_incremental import recognize_daily_history
+    from caisen.pattern_engine.session import recognize_daily_history
     from caisen.research_config import recognition_experiment, resolve_named_experiment
     from tests.flag_bars import _make_bull_flag_v2_bars
 
@@ -113,7 +113,7 @@ def test_entry_day_target_touch_precedes_target_order_activation():
     (11.8, 10.9, "stop_loss"),
 ])
 def test_live_intraday_orders_take_priority_over_dynamic_close(high, low, expected_exit):
-    from caisen.daily_incremental import recognize_daily_history
+    from caisen.pattern_engine.session import recognize_daily_history
     from caisen.research_config import recognition_experiment, resolve_named_experiment
     from tests.flag_bars import _make_bull_flag_v2_bars
 

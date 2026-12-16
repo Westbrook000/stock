@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 from pathlib import Path
 
-from caisen.main_bottoms import _neckline_decline_check, _neckline_formation_coverage
+from caisen.pattern_engine.main_bottoms import _neckline_decline_check, _neckline_formation_coverage
 from tests.local_inputs import require_local_input
 
 

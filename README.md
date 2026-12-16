@@ -64,13 +64,9 @@ uv run --no-sync python scripts/daily_refresh.py
 
 状态库默认通过 `CAISEN_DATABASE_URL` 连接本机 PostgreSQL（默认 `postgresql+psycopg://localhost:5432/caisen`）。行情目录为仓库的 `data/stocks`、`data/etfs`。分析结果继续保留数据版本标识。
 
-## 存储与历史数据迁移
+## 存储与部署规划
 
-- **从旧版 SQLite 迁移到 PostgreSQL**：若本地有存量 `state/caisen.sqlite3`，确认无任务写入并停止服务后，可执行幂等迁移脚本导入扫描任务、结果、生命周期事件、后台任务与回测报告：
-  ```sh
-  uv run --no-sync python scripts/migrate_sqlite_to_postgres.py
-  ```
-- **扫描摘要压缩（旧 SQLite 维护）**：如需先在 SQLite 上压缩旧库，可使用只读迁移脚本 `scripts/migrate_scan_summaries.py`。
+- **状态库**：默认通过 `CAISEN_DATABASE_URL` 连接本机 PostgreSQL 17（`postgresql+psycopg://localhost:5432/caisen`），由 Alembic 管理表结构。
 - **未来上线/容器化部署规划**：见 [docs/deployment-planning.md](docs/deployment-planning.md)。
 
 ## 验证

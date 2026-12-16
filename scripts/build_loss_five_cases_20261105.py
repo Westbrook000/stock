@@ -18,8 +18,8 @@ import pandas as pd
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from caisen.daily_research import load_research_bars  # noqa: E402
-from caisen.fixed_backtest import _wilder_atr_by_index  # noqa: E402
+from caisen.backtest import load_research_bars  # noqa: E402
+from caisen.backtest import _wilder_atr_by_index  # noqa: E402
 
 REPORT_ROOT = REPO / "reports" / "daily-research"
 BASELINE = REPORT_ROOT / "paired-composites-20261105-snapshot-v1" / "baseline"

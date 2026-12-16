@@ -4,7 +4,7 @@ from unittest.mock import patch
 import pandas as pd
 
 from caisen.indicators import atr
-from caisen.patterns import current_pattern_snapshot, detect_patterns
+from caisen.pattern_engine.patterns import current_pattern_snapshot, detect_patterns
 from caisen.pivots import detect_pivots
 from caisen.schemas import Pattern, Pivot
 from caisen import RULE_VERSION
@@ -154,7 +154,7 @@ class PatternTests(unittest.TestCase):
         self.assertEqual(same_event.state, "target_reached")
 
     def test_reclaim_pattern_stops_current_state_after_target_touch(self):
-        from caisen.patterns import _add_reclaim_event
+        from caisen.pattern_engine.patterns import _add_reclaim_event
 
         close = [10.2, 9.8, 9.4, 10.6, 11.0, 12.2]
         frame = pd.DataFrame({
@@ -174,7 +174,7 @@ class PatternTests(unittest.TestCase):
         self.assertEqual(next(item for item in found[0].evidence if item["code"] == "target_reached")["value"]["price"], 11.5)
 
     def test_spring_box_followthrough_is_terminal_after_upper_boundary_break(self):
-        from caisen.patterns import _add_reclaim_event
+        from caisen.pattern_engine.patterns import _add_reclaim_event
 
         close = [10.2, 9.8, 9.4, 10.6, 11.0, 12.2, 12.4]
         frame = pd.DataFrame({
@@ -196,7 +196,7 @@ class PatternTests(unittest.TestCase):
         self.assertEqual(evidence["followthrough_confirmed"]["level"], 12.0)
 
     def test_false_breakout_box_followthrough_is_terminal_after_lower_boundary_break(self):
-        from caisen.patterns import _add_reclaim_event
+        from caisen.pattern_engine.patterns import _add_reclaim_event
 
         close = [9.8, 10.2, 10.6, 9.7, 9.0, 7.8, 7.6]
         frame = pd.DataFrame({
@@ -218,7 +218,7 @@ class PatternTests(unittest.TestCase):
         self.assertEqual(evidence["followthrough_confirmed"]["level"], 8.0)
 
     def test_rejects_neckline_extrapolated_outside_the_pattern_price_range(self):
-        from caisen.patterns import _add, _line
+        from caisen.pattern_engine.patterns import _add, _line
 
         close = [14.0, 10.0, 15.0, 13.0, 14.5, 14.0]
         frame = pd.DataFrame({
@@ -239,7 +239,7 @@ class PatternTests(unittest.TestCase):
         self.assertEqual(found, [])
 
     def test_neckline_that_later_extrapolates_below_pattern_lows_ends_candidate(self):
-        from caisen.patterns import _add, _line
+        from caisen.pattern_engine.patterns import _add, _line
 
         close = [14.0, 10.0, 15.0, 9.0, 14.5] + [10.0] * 16
         frame = pd.DataFrame({
@@ -262,7 +262,7 @@ class PatternTests(unittest.TestCase):
         self.assertIn("neckline_projection_invalidation", evidence)
 
     def test_rejects_nonpositive_first_measured_target(self):
-        from caisen.patterns import _add, _line
+        from caisen.pattern_engine.patterns import _add, _line
 
         close = [10.0, 8.0, 12.0, 9.0, 11.0, 7.0]
         frame = pd.DataFrame({
@@ -283,7 +283,7 @@ class PatternTests(unittest.TestCase):
         self.assertEqual(found, [])
 
     def test_head_shoulders_is_rejected_when_first_measured_target_is_nonpositive(self):
-        from caisen.patterns import _add, _line
+        from caisen.pattern_engine.patterns import _add, _line
 
         close = [40.0] * 65
         frame = pd.DataFrame({
@@ -315,7 +315,7 @@ class PatternTests(unittest.TestCase):
         self.assertEqual(found, [])
 
     def test_unconfirmed_bullish_structure_is_invalidated_when_close_breaks_its_low(self):
-        from caisen.patterns import _add, _line
+        from caisen.pattern_engine.patterns import _add, _line
 
         close = [10.0, 8.0, 11.0, 8.5, 7.7]
         frame = pd.DataFrame({
@@ -388,7 +388,7 @@ class PatternTests(unittest.TestCase):
         self.assertEqual(pivots, [])
 
     def test_break_before_last_pivot_is_known_does_not_confirm_pattern(self):
-        from caisen.patterns import _add
+        from caisen.pattern_engine.patterns import _add
 
         close = [10.0, 10.5, 9.0, 10.0, 11.0, 12.0, 11.5, 10.0,
                  9.0, 13.0, 13.0, 13.0]
@@ -438,14 +438,14 @@ class PatternTests(unittest.TestCase):
         self.assertEqual(geometry["trough_gap_pct"], 2.55)
 
     def test_w_bottom_with_highly_unbalanced_legs_is_not_a_book_pattern_candidate(self):
-        from caisen.patterns import detect_patterns
+        from caisen.pattern_engine.patterns import detect_patterns
 
         frame = swing_frame([10, 8, 12, 8.5, 10], spacing=10)
         dates = pd.to_datetime(frame.date)
         pivots = [Pivot(5, str(dates.iloc[5].date()), 8.0, "low", 7, str(dates.iloc[7].date())),
                   Pivot(10, str(dates.iloc[10].date()), 12.0, "high", 12, str(dates.iloc[12].date())),
                   Pivot(35, str(dates.iloc[35].date()), 8.5, "low", 37, str(dates.iloc[37].date()))]
-        with patch("caisen.patterns.detect_pivots", return_value=pivots):
+        with patch("caisen.pattern_engine.patterns.detect_pivots", return_value=pivots):
             patterns = detect_patterns(frame, code="fixture", kind="stock", timeframe="1d")
         self.assertFalse(any(pattern.pattern_type == "w_bottom" for pattern in patterns))
 
@@ -455,34 +455,34 @@ class PatternTests(unittest.TestCase):
         pivots = [Pivot(5, str(dates.iloc[5].date()), 12.0, "high", 7, str(dates.iloc[7].date())),
                   Pivot(10, str(dates.iloc[10].date()), 7.0, "low", 12, str(dates.iloc[12].date())),
                   Pivot(35, str(dates.iloc[35].date()), 11.5, "high", 37, str(dates.iloc[37].date()))]
-        with patch("caisen.patterns.detect_pivots", return_value=pivots):
+        with patch("caisen.pattern_engine.patterns.detect_pivots", return_value=pivots):
             patterns = detect_patterns(frame, code="fixture", kind="stock", timeframe="1d")
         self.assertFalse(any(pattern.pattern_type == "m_top" for pattern in patterns))
 
     def test_m_top_recognizes_balanced_three_pivot_structure(self):
         frame, pivots = pivot_fixture([(5, "high", 12), (10, "low", 8), (15, "high", 11.8)])
-        with patch("caisen.patterns.detect_pivots", return_value=pivots):
+        with patch("caisen.pattern_engine.patterns.detect_pivots", return_value=pivots):
             patterns = detect_patterns(frame, code="fixture", kind="stock", timeframe="1d")
         self.assertTrue(any(pattern.pattern_type == "m_top" for pattern in patterns))
 
     def test_head_shoulders_recognizes_five_pivot_topology(self):
         frame, pivots = pivot_fixture([(5, "high", 10), (10, "low", 8.5), (15, "high", 13),
                                        (20, "low", 8.5), (25, "high", 10.2)])
-        with patch("caisen.patterns.detect_pivots", return_value=pivots):
+        with patch("caisen.pattern_engine.patterns.detect_pivots", return_value=pivots):
             patterns = detect_patterns(frame, code="fixture", kind="stock", timeframe="1d")
         self.assertTrue(any(pattern.pattern_type == "head_shoulders" for pattern in patterns))
 
     def test_head_shoulders_rejects_a_sequence_without_a_higher_head(self):
         frame, pivots = pivot_fixture([(5, "high", 10), (10, "low", 8.5), (15, "high", 10.1),
                                        (20, "low", 8.5), (25, "high", 10.2)])
-        with patch("caisen.patterns.detect_pivots", return_value=pivots):
+        with patch("caisen.pattern_engine.patterns.detect_pivots", return_value=pivots):
             patterns = detect_patterns(frame, code="fixture", kind="stock", timeframe="1d")
         self.assertFalse(any(pattern.pattern_type == "head_shoulders" for pattern in patterns))
 
     def test_inverse_head_shoulders_recognizes_five_pivot_topology(self):
         frame, pivots = pivot_fixture([(5, "low", 8), (10, "high", 10.5), (15, "low", 6),
                                        (20, "high", 10.5), (25, "low", 8.1)])
-        with patch("caisen.patterns.detect_pivots", return_value=pivots):
+        with patch("caisen.pattern_engine.patterns.detect_pivots", return_value=pivots):
             patterns = detect_patterns(frame, code="fixture", kind="stock", timeframe="1d")
         self.assertTrue(any(pattern.pattern_type == "inverse_head_shoulders" for pattern in patterns))
 
@@ -491,9 +491,9 @@ class PatternTests(unittest.TestCase):
                                                      (20, "high", 11.5), (25, "low", 10)])
         top_frame, top_pivots = pivot_fixture([(5, "high", 12), (10, "low", 8), (15, "high", 11),
                                                (20, "low", 8.5), (25, "high", 10)])
-        with patch("caisen.patterns.detect_pivots", return_value=bottom_pivots):
+        with patch("caisen.pattern_engine.patterns.detect_pivots", return_value=bottom_pivots):
             bottom = detect_patterns(bottom_frame, code="fixture", kind="stock", timeframe="1d")
-        with patch("caisen.patterns.detect_pivots", return_value=top_pivots):
+        with patch("caisen.pattern_engine.patterns.detect_pivots", return_value=top_pivots):
             top = detect_patterns(top_frame, code="fixture", kind="stock", timeframe="1d")
         self.assertTrue(any(pattern.pattern_type == "triangle_bottom" for pattern in bottom))
         self.assertTrue(any(pattern.pattern_type == "triangle_top" for pattern in top))
@@ -501,14 +501,14 @@ class PatternTests(unittest.TestCase):
     def test_triangle_bottom_rejects_nonconverging_boundary_lines(self):
         frame, pivots = pivot_fixture([(5, "low", 9), (10, "high", 12), (15, "low", 8.5),
                                        (20, "high", 11), (25, "low", 8)])
-        with patch("caisen.patterns.detect_pivots", return_value=pivots):
+        with patch("caisen.pattern_engine.patterns.detect_pivots", return_value=pivots):
             patterns = detect_patterns(frame, code="fixture", kind="stock", timeframe="1d")
         self.assertFalse(any(pattern.pattern_type == "triangle_bottom" for pattern in patterns))
 
     def test_triangle_top_rejects_nonconverging_boundary_lines(self):
         frame, pivots = pivot_fixture([(5, "high", 12), (10, "low", 8), (15, "high", 11),
                                        (20, "low", 8.5), (25, "high", 13)])
-        with patch("caisen.patterns.detect_pivots", return_value=pivots):
+        with patch("caisen.pattern_engine.patterns.detect_pivots", return_value=pivots):
             patterns = detect_patterns(frame, code="fixture", kind="stock", timeframe="1d")
         self.assertFalse(any(pattern.pattern_type == "triangle_top" for pattern in patterns))
 
@@ -516,17 +516,17 @@ class PatternTests(unittest.TestCase):
         spec = [(5, "high", 10), (10, "low", 8.5), (15, "high", 13),
                 (20, "low", 8.5), (25, "high", 10.2)]
         frame, pivots = pivot_fixture(spec, {26: 7.5, 27: 9.0})
-        with patch("caisen.patterns.detect_pivots", return_value=pivots):
+        with patch("caisen.pattern_engine.patterns.detect_pivots", return_value=pivots):
             patterns = detect_patterns(frame, code="fixture", kind="stock", timeframe="1d")
         self.assertFalse(any(pattern.pattern_type == "false_breakout_head_shoulders" for pattern in patterns))
 
         no_reclaim_frame, no_reclaim_pivots = pivot_fixture(spec)
-        with patch("caisen.patterns.detect_pivots", return_value=no_reclaim_pivots):
+        with patch("caisen.pattern_engine.patterns.detect_pivots", return_value=no_reclaim_pivots):
             no_reclaim = detect_patterns(no_reclaim_frame, code="fixture", kind="stock", timeframe="1d")
         self.assertFalse(any(pattern.pattern_type == "false_breakout_head_shoulders" for pattern in no_reclaim))
 
     def test_converging_triangle_balance_gate_checks_every_touch_interval(self):
-        from caisen.patterns import _duration_balance_ratio, _passes_duration_balance
+        from caisen.pattern_engine.patterns import _duration_balance_ratio, _passes_duration_balance
 
         dates = pd.bdate_range("2026-01-01", periods=70)
         pivots = [Pivot(index, str(dates[index].date()), price, kind, index + 2,
@@ -587,7 +587,7 @@ class PatternTests(unittest.TestCase):
     def test_open_week_never_contributes_a_confirmed_weekly_pattern(self):
         frame = swing_frame([12, 8, 11, 8.2, 12.5], spacing=5)
         frame["date"] = pd.date_range("2020-01-06", periods=len(frame), freq="B")
-        from caisen.market import aggregate_weekly
+        from caisen.market_data import aggregate_weekly
         weekly = aggregate_weekly(frame)
         patterns = detect_patterns(weekly, code="000001", kind="stock", timeframe="1w") if len(weekly) >= 20 else []
         self.assertTrue(all(p.confirmed_at < len(weekly) for p in patterns))
@@ -631,8 +631,8 @@ class PatternTests(unittest.TestCase):
         ]
         pivots = [Pivot(index, str(frame.date.iloc[index].date()), float(price), kind, index,
                         str(frame.date.iloc[index].date())) for index, kind, price in points + later]
-        from caisen.patterns import _detect_flags
-        with patch("caisen.patterns.detect_pivots", lambda *args, **kwargs: pivots):
+        from caisen.pattern_engine.patterns import _detect_flags
+        with patch("caisen.pattern_engine.patterns.detect_pivots", lambda *args, **kwargs: pivots):
             flags = [pattern for pattern in _detect_flags(frame, "fixture", "stock", "1d")
                      if pattern.pattern_type == "bear_flag"]
 
@@ -640,7 +640,7 @@ class PatternTests(unittest.TestCase):
         self.assertEqual(flags[0].key_points["pivot_1_index"], 5)
 
     def test_flag_detector_recognizes_valid_bull_and_bear_continuations(self):
-        from caisen.patterns import _detect_flags
+        from caisen.pattern_engine.patterns import _detect_flags
 
         bull_frame, bull_pivots = flag_fixture(
             [(5, "low", 10), (15, "high", 20), (25, "low", 18),
@@ -648,7 +648,7 @@ class PatternTests(unittest.TestCase):
         bear_frame, bear_pivots = flag_fixture(
             [(5, "high", 20), (15, "low", 10), (25, "high", 12),
              (35, "low", 11), (45, "high", 15)], base=12.5, terminal_close=9.5)
-        with patch("caisen.patterns.detect_pivots", side_effect=[bull_pivots, bear_pivots]):
+        with patch("caisen.pattern_engine.patterns.detect_pivots", side_effect=[bull_pivots, bear_pivots]):
             bull = _detect_flags(bull_frame, "fixture", "stock", "1d")
             bear = _detect_flags(bear_frame, "fixture", "stock", "1d")
 
@@ -656,12 +656,12 @@ class PatternTests(unittest.TestCase):
         self.assertTrue(any(pattern.pattern_type == "bear_flag" for pattern in bear))
 
     def test_flag_detector_rejects_overdeep_countertrend_correction(self):
-        from caisen.patterns import _detect_flags
+        from caisen.pattern_engine.patterns import _detect_flags
 
         frame, pivots = flag_fixture(
             [(5, "low", 10), (15, "high", 20), (25, "low", 18),
              (35, "high", 19), (45, "low", 14)], base=16.5, terminal_close=20.5)
-        with patch("caisen.patterns.detect_pivots", return_value=pivots):
+        with patch("caisen.pattern_engine.patterns.detect_pivots", return_value=pivots):
             patterns = _detect_flags(frame, "fixture", "stock", "1d")
 
         self.assertFalse(any(pattern.pattern_type == "bull_flag" for pattern in patterns))
@@ -684,7 +684,7 @@ class PatternTests(unittest.TestCase):
         pivots = [Pivot(0, "2026-01-01", 8.0, "low", 0, "2026-01-01"),
                   Pivot(1, "2026-01-02", 10.0, "high", 1, "2026-01-02"),
                   Pivot(2, "2026-01-05", 8.2, "low", 2, "2026-01-05")]
-        with patch("caisen.patterns.detect_pivots", lambda *args, **kwargs: pivots):
+        with patch("caisen.pattern_engine.patterns.detect_pivots", lambda *args, **kwargs: pivots):
             patterns = detect_patterns(frame, code="fixture", kind="stock", timeframe="1d")
 
         self.assertFalse(any(pattern.pattern_type == "spring" for pattern in patterns))
@@ -700,7 +700,7 @@ class PatternTests(unittest.TestCase):
         pivots = [Pivot(0, "2026-01-01", 10.0, "high", 0, "2026-01-01"),
                   Pivot(1, "2026-01-02", 8.0, "low", 1, "2026-01-02"),
                   Pivot(2, "2026-01-05", 10.2, "high", 2, "2026-01-05")]
-        with patch("caisen.patterns.detect_pivots", lambda *args, **kwargs: pivots):
+        with patch("caisen.pattern_engine.patterns.detect_pivots", lambda *args, **kwargs: pivots):
             patterns = detect_patterns(frame, code="fixture", kind="stock", timeframe="1d")
 
         self.assertFalse(any(pattern.pattern_type == "false_breakout" for pattern in patterns))
@@ -719,7 +719,7 @@ class PatternTests(unittest.TestCase):
                       ("low", 8.0), ("high", 10.0), ("low", 7.0),
                       ("high", 9.5), ("low", 8.1),
                   ])]
-        with patch("caisen.patterns.detect_pivots", lambda *args, **kwargs: pivots):
+        with patch("caisen.pattern_engine.patterns.detect_pivots", lambda *args, **kwargs: pivots):
             patterns = detect_patterns(frame, code="fixture", kind="stock", timeframe="1d")
 
         self.assertFalse(any(pattern.pattern_type == "w_bottom_spring" for pattern in patterns))
@@ -737,7 +737,7 @@ class PatternTests(unittest.TestCase):
                       (8, "low", 8.1), (16, "high", 10.1)]
         pivots = [Pivot(i, str(frame.date.iloc[i].date()), price, kind, i,
                         str(frame.date.iloc[i].date())) for i, kind, price in pivot_spec]
-        with patch("caisen.patterns.detect_pivots", lambda *args, **kwargs: pivots):
+        with patch("caisen.pattern_engine.patterns.detect_pivots", lambda *args, **kwargs: pivots):
             patterns = detect_patterns(frame, code="fixture", kind="stock", timeframe="1d")
 
         spring = [pattern for pattern in patterns if pattern.pattern_type == "spring"]
@@ -761,7 +761,7 @@ class PatternTests(unittest.TestCase):
                       (14, "low", 8.1), (18, "high", 10.1)]
         pivots = [Pivot(i, str(frame.date.iloc[i].date()), price, kind, i,
                         str(frame.date.iloc[i].date())) for i, kind, price in pivot_spec]
-        with patch("caisen.patterns.detect_pivots", lambda *args, **kwargs: pivots):
+        with patch("caisen.pattern_engine.patterns.detect_pivots", lambda *args, **kwargs: pivots):
             patterns = detect_patterns(frame, code="fixture", kind="stock", timeframe="1d")
 
         composite = [pattern for pattern in patterns if pattern.pattern_type == "w_bottom_spring"]
@@ -780,7 +780,7 @@ class PatternTests(unittest.TestCase):
                       (8, "high", 5.08), (16, "low", 4.57)]
         pivots = [Pivot(i, str(frame.date.iloc[i].date()), price, kind, i,
                         str(frame.date.iloc[i].date())) for i, kind, price in pivot_spec]
-        with patch("caisen.patterns.detect_pivots", lambda *args, **kwargs: pivots):
+        with patch("caisen.pattern_engine.patterns.detect_pivots", lambda *args, **kwargs: pivots):
             patterns = detect_patterns(frame, code="fixture", kind="stock", timeframe="1d")
 
         false_breakouts = [pattern for pattern in patterns if pattern.pattern_type == "false_breakout"]

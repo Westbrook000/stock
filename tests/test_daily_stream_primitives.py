@@ -1,14 +1,14 @@
 import numpy as np
 import pandas as pd
 import pytest
-from caisen.daily_incremental import DailyRecognitionSession
+from caisen.pattern_engine.session import DailyRecognitionSession
 from caisen.indicators import atr
-from caisen.main_bottoms import _date_text
+from caisen.pattern_engine.main_bottoms import _date_text
 from caisen.schemas import Pattern, Pivot
 
 
 def test_pressure_candidates_wait_for_two_atr_reversal_in_batch_and_stream():
-    from caisen.main_bottoms import _detect_neckline_test_pivots
+    from caisen.pattern_engine.main_bottoms import _detect_neckline_test_pivots
 
     bars = pd.DataFrame({
         "date": pd.date_range("2024-01-02", periods=4),
@@ -70,7 +70,7 @@ def test_incremental_date_strings_stay_aligned_and_match_timestamp_rendering():
 
 
 def test_pattern_evaluations_share_precomputed_neckline_context(monkeypatch):
-    import caisen.daily_incremental as incremental
+    import caisen.pattern_engine.session as incremental
     from caisen.schemas import Pivot
 
     dates = pd.to_datetime(['2024-01-02', '2024-03-01', '2024-06-03', '2024-08-01'])
@@ -113,7 +113,7 @@ def test_pattern_evaluations_share_precomputed_neckline_context(monkeypatch):
 
 
 def test_invalid_inverse_head_shoulders_is_rejected_before_neckline_search(monkeypatch):
-    import caisen.main_bottoms as main_bottoms
+    import caisen.pattern_engine.main_bottoms as main_bottoms
 
     dates = pd.bdate_range("2024-01-02", periods=20)
     bars = pd.DataFrame({"date": dates, "open": 10.0, "high": 10.2,
@@ -140,7 +140,7 @@ def test_invalid_inverse_head_shoulders_is_rejected_before_neckline_search(monke
 
 
 def test_identical_confirmed_structure_evaluates_only_at_coarsest_scale(monkeypatch):
-    import caisen.daily_incremental as incremental
+    import caisen.pattern_engine.session as incremental
     from caisen.schemas import Pivot
 
     dates = pd.date_range('2024-01-02', '2024-08-01', periods=23)
@@ -176,7 +176,7 @@ def test_identical_confirmed_structure_evaluates_only_at_coarsest_scale(monkeypa
 
 
 def test_main_bottom_candidate_waits_six_months_before_first_full_evaluation(monkeypatch):
-    import caisen.daily_incremental as incremental
+    import caisen.pattern_engine.session as incremental
 
     session = DailyRecognitionSession('MATURITY', 'stock')
     sequence = [Pivot(index, day, price, kind, known, known_day, '3ATR|8%')
@@ -205,7 +205,7 @@ def test_main_bottom_candidate_waits_six_months_before_first_full_evaluation(mon
 
 
 def test_neckline_low_range_index_matches_numpy_minimum_for_all_intervals():
-    from caisen.main_bottoms import _build_range_minimum_index, _range_minimum
+    from caisen.pattern_engine.main_bottoms import _build_range_minimum_index, _range_minimum
 
     values = np.random.default_rng(123).uniform(0.1, 10.0, size=137)
     index = _build_range_minimum_index(values)
@@ -215,7 +215,7 @@ def test_neckline_low_range_index_matches_numpy_minimum_for_all_intervals():
 
 
 def test_touch_gap_minimum_cache_reuses_identical_intervals(monkeypatch):
-    import caisen.main_bottoms as main_bottoms
+    import caisen.pattern_engine.main_bottoms as main_bottoms
 
     calls = []
     original = main_bottoms._touch_gap_minimum
@@ -237,7 +237,7 @@ def test_touch_gap_minimum_cache_reuses_identical_intervals(monkeypatch):
 
 
 def test_boundary_pool_reuses_only_unchanged_confirmed_evidence(monkeypatch):
-    from caisen import main_bottoms as engine
+    from caisen.pattern_engine import main_bottoms as engine
     from caisen.schemas import Pivot
     dates=pd.DatetimeIndex(pd.bdate_range('2023-01-02',periods=42))
     frame=pd.DataFrame(dict(date=dates,high=2.8,low=1.5,close=2.0))
@@ -269,7 +269,7 @@ def test_boundary_pool_reuses_only_unchanged_confirmed_evidence(monkeypatch):
 
 
 def test_incremental_boundary_pairs_match_uncached_prefix_search():
-    from caisen import main_bottoms as engine
+    from caisen.pattern_engine import main_bottoms as engine
     from caisen.schemas import Pivot
     dates=pd.DatetimeIndex(pd.bdate_range('2023-01-02',periods=78))
     source=pd.DataFrame(dict(date=dates,high=2.8,low=1.5,close=2.0))
@@ -325,7 +325,7 @@ def test_incremental_boundary_pairs_match_uncached_prefix_search():
 )
 def test_pressure_touch_outside_pattern_search_domain_does_not_rebuild(
         family, sequence_indices, irrelevant_index, monkeypatch):
-    import caisen.daily_incremental as incremental
+    import caisen.pattern_engine.session as incremental
 
     dates = pd.bdate_range("2017-01-02", periods=1600)
     session = DailyRecognitionSession("CACHE", "stock")

@@ -2,7 +2,7 @@
 
 import pandas as pd
 
-from caisen.daily_incremental import DailyRecognitionSession
+from caisen.pattern_engine.session import DailyRecognitionSession
 from caisen.schemas import Pattern, Pivot
 
 
@@ -151,7 +151,7 @@ def test_mature_confirmation_consumes_equivalent_line_across_candidate_ids(monke
 
 
 def test_new_bottom_candidate_caches_its_calendar_maturity_date(monkeypatch):
-    import caisen.daily_incremental as incremental
+    import caisen.pattern_engine.session as incremental
 
     session = DailyRecognitionSession("000001", "stock")
     session.bars = [_bar("2024-01-31"), _bar("2024-02-02")]
@@ -232,7 +232,7 @@ def test_bull_flag_does_not_emit_from_pivots_not_yet_right_confirmed(monkeypatch
 
 
 def test_same_day_independent_main_patterns_are_merged_into_one_signal(monkeypatch):
-    import caisen.daily_incremental as incremental
+    import caisen.pattern_engine.session as incremental
 
     session = DailyRecognitionSession("000001", "stock")
     _quiet_pivot_updates(session, monkeypatch)

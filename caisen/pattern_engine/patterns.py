@@ -264,7 +264,7 @@ def detect_patterns(bars: pd.DataFrame, code="", kind="stock", timeframe="1d", _
     if len(frame) < 8:
         return []
     frame.attrs.get("provenance", {})
-    pivots = resolve_legacy_hook("caisen.patterns", "detect_pivots", detect_pivots)(frame, radius=2, atr_multiple=_atr_multiple)
+    pivots = resolve_legacy_hook("caisen.pattern_engine.patterns", "detect_pivots", detect_pivots)(frame, radius=2, atr_multiple=_atr_multiple)
     if "segment_id" in frame:
         pivots = [p for p in pivots if int(frame.segment_id.iloc[p.index]) == int(frame.segment_id.iloc[p.confirmed_at])]
     if not pivots:
@@ -676,7 +676,7 @@ def _detect_flags(frame, code, kind, tf):
         return []
     out = []
     tail = len(frame) - 1
-    pivots = resolve_legacy_hook("caisen.patterns", "detect_pivots", detect_pivots)(frame, radius=2, atr_multiple=1.5)
+    pivots = resolve_legacy_hook("caisen.pattern_engine.patterns", "detect_pivots", detect_pivots)(frame, radius=2, atr_multiple=1.5)
     if "segment_id" in frame:
         pivots = [p for p in pivots if int(frame.segment_id.iloc[p.index]) == int(frame.segment_id.iloc[p.confirmed_at])]
     # Search the full configured history window. Restricting this to the last

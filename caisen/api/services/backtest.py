@@ -1,38 +1,37 @@
 """Daily backtest orchestration, recovery, and retired fixed-backtest read services."""
-# pyright: reportUnusedFunction=false, reportPrivateUsage=false
+# pyright: reportUnusedFunction=false, reportPrivateUsage=false, reportUnknownVariableType=false, reportMissingTypeStubs=false
 
 from __future__ import annotations
 
 import re
 import sys
-import threading
 import uuid
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, cast
+from typing import Any, Dict, Iterable, List, Optional, Tuple, cast
 
 from fastapi import HTTPException
 from fastapi.responses import FileResponse, HTMLResponse
 
-from ._legacy import (
-    SNAPSHOT_DATE,
-    SNAPSHOT_ID,
-    UNIFIED_BULL_FLAG_EXPERIMENTS,
-    beijing_now_str,
-    default_snapshot_root,
-    get_resolve_daily_research_config,
-    get_run_daily_research,
-    list_jobs,
-    resolve_named_experiment,
+from caisen.market_data.snapshot import (  # pyright: ignore[reportUnknownVariableType]
+    SNAPSHOT_DATE as _RAW_SNAPSHOT_DATE,
+    SNAPSHOT_ID as _RAW_SNAPSHOT_ID,
 )
+from caisen.research_config import (  # pyright: ignore[reportUnknownVariableType]
+    UNIFIED_BULL_FLAG_EXPERIMENTS as _RAW_UNIFIED_BULL_FLAG_EXPERIMENTS,
+)
+from caisen.storage import beijing_now_str
+from caisen.store import list_jobs as _raw_list_jobs  # pyright: ignore[reportUnknownVariableType]
+
+from ..runtime import get_runtime
 from .recognition import _resolve_recognition_config
-from .state import (
-    PROJECT_ROOT,
-    _daily_backtest_jobs,
-    _fixed_backtest_jobs,
-    _load_job_payload,
-    _persist_job,
-    api_facade,
+from .state import _load_job_payload, _persist_job
+
+SNAPSHOT_DATE: str = cast(str, _RAW_SNAPSHOT_DATE)
+SNAPSHOT_ID: str = cast(str, _RAW_SNAPSHOT_ID)
+UNIFIED_BULL_FLAG_EXPERIMENTS: Tuple[str, ...] = tuple(
+    cast(Iterable[str], _RAW_UNIFIED_BULL_FLAG_EXPERIMENTS)
 )
+list_jobs = cast(Any, _raw_list_jobs)
 
 
 def _find_fixed_backtest_artifacts(output_dir: Optional[str]) -> Optional[Dict[str, str]]:
@@ -53,9 +52,8 @@ def _find_fixed_backtest_artifacts(output_dir: Optional[str]) -> Optional[Dict[s
 
 
 def _recover_fixed_backtests() -> None:
-    facade = api_facade()
-    fixed_jobs = cast(Dict[str, Dict[str, Any]], getattr(facade, "_fixed_backtest_jobs", _fixed_backtest_jobs))
-    persist_fn = cast(Callable[[str, Dict[str, Any]], None], getattr(facade, "_persist_job", _persist_job))
+    runtime = get_runtime()
+    fixed_jobs = runtime.fixed_backtest_jobs
     rows, _ = list_jobs(job_type="fixed_backtest", statuses=("queued", "running"), limit=1000, offset=0)
     for row in rows:
         job = dict(cast(Dict[str, Any], row["payload"]))
@@ -68,24 +66,19 @@ def _recover_fixed_backtests() -> None:
             job["output"] = paths
         job_id = str(row["job_id"])
         fixed_jobs[job_id] = job
-        persist_fn(job_id, job)
+        _persist_job(job_id, job)
 
 
 def _daily_backtest_worker(job_id: str, params: Dict[str, Any]) -> None:
-    facade = api_facade()
-    daily_jobs = cast(Dict[str, Dict[str, Any]], getattr(facade, "_daily_backtest_jobs", _daily_backtest_jobs))
-    persist_fn = cast(Callable[[str, Dict[str, Any]], None], getattr(facade, "_persist_job", _persist_job))
-    project_root = cast(Path, getattr(facade, "PROJECT_ROOT", PROJECT_ROOT))
-    resolve_exp_fn = cast(
-        Callable[[Optional[str]], Any],
-        getattr(facade, "resolve_named_experiment", resolve_named_experiment),
-    )
+    runtime = get_runtime()
+    daily_jobs = runtime.daily_backtest_jobs
+    project_root = runtime.project_root
 
     job = daily_jobs[job_id]
     try:
-        run_daily_research = get_run_daily_research()
+        run_daily_research = runtime.run_daily_research
         job.update(status="running", progress=0)
-        persist_fn(job_id, job)
+        _persist_job(job_id, job)
         output_dir = Path(str(params["output_dir"]))
 
         def on_progress(snapshot: Dict[str, Any]) -> None:
@@ -110,7 +103,7 @@ def _daily_backtest_worker(job_id: str, params: Dict[str, Any]) -> None:
                 active_symbols=active,
                 elapsed_seconds=snapshot.get("elapsed_seconds"),
             )
-            persist_fn(job_id, job)
+            _persist_job(job_id, job)
 
         result = run_daily_research(
             universe_path=project_root / "research" / "universes" / "daily_800_stock_200_etf_v1.json",
@@ -122,7 +115,9 @@ def _daily_backtest_worker(job_id: str, params: Dict[str, Any]) -> None:
             recognizer=params["recognizer"],
             execution_mode=params["execution_mode"],
             signal_cache_dir=project_root / "state" / "signal_cache",
-            recognition_config=resolve_exp_fn(cast(Optional[str], params["recognition_experiment"])),
+            recognition_config=runtime.resolve_named_experiment(
+                cast(Optional[str], params["recognition_experiment"])
+            ),
             worker_source_override=params["worker_source"],
             snapshot_root=params["snapshot_root"],
         )
@@ -170,7 +165,7 @@ def _daily_backtest_worker(job_id: str, params: Dict[str, Any]) -> None:
             effective_parameters=result.get("parameters"),
             account_files=result.get("account_files", []),
         )
-        persist_fn(job_id, job)
+        _persist_job(job_id, job)
     except Exception as error:
         job.update(
             status="failed",
@@ -179,13 +174,12 @@ def _daily_backtest_worker(job_id: str, params: Dict[str, Any]) -> None:
             current={},
             active_symbols=[],
         )
-        persist_fn(job_id, job)
+        _persist_job(job_id, job)
 
 
 def _recover_daily_backtests() -> None:
-    facade = api_facade()
-    daily_jobs = cast(Dict[str, Dict[str, Any]], getattr(facade, "_daily_backtest_jobs", _daily_backtest_jobs))
-    persist_fn = cast(Callable[[str, Dict[str, Any]], None], getattr(facade, "_persist_job", _persist_job))
+    runtime = get_runtime()
+    daily_jobs = runtime.daily_backtest_jobs
     rows, _ = list_jobs(job_type="daily_backtest", statuses=("queued", "running"), limit=1000, offset=0)
     for row in rows:
         job = dict(cast(Dict[str, Any], row["payload"]))
@@ -195,20 +189,16 @@ def _recover_daily_backtests() -> None:
         )
         job_id = str(row["job_id"])
         daily_jobs[job_id] = job
-        persist_fn(job_id, job)
+        _persist_job(job_id, job)
 
 
 def _daily_job_or_404(job_id: str) -> Dict[str, Any]:
-    facade = api_facade()
-    daily_jobs = cast(Dict[str, Dict[str, Any]], getattr(facade, "_daily_backtest_jobs", _daily_backtest_jobs))
-    load_fn = cast(
-        Callable[[str], Optional[Dict[str, Any]]],
-        getattr(facade, "_load_job_payload", _load_job_payload),
-    )
+    runtime = get_runtime()
+    daily_jobs = runtime.daily_backtest_jobs
     job = daily_jobs.get(job_id)
     if job is None:
         try:
-            job = load_fn(job_id)
+            job = _load_job_payload(job_id)
         except (TypeError, ValueError):
             job = None
         if not isinstance(job, dict) or job.get("job_type") != "daily_backtest":
@@ -221,17 +211,10 @@ def _daily_job_or_404(job_id: str) -> Dict[str, Any]:
 
 
 def start_daily_backtest_service(params: Dict[str, Any]) -> Dict[str, Any]:
-    facade = api_facade()
-    project_root = cast(Path, getattr(facade, "PROJECT_ROOT", PROJECT_ROOT))
-    daily_jobs = cast(Dict[str, Dict[str, Any]], getattr(facade, "_daily_backtest_jobs", _daily_backtest_jobs))
-    persist_fn = cast(Callable[[str, Dict[str, Any]], None], getattr(facade, "_persist_job", _persist_job))
-    resolve_cfg_fn = cast(
-        Callable[[Optional[str]], Any],
-        getattr(facade, "_resolve_recognition_config", _resolve_recognition_config),
-    )
-    snapshot_root_fn = cast(Callable[[], Path], getattr(facade, "default_snapshot_root", default_snapshot_root))
-    threading_mod = getattr(facade, "threading", threading)
-    worker_fn = getattr(facade, "_daily_backtest_worker", _daily_backtest_worker)
+    runtime = get_runtime()
+    project_root = runtime.project_root
+    daily_jobs = runtime.daily_backtest_jobs
+    worker_fn = runtime.daily_backtest_worker or _daily_backtest_worker
 
     experiment = params.get("experiment")
     if params and (
@@ -240,10 +223,10 @@ def start_daily_backtest_service(params: Dict[str, Any]) -> Dict[str, Any]:
         or experiment not in UNIFIED_BULL_FLAG_EXPERIMENTS
     ):
         raise HTTPException(400, "daily backtest configuration is fixed")
-    recognition_config = resolve_cfg_fn(cast(Optional[str], experiment))
+    recognition_config = _resolve_recognition_config(cast(Optional[str], experiment))
 
-    resolve_daily_research_config = get_resolve_daily_research_config()
-    daily_research_mod = sys.modules.get("caisen.daily_research")
+    resolve_daily_research_config = runtime.resolve_daily_research_config
+    daily_research_mod = sys.modules.get("caisen.backtest")
     try:
         effective = resolve_daily_research_config(execution_mode="spawn")
     except Exception as error:
@@ -268,7 +251,7 @@ def start_daily_backtest_service(params: Dict[str, Any]) -> Dict[str, Any]:
                 }
     job_id = uuid.uuid4().hex
     output_dir = project_root / "state" / "daily_backtests" / job_id
-    snapshot_root = snapshot_root_fn().resolve()
+    snapshot_root = runtime.default_snapshot_root().resolve()
     trading_rules = cast(Dict[str, Any], effective["trading_rules"])
     normalized: Dict[str, Any] = {
         "universe_id": "daily_800_stock_200_etf_v1",
@@ -309,8 +292,8 @@ def start_daily_backtest_service(params: Dict[str, Any]) -> Dict[str, Any]:
         "created_at": beijing_now_str(),
     }
     daily_jobs[job_id] = job
-    persist_fn(job_id, job)
-    threading_mod.Thread(target=worker_fn, args=(job_id, normalized), daemon=True).start()
+    _persist_job(job_id, job)
+    runtime.thread_factory(target=worker_fn, args=(job_id, normalized), daemon=True).start()
     return {
         "job_id": job_id,
         "status": "queued",
@@ -371,8 +354,7 @@ def get_daily_backtest_service(job_id: str) -> Dict[str, Any]:
 
 
 def daily_backtest_account_service(job_id: str, filename: str) -> FileResponse:
-    facade = api_facade()
-    project_root = cast(Path, getattr(facade, "PROJECT_ROOT", PROJECT_ROOT))
+    project_root = get_runtime().project_root
     job = _daily_job_or_404(job_id)
     if not re.fullmatch(r"(?:stock|etf)-\d{6}\.json", filename):
         raise HTTPException(404, "daily backtest account not found")
@@ -454,16 +436,11 @@ def list_fixed_backtests_service(page: int = 1) -> Dict[str, Any]:
 
 
 def _fixed_job_or_404(job_id: str) -> Dict[str, Any]:
-    facade = api_facade()
-    fixed_jobs = cast(Dict[str, Dict[str, Any]], getattr(facade, "_fixed_backtest_jobs", _fixed_backtest_jobs))
-    load_fn = cast(
-        Callable[[str], Optional[Dict[str, Any]]],
-        getattr(facade, "_load_job_payload", _load_job_payload),
-    )
+    fixed_jobs = get_runtime().fixed_backtest_jobs
     job = fixed_jobs.get(job_id)
     if job is None:
         try:
-            job = load_fn(job_id)
+            job = _load_job_payload(job_id)
         except (TypeError, ValueError):
             job = None
         if job and job.get("job_type") == "fixed_backtest":

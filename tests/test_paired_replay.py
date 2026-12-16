@@ -207,7 +207,7 @@ def test_distinct_candidate_attempts_with_same_code_date_and_threshold_both_coun
 
 
 def test_research_account_persists_full_pattern_lifecycle_snapshots():
-    from caisen.daily_research import _account_from_prepared
+    from caisen.backtest import _account_from_prepared
 
     pattern = _pattern("cancelled", "triangle_bottom", [
         {"kind": "attempt_started", "index": 4},
@@ -225,7 +225,8 @@ def test_research_account_persists_full_pattern_lifecycle_snapshots():
 def test_prepare_account_can_capture_pattern_history_without_rerunning_bars(monkeypatch):
     import pandas as pd
     from types import SimpleNamespace
-    from caisen import daily_research, daily_incremental
+    from caisen import backtest as daily_research
+    from caisen.pattern_engine import session as daily_incremental
 
     bars = pd.DataFrame([{"date": "2026-01-01", "open": 10, "high": 11,
                           "low": 9, "close": 10, "volume": 100}])
@@ -268,7 +269,7 @@ def test_paired_replay_flags_confirmation_or_evidence_after_signal_date():
 
 
 def test_backtest_uses_primary_pattern_target_and_retains_all_same_day_evidence():
-    from caisen.fixed_backtest import _select_measured_target
+    from caisen.backtest import _select_measured_target
 
     selected = _pattern("selected-w", "w_bottom", [])
     selected["evidence"].append({"code": "targets", "value": {"prices": [13.0], "available": True}})

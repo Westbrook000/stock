@@ -1,10 +1,9 @@
 """Tests for Ticket 08: Support Spring WATCH/CONSIDER_BUY decision synthesis and market scan."""
 
-from pathlib import Path
 import pandas as pd
 
 from caisen.api import _decision_patterns_by_timeframe, _supported_main_patterns
-from caisen.daily_incremental import recognize_daily_history
+from caisen.pattern_engine.session import recognize_daily_history
 from caisen.decision import synthesize_decision
 from caisen.research_config import production_default_recognition_config, recognition_experiment
 from caisen.scan_summary import scan_summary
@@ -123,8 +122,7 @@ def test_support_spring_consider_buy_fixed_20pct_plan_and_invalidation_exclusion
     assert abs(plan["reward_risk"] - 2.5) < 1e-6
 
 
-def test_support_spring_scan_summary_and_store_query(tmp_path, monkeypatch):
-    monkeypatch.setenv("CAISEN_DB", str(Path(tmp_path) / "scan.sqlite3"))
+def test_support_spring_scan_summary_and_store_query():
     cfg = production_default_recognition_config()
     assert cfg.support_spring_mode is True
 

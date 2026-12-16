@@ -7,11 +7,11 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from caisen.daily_incremental import (
+from caisen.pattern_engine.session import (
     generate_daily_signals_boundary_first,
     recognize_daily_history,
 )
-from caisen.fixed_backtest import simulate_fixed_trades
+from caisen.backtest import simulate_fixed_trades
 from caisen.research_config import (
     RecognitionExperimentConfig,
     production_default_recognition_config,
@@ -308,7 +308,7 @@ def test_support_spring_named_experiment_enforces_low_position_and_180d_recency(
 
 
 def test_support_spring_not_nested_suppressed_and_same_day_priority():
-    from caisen.daily_incremental import DailyRecognitionSession
+    from caisen.pattern_engine.session import DailyRecognitionSession
     from caisen.schemas import Pattern
 
     cfg = resolve_named_experiment("pure_neckline_bottom_v6_support_spring")
@@ -407,7 +407,7 @@ def _make_weekly_spring_bars(
 
 
 def test_support_spring_weekly_parity_and_reclaim_window():
-    from caisen.daily_incremental import recognize_weekly_history
+    from caisen.pattern_engine.session import recognize_weekly_history
 
     cfg = _core_spring_config()
     bars_ok = _make_weekly_spring_bars(break_bar=34, reclaim_bar=37)  # 3 weekly bars <= 5
@@ -427,7 +427,7 @@ def test_support_spring_weekly_parity_and_reclaim_window():
 
 def test_support_spring_weekly_buffered_reclaim_confirms_after_waiting():
     from dataclasses import replace
-    from caisen.daily_incremental import recognize_weekly_history
+    from caisen.pattern_engine.session import recognize_weekly_history
 
     bars = _make_weekly_spring_bars(break_bar=34, reclaim_bar=37)
     bars.loc[38, ["open", "high", "low", "close"]] = [10.2, 12.0, 10.1, 11.5]
@@ -445,7 +445,7 @@ def test_support_spring_weekly_buffered_reclaim_confirms_after_waiting():
 
 
 def test_support_spring_weekly_prefix_causality():
-    from caisen.daily_incremental import recognize_weekly_history
+    from caisen.pattern_engine.session import recognize_weekly_history
 
     cfg = _core_spring_config()
     bars = _make_weekly_spring_bars(break_bar=34, reclaim_bar=37)
@@ -632,8 +632,8 @@ def test_support_spring_pos_only_rejects_dd_only_and_keeps_low_position():
 
 
 def test_support_spring_strict_corridor_requires_every_touch_on_candle():
-    from caisen.daily_incremental import recognize_weekly_history
-    from caisen.market import aggregate_weekly, default_china_calendar
+    from caisen.pattern_engine.session import recognize_weekly_history
+    from caisen.market_data import aggregate_weekly, default_china_calendar
 
     cfg_v7_only = resolve_named_experiment("v7_spring_only")
     cfg_050 = resolve_named_experiment("v7_spring_only_corridor_050")
@@ -744,7 +744,7 @@ def test_support_spring_min_breakdown_depth_rejects_shallow_without_consuming_fl
 
 def test_support_spring_base_duration_bounds_daily_weekly_and_causality():
     from dataclasses import replace
-    from caisen.daily_incremental import recognize_weekly_history
+    from caisen.pattern_engine.session import recognize_weekly_history
 
     # 1. Daily: first_touch=18 (2025-01-28), break=45 (2025-03-06 -> 37 calendar days).
     # Premature dip at bar 39 (2025-02-26 -> 29 days < 30) must NOT enter breakdown or consume floor;
@@ -803,7 +803,7 @@ def test_support_spring_base_duration_bounds_daily_weekly_and_causality():
     # 3. Real-symbol (510680) P0 gate invariants under both 2% and 3% ablation configs
     csv_path = Path(__file__).parents[1] / "data" / "etfs" / "510680.csv"
     if csv_path.exists():
-        from caisen.market import aggregate_weekly, default_china_calendar
+        from caisen.market_data import aggregate_weekly, default_china_calendar
         daily = pd.read_csv(csv_path, parse_dates=["date"])
         weekly = aggregate_weekly(daily, calendar=default_china_calendar())
         for name in ("v7_spring_only_p0_depth2", "v7_spring_only_p0_depth3"):

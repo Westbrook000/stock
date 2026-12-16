@@ -244,7 +244,7 @@ def _make_triangle_top_bars(
 
 
 def test_triangle_top_upward_breakout_emits_bullish_signal_without_high_zone_gate():
-    from caisen.daily_incremental import recognize_daily_history
+    from caisen.pattern_engine.session import recognize_daily_history
 
     v8_tri = resolve_named_experiment("v8_triangle_top_only")
     # Include a prior historical peak at 25.0 so the Prior Rally (10.0 -> 12.4) starts at low prior_position_ratio.
@@ -286,7 +286,7 @@ def test_triangle_top_upward_breakout_emits_bullish_signal_without_high_zone_gat
 
 
 def test_triangle_top_rejects_bad_rallies_wick_body_and_convergence_violations():
-    from caisen.daily_incremental import recognize_daily_history
+    from caisen.pattern_engine.session import recognize_daily_history
 
     v8_tri = resolve_named_experiment("v8_triangle_top_only")
 
@@ -354,7 +354,7 @@ def test_triangle_top_rejects_bad_rallies_wick_body_and_convergence_violations()
 
 
 def test_triangle_top_downward_breakdown_retires_silently_without_any_signal_or_risk_alert():
-    from caisen.daily_incremental import recognize_daily_history
+    from caisen.pattern_engine.session import recognize_daily_history
     from caisen.decision import synthesize_decision
 
     v8_tri = resolve_named_experiment("v8_triangle_top_only")
@@ -393,7 +393,7 @@ def test_triangle_top_downward_breakdown_retires_silently_without_any_signal_or_
 
 
 def test_triangle_top_upward_consumed_boundary_phase_prevents_repeat_triggers():
-    from caisen.daily_incremental import recognize_daily_history
+    from caisen.pattern_engine.session import recognize_daily_history
 
     v8_tri = resolve_named_experiment("v8_triangle_top_only")
     bars = _make_triangle_top_bars(breakout_mode="up", total_days=70)
@@ -417,8 +417,8 @@ def test_triangle_top_upward_consumed_boundary_phase_prevents_repeat_triggers():
 def test_triangle_top_fractional_apex_expires_waiting_attempt_before_geometry_retirement():
     from types import SimpleNamespace
     import numpy as np
-    from caisen.pole_patterns import ConvergingTriangleTop, PolePatternTracker
-    from caisen.structure_boundary import FrozenConfirmationAttempt
+    from caisen.pattern_engine.pole_patterns import ConvergingTriangleTop, PolePatternTracker
+    from caisen.pattern_engine.structure_boundary import FrozenConfirmationAttempt
 
     cfg = resolve_named_experiment("v8_triangle_top_only")
     tracker = PolePatternTracker("000001", "stock", "1d", 0.01, cfg)
@@ -450,12 +450,16 @@ def test_triangle_top_fractional_apex_expires_waiting_attempt_before_geometry_re
 
 
 def test_triangle_top_main_sleeve_integration_plans_api_watch_and_backtest():
-    from caisen.api import _STANDALONE_NEW_PATH_TYPES, _decision_patterns_by_timeframe, _supported_main_patterns
+    from caisen.api.services.recognition import (
+        _STANDALONE_NEW_PATH_TYPES,
+        _decision_patterns_by_timeframe,
+        _supported_main_patterns,
+    )
     from caisen.decision import synthesize_decision
-    from caisen.daily_incremental import recognize_daily_history
-    from caisen.fixed_backtest import PATTERN_TYPES, simulate_fixed_trades
+    from caisen.pattern_engine.session import recognize_daily_history
+    from caisen.backtest import PATTERN_TYPES, simulate_fixed_trades
     from caisen.migration import SUPPORTED_NEW_PATH_TYPES
-    from caisen.patterns import current_pattern_snapshot
+    from caisen.pattern_engine.patterns import current_pattern_snapshot
     from caisen.plans import BUY_CANDIDATE_PATTERN_TYPES, build_trade_plan
     from caisen.schemas import Pattern
 
@@ -562,7 +566,7 @@ def test_triangle_top_main_sleeve_integration_plans_api_watch_and_backtest():
 
 
 def test_triangle_top_exempt_from_pure_neckline_bottom_nested_suppression():
-    from caisen.daily_incremental import DailyRecognitionSession
+    from caisen.pattern_engine.session import DailyRecognitionSession
     from caisen.schemas import Pattern
 
     parent = Pattern(
@@ -625,7 +629,7 @@ def test_triangle_top_exempt_from_pure_neckline_bottom_nested_suppression():
 
 
 def test_triangle_top_preserves_strict_prefix_causality_and_2500_bar_speed():
-    from caisen.daily_incremental import recognize_daily_history
+    from caisen.pattern_engine.session import recognize_daily_history
 
     v8_tri = resolve_named_experiment("v8_triangle_top_only")
     full_bars = _make_triangle_top_bars(breakout_mode="up", total_days=70)

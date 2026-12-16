@@ -1,6 +1,6 @@
 import pandas as pd
 
-from caisen.fixed_backtest import calculate_metrics, simulate_fixed_trades
+from caisen.backtest import calculate_metrics, simulate_fixed_trades
 
 
 def _bars(rows):
@@ -94,8 +94,8 @@ def test_same_day_multiple_patterns_expand_to_independent_trades_with_own_target
 
 
 def test_flag_reentry_history_allows_concurrent_other_shapes_and_poles_but_blocks_same_open_pole(monkeypatch):
-    from caisen import daily_incremental
-    from caisen.fixed_backtest import simulate_flag_reentry_history
+    from caisen.pattern_engine import session as daily_incremental
+    from caisen.backtest import simulate_flag_reentry_history
     from caisen.research_config import resolve_named_experiment
 
     frame = _bars([
@@ -152,7 +152,7 @@ def test_flag_reentry_history_allows_concurrent_other_shapes_and_poles_but_block
 
 
 def test_pattern_quality_metrics_in_calculate_metrics_research_and_batch():
-    from caisen.daily_research import _group_metrics
+    from caisen.backtest import _group_metrics
     from caisen.fixed_batch import summarize_batch
 
     trades = [
@@ -213,8 +213,8 @@ def test_pattern_quality_metrics_in_calculate_metrics_research_and_batch():
 
 
 def test_concurrent_trades_produce_normalized_non_flat_daily_equity_and_block_same_day_same_pole(monkeypatch):
-    from caisen import daily_incremental
-    from caisen.fixed_backtest import simulate_flag_reentry_history
+    from caisen.pattern_engine import session as daily_incremental
+    from caisen.backtest import simulate_flag_reentry_history
     from caisen.research_config import resolve_named_experiment
 
     frame = _bars([

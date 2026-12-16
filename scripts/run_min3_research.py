@@ -11,8 +11,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from caisen.daily_research import UNIVERSE_ID, run_daily_research  # noqa: E402
-from caisen.fixed_backtest import EXPERIMENT_PATTERN_TYPES  # noqa: E402
+from caisen.backtest import UNIVERSE_ID, run_daily_research  # noqa: E402
+from caisen.backtest import EXPERIMENT_PATTERN_TYPES  # noqa: E402
 from caisen.research_config import RecognitionExperimentConfig  # noqa: E402
 
 

@@ -2,9 +2,9 @@ from datetime import date, timedelta
 
 import pandas as pd
 
-from caisen.daily_incremental import recognize_daily_history
-from caisen.fixed_backtest import simulate_fixed_trades
-from caisen.pure_neckline import _refit_inlier_line, _solve_corridor_wls, _solve_high_tip_polygon_qp
+from caisen.pattern_engine.session import recognize_daily_history
+from caisen.backtest import simulate_fixed_trades
+from caisen.pattern_engine.pure_neckline import _refit_inlier_line, _solve_corridor_wls, _solve_high_tip_polygon_qp
 from caisen.research_config import (
     RecognitionExperimentConfig,
     pure_neckline_bottom_experiment,
@@ -536,9 +536,9 @@ def test_pure_neckline_v4_cache_key_distinct_from_all_prior_versions():
     assert len(baseline_exp.cache_key()) == 6
 
 
-def test_pure_neckline_v4_market_scan_considers_buy_and_watches_forming(monkeypatch):
+def test_pure_neckline_v4_market_scan_considers_buy_and_watches_forming():
     from caisen import api
-    from caisen.market import InstrumentFile, MarketDataResult
+    from caisen.market_data import InstrumentFile, MarketDataResult
 
     # 1) Confirmed breakout on the final bar -> CONSIDER_BUY
     buy_frame = _build_3touch_scenario(num_days=260, touch_indices=(25, 130, 175), breakout_index=205)
@@ -548,8 +548,12 @@ def test_pure_neckline_v4_market_scan_considers_buy_and_watches_forming(monkeypa
     buy_frame.attrs["provenance"] = {"data_version": "fixture-v1"}
 
     inst_buy = InstrumentFile("600901", "stock", "600901.csv")
-    monkeypatch.setattr(api, "load_daily_bars", lambda item, root: MarketDataResult(item, bars=buy_frame, quality_status="usable"))
-    buy_row, _ = api._analyze_scan_instrument(inst_buy, {"timeframes": ["1d"]})
+    with api.use_runtime(
+        api.ApiRuntimeContext(
+            load_daily_bars=lambda item, root: MarketDataResult(item, bars=buy_frame, quality_status="usable")
+        )
+    ):
+        buy_row, _ = api._analyze_scan_instrument(inst_buy, {"timeframes": ["1d"]})
     assert buy_row["action"] == "CONSIDER_BUY"
     assert any(p["pattern_type"] == "pure_neckline_bottom" for p in buy_row["patterns"])
 
@@ -562,8 +566,12 @@ def test_pure_neckline_v4_market_scan_considers_buy_and_watches_forming(monkeypa
     watch_frame.attrs["provenance"] = {"data_version": "fixture-v1"}
 
     inst_watch = InstrumentFile("600902", "stock", "600902.csv")
-    monkeypatch.setattr(api, "load_daily_bars", lambda item, root: MarketDataResult(item, bars=watch_frame, quality_status="usable"))
-    watch_row, _ = api._analyze_scan_instrument(inst_watch, {"timeframes": ["1d"]})
+    with api.use_runtime(
+        api.ApiRuntimeContext(
+            load_daily_bars=lambda item, root: MarketDataResult(item, bars=watch_frame, quality_status="usable")
+        )
+    ):
+        watch_row, _ = api._analyze_scan_instrument(inst_watch, {"timeframes": ["1d"]})
     assert watch_row["action"] == "WATCH"
     assert watch_row["watch"][0]["pattern_type"] == "pure_neckline_bottom"
 
@@ -907,8 +915,8 @@ def test_pure_neckline_v6_is_strictly_prefix_causal_and_supports_scan_watch_and_
 
 
 def test_pure_neckline_and_bull_flag_invalidation_use_half_atr_buffer() -> None:
-    from caisen.daily_incremental import DailyRecognitionSession
-    from caisen.pure_neckline import PureNecklineTracker
+    from caisen.pattern_engine.session import DailyRecognitionSession
+    from caisen.pattern_engine.pure_neckline import PureNecklineTracker
     from caisen.schemas import Pattern
 
     session = DailyRecognitionSession("600999", "stock", tick_size=0.01)

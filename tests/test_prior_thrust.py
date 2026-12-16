@@ -2,7 +2,7 @@ from itertools import accumulate
 
 import pytest
 
-from caisen.pole_patterns import find_best_prior_thrust
+from caisen.pattern_engine.pole_patterns import find_best_prior_thrust
 
 
 @pytest.mark.parametrize("min_bars,max_bars", [(4, 25), (10, 60)], ids=["flag", "triangle"])

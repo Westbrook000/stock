@@ -4,7 +4,7 @@ import hashlib
 
 import pandas as pd
 
-from caisen.market import (
+from caisen.market_data import (
     InstrumentFile,
     MarketDataResult,
     aggregate_weekly,
@@ -198,7 +198,7 @@ def test_weekly_result_carries_provisional_bars_and_calendar_version():
 
 def test_xshg_calendar_confirms_official_2026_short_weeks_and_stops_at_coverage_boundary():
     from datetime import date
-    from caisen.market import ChinaXSHGCalendar
+    from caisen.market_data import ChinaXSHGCalendar
 
     calendar = ChinaXSHGCalendar()
 
@@ -208,7 +208,7 @@ def test_xshg_calendar_confirms_official_2026_short_weeks_and_stops_at_coverage_
 
 
 def test_official_calendar_makes_holiday_shortened_week_formal_only_after_last_session():
-    from caisen.market import ChinaXSHGCalendar
+    from caisen.market_data import ChinaXSHGCalendar
 
     source = make_bars(["2026-09-21", "2026-09-22", "2026-09-23", "2026-09-24"])
     calendar = ChinaXSHGCalendar()
@@ -223,7 +223,7 @@ def test_official_calendar_makes_holiday_shortened_week_formal_only_after_last_s
 
 
 def test_pre2020_library_history_remains_weekly_preview():
-    from caisen.market import ChinaXSHGCalendar
+    from caisen.market_data import ChinaXSHGCalendar
 
     source = make_bars(pd.bdate_range("2019-01-07", periods=5))
     weekly = aggregate_weekly(source, calendar=ChinaXSHGCalendar())
@@ -237,7 +237,7 @@ def test_sse_official_closure_data_drives_weekly_sessions_for_2020_to_2026():
     import json
     from datetime import date, timedelta
     from pathlib import Path
-    from caisen.market import ChinaXSHGCalendar
+    from caisen.market_data import ChinaXSHGCalendar
 
     source_path = Path(__file__).parents[1] / "caisen" / "data" / "xshg-official-closures.json"
     official = json.loads(source_path.read_text(encoding="utf-8"))

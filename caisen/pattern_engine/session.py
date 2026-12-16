@@ -972,7 +972,7 @@ class DailyRecognitionSession:
             cached_geom = self._flag_geometry_cache.get(cache_seq_key)
             if cached_geom is None:
                 formation_end = max(p.confirmed_at for p in seq)
-                coverage = resolve_legacy_hook("caisen.daily_incremental", "_neckline_formation_coverage", _neckline_formation_coverage)(
+                coverage = resolve_legacy_hook("caisen.pattern_engine.session", "_neckline_formation_coverage", _neckline_formation_coverage)(
                     np.asarray(self.high_values[i1:formation_end + 1], dtype=float),
                     np.asarray(self.atr_values[i1:formation_end + 1], dtype=float),
                     {"slope": upper["slope"], "intercept": _at(upper, i1)},
@@ -1492,7 +1492,7 @@ class DailyRecognitionSession:
                     allowed_families & self.scan_pattern_types)
                 if not allowed_families:
                     continue
-            for family, seq in resolve_legacy_hook("caisen.daily_incremental", "_structure_candidates", _structure_candidates)(recent, self.timeframe, self.atr_values, self.tick_size,
+            for family, seq in resolve_legacy_hook("caisen.pattern_engine.session", "_structure_candidates", _structure_candidates)(recent, self.timeframe, self.atr_values, self.tick_size,
                                                       low_values=low_arr,
                                                       shoulder_pivots=pressure,
                                                       fast_candidate_enumeration=self.boundary_first,
@@ -1849,7 +1849,7 @@ class DailyRecognitionSession:
             patterns = []
             retried_boundary = False
             while True:
-                batch = resolve_legacy_hook("caisen.daily_incremental", "_make_main_pattern", _make_main_pattern)(
+                batch = resolve_legacy_hook("caisen.pattern_engine.session", "_make_main_pattern", _make_main_pattern)(
                     frame, self.code, self.kind, self.timeframe, family, seq,
                     all_neckline_pivots, atr_values, self.tick_size, scale, "5y",
                     background_bars=frame, collect_diagnostics=False,
@@ -2048,7 +2048,7 @@ class DailyRecognitionSession:
                 high_arr = (np.asarray(self.high_values, dtype=float)
                             if len(self.high_values) == len(self.bars)
                             else np.asarray([b["high"] for b in self.bars], dtype=float))
-                candidate["formation_guard"] = resolve_legacy_hook("caisen.daily_incremental", "_neckline_formation_coverage", _neckline_formation_coverage)(
+                candidate["formation_guard"] = resolve_legacy_hook("caisen.pattern_engine.session", "_neckline_formation_coverage", _neckline_formation_coverage)(
                     high_arr, np.asarray(self.atr_values),
                     line, formation_start, formation_end, self.tick_size,
                     cache=self.neckline_coverage_cache)
@@ -2551,7 +2551,7 @@ def recognize_daily_history(bars, code, kind, trade_start=None, progress_callbac
     different recognition algorithm. Weekly callers must pass completed week
     bars and ``timeframe='1w'``.
     """
-    replay = resolve_legacy_hook("caisen.daily_incremental", "_daily_history_replay", _daily_history_replay)(
+    replay = resolve_legacy_hook("caisen.pattern_engine.session", "_daily_history_replay", _daily_history_replay)(
         bars, code, kind, trade_start, progress_callback, recognizer, performance,
         tick_size, timeframe, scan_pattern_types)
     try:
@@ -2739,7 +2739,7 @@ def recognize_weekly_history(bars, code, kind, progress_callback=None, performan
 def generate_daily_signals(bars, code, kind, trade_start=None, progress_callback=None,
                            recognizer="boundary_first", performance=None):
     """Compatibility wrapper returning daily confirmation events only."""
-    result = resolve_legacy_hook("caisen.daily_incremental", "recognize_daily_history", recognize_daily_history)(bars, code, kind, trade_start=trade_start,
+    result = resolve_legacy_hook("caisen.pattern_engine.session", "recognize_daily_history", recognize_daily_history)(bars, code, kind, trade_start=trade_start,
                                      progress_callback=progress_callback,
                                      recognizer=recognizer, performance=performance)
     return result["signals"]
@@ -2748,6 +2748,6 @@ def generate_daily_signals(bars, code, kind, trade_start=None, progress_callback
 def generate_daily_signals_boundary_first(bars, code, kind, trade_start=None,
                                           progress_callback=None, performance=None):
     """Causal pair-first recognizer used by the production default path."""
-    return resolve_legacy_hook("caisen.daily_incremental", "generate_daily_signals", generate_daily_signals)(bars, code, kind, trade_start=trade_start,
+    return resolve_legacy_hook("caisen.pattern_engine.session", "generate_daily_signals", generate_daily_signals)(bars, code, kind, trade_start=trade_start,
                                   progress_callback=progress_callback,
                                   recognizer="boundary_first", performance=performance)

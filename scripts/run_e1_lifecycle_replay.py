@@ -23,13 +23,13 @@ if str(SYSTEM) not in sys.path:
     sys.path.insert(0, str(SYSTEM))
 
 SOURCE_FILES = (
-    "caisen/daily_incremental.py",
-    "caisen/structure_boundary.py",
-    "caisen/main_bottoms.py",
+    "caisen/pattern_engine/session.py",
+    "caisen/pattern_engine/structure_boundary.py",
+    "caisen/pattern_engine/main_bottoms.py",
     "caisen/research_config.py",
-    "caisen/fixed_backtest.py",
-    "caisen/daily_research.py",
-    "caisen/market.py",
+    "caisen/backtest/fixed_runner.py",
+    "caisen/backtest/research_runner.py",
+    "caisen/market_data/bars.py",
     "caisen/api/__init__.py",
     "caisen/store.py",
     "caisen/rules/patterns.v2.json",
@@ -193,7 +193,7 @@ def main():
     freeze_validation = _verify_snapshot_manifest(snapshot_root, selected)
     revisions_before = _input_revisions(snapshot_root, selected)
 
-    from caisen.market import InstrumentFile, TICK_RULE_VERSION, resolve_instrument_tick
+    from caisen.market_data import InstrumentFile, TICK_RULE_VERSION, resolve_instrument_tick
     tick_rows = []
     tick_sizes = {"stock": set(), "etf": set()}
     for kind, code in selected:
@@ -211,7 +211,7 @@ def main():
     for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
         os.environ[name] = "1"
 
-    from caisen.daily_research import (BENCHMARK_PROCESS_TREE_RSS_CAP,
+    from caisen.backtest import (BENCHMARK_PROCESS_TREE_RSS_CAP,
                                        _all_ledger_checks_pass, run_daily_research)
     from caisen.research_config import RecognitionExperimentConfig
     config = RecognitionExperimentConfig(

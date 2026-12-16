@@ -1,29 +1,28 @@
 """Single-instrument analysis service."""
-# pyright: reportPrivateUsage=false
+# pyright: reportPrivateUsage=false, reportUnknownVariableType=false, reportMissingTypeStubs=false
 
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, List, Optional, cast
+from typing import Any, Dict, Iterable, List, Optional, Tuple, cast
 
+import pandas as _pd
 from fastapi import HTTPException, Request
 
-from ._legacy import (
-    BOOK_PATTERNS,
-    BUY_CANDIDATE_PATTERN_TYPES,
-    FIXED_STRATEGY_VERSION,
-    FIXED_TARGET_METHOD,
-    aggregate_weekly,
-    build_trade_plan,
-    current_pattern_snapshot,
-    default_china_calendar,
-    migration_status,
-    pd,
-    pattern_display_label,
-    recognition_experiment,
-    recognize_daily_history,
-    recognize_weekly_history,
-    synthesize_decision,
+from caisen.backtest import (  # pyright: ignore[reportUnknownVariableType]
+    STRATEGY_VERSION as _RAW_FIXED_STRATEGY_VERSION,
+    TARGET_METHOD as _RAW_FIXED_TARGET_METHOD,
 )
+from caisen.decision import (  # pyright: ignore[reportUnknownVariableType]
+    _label as _raw_pattern_display_label,
+)
+from caisen.migration import migration_status as _raw_migration_status  # pyright: ignore[reportUnknownVariableType]
+from caisen.pattern_engine.patterns import BOOK_PATTERNS as _RAW_BOOK_PATTERNS  # pyright: ignore[reportUnknownVariableType]
+from caisen.plans import (  # pyright: ignore[reportUnknownVariableType]
+    BUY_CANDIDATE_PATTERN_TYPES as _RAW_BUY_CANDIDATE_PATTERN_TYPES,
+    build_trade_plan as _raw_build_trade_plan,
+)
+
+from ..runtime import get_runtime
 from .recognition import (
     DISPLAY_DERIVATION_VERSION,
     _compact_strategy_event,
@@ -35,7 +34,15 @@ from .recognition import (
     _same_day_signal_ids,
     _supported_main_patterns,
 )
-from .state import api_facade
+
+pd: Any = _pd
+FIXED_STRATEGY_VERSION: str = cast(str, _RAW_FIXED_STRATEGY_VERSION)
+FIXED_TARGET_METHOD: str = cast(str, _RAW_FIXED_TARGET_METHOD)
+BOOK_PATTERNS: Dict[str, Any] = cast(Dict[str, Any], _RAW_BOOK_PATTERNS)
+BUY_CANDIDATE_PATTERN_TYPES: Tuple[str, ...] = tuple(cast(Iterable[str], _RAW_BUY_CANDIDATE_PATTERN_TYPES))
+pattern_display_label = cast(Any, _raw_pattern_display_label)
+build_trade_plan = cast(Any, _raw_build_trade_plan)
+migration_status = cast(Any, _raw_migration_status)
 
 
 def analyze_instrument_service(
@@ -50,38 +57,23 @@ def analyze_instrument_service(
     if kind not in ("stock", "etf") or timeframe not in ("1d", "1w"):
         raise HTTPException(400, "kind must be stock/etf and timeframe must be 1d/1w")
 
-    facade = api_facade()
-    resolve_cfg_fn = cast(
-        Callable[[Optional[str]], Any],
-        getattr(facade, "_resolve_recognition_config", _resolve_recognition_config),
-    )
+    runtime = get_runtime()
+    if runtime.analyze_instrument is not None:
+        return runtime.analyze_instrument(
+            code=code,
+            kind=kind,
+            timeframe=timeframe,
+            experiment=experiment,
+            request=request,
+        )
     try:
-        recognition_cfg = resolve_cfg_fn(experiment)
+        recognition_cfg = _resolve_recognition_config(experiment)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 
-    market_data_fn = cast(Callable[[str, str], Any], getattr(facade, "_market_data", _market_data))
-    agg_fn = cast(Callable[..., Any], getattr(facade, "aggregate_weekly", aggregate_weekly))
-    rec_daily_fn = cast(
-        Callable[..., Dict[str, Any]],
-        getattr(facade, "recognize_daily_history", recognize_daily_history),
-    )
-    rec_weekly_fn = cast(
-        Callable[..., Dict[str, Any]],
-        getattr(facade, "recognize_weekly_history", recognize_weekly_history),
-    )
-    snapshot_fn = cast(
-        Callable[[List[Any]], List[Any]],
-        getattr(facade, "current_pattern_snapshot", current_pattern_snapshot),
-    )
-    synth_fn = cast(
-        Callable[..., Dict[str, Any]],
-        getattr(facade, "synthesize_decision", synthesize_decision),
-    )
-
-    daily_result = market_data_fn(code, kind)
+    daily_result = _market_data(code, kind)
     daily: Any = daily_result.bars
-    weekly_result = agg_fn(daily_result, calendar=default_china_calendar())
+    weekly_result = runtime.aggregate_weekly(daily_result, calendar=runtime.default_china_calendar())
     weekly: Any = weekly_result.bars
     bars_by_tf: Dict[str, Any] = {"1d": daily, "1w": weekly}
     pattern_bars_by_tf: Dict[str, Any] = {
@@ -103,20 +95,20 @@ def analyze_instrument_service(
     main_patterns_by_tf: Dict[str, List[Any]] = {}
     recognition_by_tf: Dict[str, Dict[str, Any]] = {}
     tick_size = daily.attrs.get("quality", {}).get("tick_size", 0.001 if kind == "etf" else 0.01)
-    with recognition_experiment(recognition_cfg):
+    with runtime.recognition_experiment(recognition_cfg):
         for tf, frame in pattern_bars_by_tf.items():
             if tf == "1d" and not daily.empty:
-                recognition_by_tf[tf] = rec_daily_fn(frame, code, kind, tick_size=tick_size)
+                recognition_by_tf[tf] = runtime.recognize_daily_history(frame, code, kind, tick_size=tick_size)
                 main_patterns_by_tf[tf] = cast(List[Any], recognition_by_tf[tf]["patterns"])
             elif tf == "1w" and not weekly.empty:
-                recognition_by_tf[tf] = rec_weekly_fn(frame, code, kind, tick_size=tick_size)
+                recognition_by_tf[tf] = runtime.recognize_weekly_history(frame, code, kind, tick_size=tick_size)
                 main_patterns_by_tf[tf] = cast(List[Any], recognition_by_tf[tf]["patterns"])
             else:
                 main_patterns_by_tf[tf] = []
                 recognition_by_tf[tf] = {"patterns": [], "signals": []}
 
     patterns_by_tf: Dict[str, List[Any]] = {
-        tf: snapshot_fn(_supported_main_patterns(main_patterns_by_tf[tf]))
+        tf: runtime.current_pattern_snapshot(_supported_main_patterns(main_patterns_by_tf[tf]))
         for tf in main_patterns_by_tf
     }
     decision_patterns_by_tf = _decision_patterns_by_timeframe(patterns_by_tf)
@@ -189,7 +181,7 @@ def analyze_instrument_service(
     other_patterns = decision_patterns_by_tf[other_tf]
     directions = {p.direction for p in decision_patterns_by_tf[timeframe] if p.state == "confirmed"}
     other_directions = {p.direction for p in other_patterns if p.state == "confirmed"}
-    decision = synth_fn(
+    decision = runtime.synthesize_decision(
         code,
         kind,
         decision_patterns_by_tf,

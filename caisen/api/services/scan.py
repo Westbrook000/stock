@@ -1,5 +1,5 @@
 """Market scan orchestration, worker pool execution, and scan query services."""
-# pyright: reportUnusedFunction=false, reportPrivateUsage=false
+# pyright: reportUnusedFunction=false, reportPrivateUsage=false, reportUnknownVariableType=false, reportMissingTypeStubs=false
 
 from __future__ import annotations
 
@@ -9,39 +9,38 @@ from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wai
 from dataclasses import replace
 from datetime import date
 from multiprocessing import get_context
-from typing import Any, Callable, Dict, List, Optional, Tuple, cast
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple, cast
 
+import pandas as _pd
 from fastapi import HTTPException
 
-from ._legacy import (
-    APP_RULE_VERSION,
-    APP_VERSION,
-    MARKET_RECOGNITION_EXPERIMENT,
-    PRODUCTION_SCAN_PATTERN_TYPES,
-    UNIFIED_BULL_FLAG_EXPERIMENTS,
-    aggregate_weekly,
-    beijing_now_iso,
-    create_scan_run,
-    current_pattern_snapshot,
-    default_china_calendar,
-    discover_instruments,
-    get_scan_run,
-    list_scan_runs,
-    load_daily_bars,
-    pattern_thumbnail,
-    pd,
-    query_scan_results,
-    rank_saved_scan_results,
-    rank_scan_results,
-    recognition_experiment,
-    recognize_daily_history,
-    recognize_weekly_history,
-    representative_patterns,
-    save_scan_result,
-    scan_summary,
-    synthesize_decision,
-    update_scan_run,
+from caisen import (  # pyright: ignore[reportUnknownVariableType]
+    RULE_VERSION as APP_RULE_VERSION,
+    __version__ as APP_VERSION,
 )
+from caisen.decision import (  # pyright: ignore[reportUnknownVariableType]
+    rank_scan_results as _raw_rank_scan_results,
+)
+from caisen.research_config import (  # pyright: ignore[reportUnknownVariableType]
+    MARKET_RECOGNITION_EXPERIMENT as _RAW_MARKET_RECOGNITION_EXPERIMENT,
+    PRODUCTION_SCAN_PATTERN_TYPES as _RAW_PRODUCTION_SCAN_PATTERN_TYPES,
+    UNIFIED_BULL_FLAG_EXPERIMENTS as _RAW_UNIFIED_BULL_FLAG_EXPERIMENTS,
+)
+from caisen.scan_summary import (  # pyright: ignore[reportUnknownVariableType]
+    pattern_thumbnail as _raw_pattern_thumbnail,
+    representative_patterns as _raw_representative_patterns,
+    scan_summary as _raw_scan_summary,
+)
+from caisen.storage import beijing_now_iso
+from caisen.store import (  # pyright: ignore[reportUnknownVariableType]
+    get_scan_run as _raw_get_scan_run,
+    list_scan_runs as _raw_list_scan_runs,
+    query_scan_results as _raw_query_scan_results,
+    rank_saved_scan_results as _raw_rank_saved_scan_results,
+    save_scan_result as _raw_save_scan_result,
+)
+
+from ..runtime import get_runtime
 from .recognition import (
     MARKET_SCAN_PATTERN_TYPES,
     _decision_patterns_by_timeframe,
@@ -53,14 +52,21 @@ from .recognition import (
     _slice_scan_window,
     _supported_main_patterns,
 )
-from .state import (
-    ROOT,
-    _active_scan_executors,
-    _jobs,
-    _persist_job,
-    _scan_executors_lock,
-    api_facade,
-)
+from .state import _persist_job
+
+pd: Any = _pd
+MARKET_RECOGNITION_EXPERIMENT: str = cast(str, _RAW_MARKET_RECOGNITION_EXPERIMENT)
+PRODUCTION_SCAN_PATTERN_TYPES: Tuple[str, ...] = tuple(cast(Iterable[str], _RAW_PRODUCTION_SCAN_PATTERN_TYPES))
+UNIFIED_BULL_FLAG_EXPERIMENTS: Tuple[str, ...] = tuple(cast(Iterable[str], _RAW_UNIFIED_BULL_FLAG_EXPERIMENTS))
+rank_scan_results = cast(Any, _raw_rank_scan_results)
+pattern_thumbnail = cast(Any, _raw_pattern_thumbnail)
+representative_patterns = cast(Any, _raw_representative_patterns)
+scan_summary = cast(Any, _raw_scan_summary)
+get_scan_run = cast(Any, _raw_get_scan_run)
+list_scan_runs = cast(Any, _raw_list_scan_runs)
+query_scan_results = cast(Any, _raw_query_scan_results)
+rank_saved_scan_results = cast(Any, _raw_rank_saved_scan_results)
+save_scan_result = cast(Any, _raw_save_scan_result)
 
 
 def _scan_progress(
@@ -69,12 +75,11 @@ def _scan_progress(
     total: int,
     persist_history: bool = False,
 ) -> None:
-    facade = api_facade()
-    jobs = cast(Dict[str, Dict[str, Any]], getattr(facade, "_jobs", _jobs))
-    version_meta_fn = cast(
-        Callable[[Optional[str]], Dict[str, Any]],
-        getattr(facade, "_scan_version_metadata", _scan_version_metadata),
-    )
+    runtime = get_runtime()
+    if runtime.scan_progress is not None:
+        runtime.scan_progress(job_id, count, total, persist_history)
+        return
+    jobs = runtime.jobs
     previous = jobs.get(job_id, {})
     jobs[job_id] = {
         "status": "running",
@@ -82,11 +87,10 @@ def _scan_progress(
         "scanned": count + 1,
         "total": total,
         "rule_version": previous.get("rule_version", APP_RULE_VERSION),
-        "versions": previous.get("versions", version_meta_fn(None)),
+        "versions": previous.get("versions", _scan_version_metadata(None)),
     }
     if persist_history:
-        update_fn = cast(Callable[..., Any], getattr(facade, "update_scan_run", update_scan_run))
-        update_fn(
+        runtime.update_scan_run(
             job_id,
             status="running",
             progress=(count + 1) / max(total, 1),
@@ -101,13 +105,9 @@ def _analyze_scan_instrument(
     root: Optional[str] = None,
 ) -> Tuple[Dict[str, Any], bool]:
     """Analyze one instrument without writing shared scan state or SQLite."""
-    facade = api_facade()
-    resolved_root: str = str(getattr(facade, "ROOT", ROOT)) if root is None else root
-    resolve_cfg_fn = cast(
-        Callable[[Optional[str]], Any],
-        getattr(facade, "_resolve_recognition_config", _resolve_recognition_config),
-    )
-    recognition_cfg = resolve_cfg_fn(params.get("experiment"))
+    runtime = get_runtime()
+    resolved_root: str = str(runtime.root) if root is None else root
+    recognition_cfg = _resolve_recognition_config(params.get("experiment"))
     selected_shapes = params.get("pattern_types")
     available_shapes = (
         MARKET_SCAN_PATTERN_TYPES
@@ -135,26 +135,8 @@ def _analyze_scan_instrument(
         "category": "unclassified",
         "action": "INSUFFICIENT_DATA",
     }
-    load_fn = cast(Callable[..., Any], getattr(facade, "load_daily_bars", load_daily_bars))
-    agg_fn = cast(Callable[..., Any], getattr(facade, "aggregate_weekly", aggregate_weekly))
-    rec_daily_fn = cast(
-        Callable[..., Dict[str, Any]],
-        getattr(facade, "recognize_daily_history", recognize_daily_history),
-    )
-    rec_weekly_fn = cast(
-        Callable[..., Dict[str, Any]],
-        getattr(facade, "recognize_weekly_history", recognize_weekly_history),
-    )
-    snapshot_fn = cast(
-        Callable[[List[Any]], List[Any]],
-        getattr(facade, "current_pattern_snapshot", current_pattern_snapshot),
-    )
-    synth_fn = cast(
-        Callable[..., Dict[str, Any]],
-        getattr(facade, "synthesize_decision", synthesize_decision),
-    )
     try:
-        daily_result = load_fn(instrument, root=resolved_root)
+        daily_result = runtime.load_daily_bars(instrument, root=resolved_root)
         daily_background: Any = _history_through(daily_result, params.get("date_to")).bars
         daily_result, _ = _slice_scan_window(daily_result, params)
         daily: Any = daily_result.bars
@@ -169,7 +151,10 @@ def _analyze_scan_instrument(
             return {**summary, "rank": failure_rank}, False
         requested: List[str] = list(params.get("timeframes") or ["1d", "1w"])
         weekly_result = (
-            agg_fn(replace(daily_result, bars=daily_background), calendar=default_china_calendar())
+            runtime.aggregate_weekly(
+                replace(daily_result, bars=daily_background),
+                calendar=runtime.default_china_calendar(),
+            )
             if "1w" in requested
             else None
         )
@@ -203,12 +188,14 @@ def _analyze_scan_instrument(
         tick_size = daily_background.attrs.get("quality", {}).get(
             "tick_size", 0.001 if kind == "etf" else 0.01
         )
-        with recognition_experiment(recognition_cfg):
+        with runtime.recognition_experiment(recognition_cfg):
             for tf in requested:
                 if tf == "1d" and not daily_background.empty:
                     window_bars = _recognition_window(daily_background, "1d")
                     pattern_bars_by_tf[tf] = window_bars
-                    daily_recognition = rec_daily_fn(window_bars, code, kind, tick_size=tick_size, **scope)
+                    daily_recognition = runtime.recognize_daily_history(
+                        window_bars, code, kind, tick_size=tick_size, **scope
+                    )
                     recognition_by_tf[tf] = daily_recognition
                     daily_patterns = cast(List[Any], daily_recognition["patterns"])
                     main_patterns_by_tf[tf] = [
@@ -220,7 +207,9 @@ def _analyze_scan_instrument(
                 elif tf == "1w" and not weekly_background.empty:
                     window_bars = _recognition_window(weekly_background, "1w")
                     pattern_bars_by_tf[tf] = window_bars
-                    weekly_recognition = rec_weekly_fn(window_bars, code, kind, tick_size=tick_size, **scope)
+                    weekly_recognition = runtime.recognize_weekly_history(
+                        window_bars, code, kind, tick_size=tick_size, **scope
+                    )
                     recognition_by_tf[tf] = weekly_recognition
                     weekly_patterns = cast(List[Any], weekly_recognition["patterns"])
                     main_patterns_by_tf[tf] = [
@@ -235,7 +224,7 @@ def _analyze_scan_instrument(
                     recognition_by_tf[tf] = {"patterns": [], "signals": []}
 
         patterns_by_tf: Dict[str, List[Any]] = {
-            tf: snapshot_fn(_supported_main_patterns(main_patterns_by_tf[tf]))
+            tf: runtime.current_pattern_snapshot(_supported_main_patterns(main_patterns_by_tf[tf]))
             for tf in requested
         }
         decision_patterns_by_tf = _decision_patterns_by_timeframe(patterns_by_tf)
@@ -248,7 +237,7 @@ def _analyze_scan_instrument(
             )
             for tf in requested
         }
-        decision = synth_fn(
+        decision = runtime.synthesize_decision(
             code,
             kind,
             decision_patterns_by_tf,
@@ -358,38 +347,26 @@ def _scan_worker(
     executor_factory: Optional[Callable[..., ProcessPoolExecutor]] = None,
     analysis_fn: Optional[Callable[[Any, Dict[str, Any], str], Tuple[Dict[str, Any], bool]]] = None,
 ) -> None:
-    facade = api_facade()
-    resolved_root: str = str(getattr(facade, "ROOT", ROOT)) if root is None else root
+    runtime = get_runtime()
+    resolved_root: str = str(runtime.root) if root is None else root
     resolved_executor_factory = (
-        cast(Callable[..., ProcessPoolExecutor], getattr(facade, "_create_scan_executor", _create_scan_executor))
-        if executor_factory is None
-        else executor_factory
+        executor_factory
+        if executor_factory is not None
+        else (runtime.executor_factory or _create_scan_executor)
     )
     resolved_analysis_fn = (
-        cast(
-            Callable[[Any, Dict[str, Any], str], Tuple[Dict[str, Any], bool]],
-            getattr(facade, "_analyze_scan_instrument", _analyze_scan_instrument),
-        )
-        if analysis_fn is None
-        else analysis_fn
+        analysis_fn
+        if analysis_fn is not None
+        else (runtime.analyze_scan_instrument or _analyze_scan_instrument)
     )
-    discover_fn = cast(Callable[[str], List[Any]], getattr(facade, "discover_instruments", discover_instruments))
-    jobs = cast(Dict[str, Dict[str, Any]], getattr(facade, "_jobs", _jobs))
-    persist_fn = cast(Callable[[str, Dict[str, Any]], None], getattr(facade, "_persist_job", _persist_job))
-    progress_fn = cast(Callable[[str, int, int, bool], None], getattr(facade, "_scan_progress", _scan_progress))
-    version_meta_fn = cast(
-        Callable[[Optional[str]], Dict[str, Any]],
-        getattr(facade, "_scan_version_metadata", _scan_version_metadata),
-    )
-
-    update_fn = cast(Callable[..., Any], getattr(facade, "update_scan_run", update_scan_run))
+    jobs = runtime.jobs
 
     persist_history = False
     try:
         persist_history = get_scan_run(job_id) is not None
         if persist_history:
-            update_fn(job_id, status="running")
-        instruments = discover_fn(resolved_root)
+            runtime.update_scan_run(job_id, status="running")
+        instruments = runtime.discover_instruments(resolved_root)
         selected_kinds = cast(List[str], params.get("kinds", ["stock", "etf"]))
         instruments = [item for item in instruments if item.kind in selected_kinds]
         limit = params.get("limit")
@@ -401,8 +378,8 @@ def _scan_worker(
         max_workers = max(1, min(10, len(instruments)))
         executor: ProcessPoolExecutor = resolved_executor_factory(max_workers=max_workers)
         stop_event = threading.Event()
-        with _scan_executors_lock:
-            _active_scan_executors[executor] = stop_event
+        with runtime.scan_executors_lock:
+            runtime.active_scan_executors[executor] = stop_event
         try:
             with executor:
                 instrument_iter = iter(enumerate(instruments))
@@ -449,7 +426,7 @@ def _scan_worker(
                         if persist_history:
                             save_scan_result(job_id, index, summary)
                         completed += 1
-                        progress_fn(job_id, completed - 1, len(instruments), persist_history)
+                        _scan_progress(job_id, completed - 1, len(instruments), persist_history)
                         if interrupted or stop_event.is_set():
                             interrupted = True
                             continue
@@ -478,14 +455,14 @@ def _scan_worker(
                         "total": len(instruments),
                         "result_count": completed,
                         "rule_version": APP_RULE_VERSION,
-                        "versions": params.get("versions", version_meta_fn(None)),
+                        "versions": params.get("versions", _scan_version_metadata(None)),
                     }
                     if not persist_history:
                         interrupted_payload["results"] = partial_records
                     jobs[job_id] = interrupted_payload
-                    persist_fn(job_id, jobs[job_id])
+                    _persist_job(job_id, jobs[job_id])
                     if persist_history:
-                        update_fn(
+                        runtime.update_scan_run(
                             job_id,
                             status="interrupted",
                             progress=progress,
@@ -494,8 +471,8 @@ def _scan_worker(
                         )
                     return
         finally:
-            with _scan_executors_lock:
-                _active_scan_executors.pop(executor, None)
+            with runtime.scan_executors_lock:
+                runtime.active_scan_executors.pop(executor, None)
         completed_records: List[Dict[str, Any]] = [row for row in records if row is not None]
         ranked_records = rank_scan_results(completed_records)
         if persist_history:
@@ -514,7 +491,7 @@ def _scan_worker(
             "total": len(instruments),
             "result_count": len(ranked_records),
             "rule_version": APP_RULE_VERSION,
-            "versions": params.get("versions", version_meta_fn(None)),
+            "versions": params.get("versions", _scan_version_metadata(None)),
             "inventory": {
                 "inventory_at": beijing_now_iso(),
                 "stock_count": sum(str(item.kind) == "stock" for item in instruments),
@@ -536,9 +513,9 @@ def _scan_worker(
         if not persist_history:
             scan_payload["results"] = ranked_records
         jobs[job_id] = scan_payload
-        persist_fn(job_id, jobs[job_id])
+        _persist_job(job_id, jobs[job_id])
         if persist_history:
-            update_fn(
+            runtime.update_scan_run(
                 job_id,
                 status=run_status,
                 progress=1,
@@ -551,16 +528,16 @@ def _scan_worker(
             "status": "failed",
             "error": str(exc),
             "rule_version": APP_RULE_VERSION,
-            "versions": params.get("versions", version_meta_fn(None)),
+            "versions": params.get("versions", _scan_version_metadata(None)),
         }
-        persist_fn(job_id, jobs[job_id])
+        _persist_job(job_id, jobs[job_id])
         if persist_history:
-            update_fn(job_id, status="failed", error=str(exc))
+            runtime.update_scan_run(job_id, status="failed", error=str(exc))
 
 
 def start_scan_service(raw_params: Dict[str, Any]) -> Dict[str, Any]:
     """Validate Scan Shape Scope and parameters, persist run metadata, and launch scan worker."""
-    facade = api_facade()
+    runtime = get_runtime()
     params: Dict[str, Any] = dict(raw_params)
     if not params.get("timeframes"):
         params["timeframes"] = ["1d", "1w"]
@@ -613,36 +590,29 @@ def start_scan_service(raw_params: Dict[str, Any]) -> Dict[str, Any]:
         params["pattern_types"] = list(dict.fromkeys(cast(List[str], shape_types)))
     elif not params.get("experiment"):
         params["pattern_types"] = list(MARKET_SCAN_PATTERN_TYPES)
-    version_meta_fn = cast(
-        Callable[[Optional[str]], Dict[str, Any]],
-        getattr(facade, "_scan_version_metadata", _scan_version_metadata),
-    )
     try:
-        version_metadata = version_meta_fn(params.get("experiment"))
+        version_metadata = _scan_version_metadata(params.get("experiment"))
     except ValueError as exc:
         raise HTTPException(400, str(exc))
     params["versions"] = version_metadata
     job_id = uuid.uuid4().hex
-    jobs = cast(Dict[str, Dict[str, Any]], getattr(facade, "_jobs", _jobs))
+    jobs = runtime.jobs
     jobs[job_id] = {
         "status": "queued",
         "progress": 0,
         "rule_version": APP_RULE_VERSION,
         "versions": version_metadata,
     }
-    root: str = str(getattr(facade, "ROOT", ROOT))
-    discover_fn = cast(Callable[[str], List[Any]], getattr(facade, "discover_instruments", discover_instruments))
-    all_instruments = discover_fn(root)
+    root = str(runtime.root)
+    all_instruments = runtime.discover_instruments(root)
     selected_kinds = params["kinds"]
     total = sum(item.kind in selected_kinds for item in all_instruments)
     if params.get("limit") is not None:
         total = min(total, int(params["limit"]))
-    create_scan_run(job_id, dict(params), total=total, rule_version=APP_RULE_VERSION, app_version=APP_VERSION)
-    persist_fn = cast(Callable[[str, Dict[str, Any]], None], getattr(facade, "_persist_job", _persist_job))
-    persist_fn(job_id, jobs[job_id])
-    threading_mod = getattr(facade, "threading", threading)
-    worker_fn = getattr(facade, "_scan_worker", _scan_worker)
-    threading_mod.Thread(target=worker_fn, args=(job_id, params), daemon=True).start()
+    runtime.create_scan_run(job_id, dict(params), total=total, rule_version=APP_RULE_VERSION, app_version=APP_VERSION)
+    _persist_job(job_id, jobs[job_id])
+    worker_fn = runtime.scan_worker or _scan_worker
+    runtime.thread_factory(target=worker_fn, args=(job_id, params), daemon=True).start()
     return {"job_id": job_id, "status": "queued"}
 
 

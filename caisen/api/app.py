@@ -1,13 +1,20 @@
 """FastAPI application factory and lifespan management."""
+# pyright: reportPrivateUsage=false, reportUnknownVariableType=false
 
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from typing import AsyncGenerator
+from typing import Any, AsyncGenerator, Optional, cast
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+
+from caisen import __version__ as APP_VERSION  # pyright: ignore[reportUnknownVariableType]
+from caisen.store import (  # pyright: ignore[reportUnknownVariableType]
+    import_legacy_scan_jobs as _raw_import_legacy_scan_jobs,
+    interrupt_active_scan_runs as _raw_interrupt_active_scan_runs,
+)
 
 from .routers import (
     analysis_router,
@@ -17,21 +24,20 @@ from .routers import (
     market_data_router,
     scan_router,
 )
-from .services._legacy import (
-    APP_VERSION,
-    import_legacy_scan_jobs,
-    interrupt_active_scan_runs,
-)
-from .services.backtest import _recover_daily_backtests, _recover_fixed_backtests  # pyright: ignore[reportPrivateUsage]
-from .services.state import PROJECT_ROOT, _stop_scan_executors  # pyright: ignore[reportPrivateUsage]
+from .runtime import PROJECT_ROOT, ApiRuntimeContext, set_runtime
+from .services.backtest import _recover_daily_backtests, _recover_fixed_backtests
+from .services.state import _stop_scan_executors
+
+_import_legacy_scan_jobs = cast(Any, _raw_import_legacy_scan_jobs)
+_interrupt_active_scan_runs = cast(Any, _raw_interrupt_active_scan_runs)
 
 FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
 
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
-    import_legacy_scan_jobs()
-    interrupt_active_scan_runs()
+    _import_legacy_scan_jobs()
+    _interrupt_active_scan_runs()
     _recover_fixed_backtests()
     _recover_daily_backtests()
     try:
@@ -54,14 +60,17 @@ def home() -> FileResponse:
     return FileResponse(_resolve_index_html())
 
 
-def create_app() -> FastAPI:
+def create_app(runtime: Optional[ApiRuntimeContext] = None) -> FastAPI:
     """Create and configure the Caisen FastAPI application."""
+    if runtime is not None:
+        set_runtime(runtime)
     application = FastAPI(
         title="蔡森量价结构研究系统",
         version=APP_VERSION,
         description="市场扫描、形态图表和模拟，不提供券商下单。",
         lifespan=_lifespan,
     )
+    application.state.runtime = runtime
     assets_dir = FRONTEND_DIST / "assets"
     if assets_dir.is_dir():
         application.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")

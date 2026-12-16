@@ -1,5 +1,5 @@
 """Recognition configuration, market-data loading, windowing, and pattern selection helpers."""
-# pyright: reportUnusedFunction=false
+# pyright: reportUnusedFunction=false, reportUnknownVariableType=false, reportPrivateUsage=false, reportMissingTypeStubs=false
 
 from __future__ import annotations
 
@@ -7,33 +7,55 @@ import re
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, cast
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, cast
 
+import numpy as _np
+import pandas as _pd
 from fastapi import HTTPException
 
-from ._legacy import (
-    APP_RULE_VERSION,
-    BUY_CANDIDATE_PATTERN_TYPES,
-    DAILY_ENGINE_VERSION,
-    DAILY_SOURCE_RULE_VERSION,
-    FIXED_STRATEGY_VERSION,
-    FIXED_TARGET_METHOD,
-    InstrumentFile,
-    JOINT_LIFECYCLE_SCHEMA_VERSION,
-    LOADED_SOURCE_IDENTITY,
-    MARKET_RECOGNITION_EXPERIMENT,
-    PRODUCTION_SCAN_PATTERN_TYPES,
-    SUPPORTED_NEW_PATH_TYPES,
-    TICK_RULE_VERSION,
-    aggregate_weekly,
-    default_china_calendar,
-    load_daily_bars,
-    np,
-    pd,
-    resolve_named_experiment,
-    signal_pattern_payloads,
+from caisen import RULE_VERSION as APP_RULE_VERSION  # pyright: ignore[reportUnknownVariableType]
+from caisen.backtest import (  # pyright: ignore[reportUnknownVariableType]
+    STRATEGY_VERSION as _RAW_FIXED_STRATEGY_VERSION,
+    TARGET_METHOD as _RAW_FIXED_TARGET_METHOD,
+    _signal_pattern_payloads as _raw_signal_pattern_payloads,
 )
-from .state import ROOT, api_facade
+from caisen.market_data import (  # pyright: ignore[reportUnknownVariableType]
+    TICK_RULE_VERSION as _RAW_TICK_RULE_VERSION,
+    InstrumentFile,
+)
+from caisen.migration import (  # pyright: ignore[reportUnknownVariableType]
+    SUPPORTED_NEW_PATH_TYPES as _RAW_SUPPORTED_NEW_PATH_TYPES,
+)
+from caisen.pattern_engine.session import (  # pyright: ignore[reportUnknownVariableType]
+    ENGINE_VERSION as _RAW_DAILY_ENGINE_VERSION,
+    SOURCE_RULE_VERSION as DAILY_SOURCE_RULE_VERSION,
+)
+from caisen.pattern_engine.structure_boundary import (  # pyright: ignore[reportUnknownVariableType]
+    JOINT_LIFECYCLE_SCHEMA_VERSION as _RAW_JOINT_LIFECYCLE_SCHEMA_VERSION,
+)
+from caisen.plans import (  # pyright: ignore[reportUnknownVariableType]
+    BUY_CANDIDATE_PATTERN_TYPES as _RAW_BUY_CANDIDATE_PATTERN_TYPES,
+)
+from caisen.research_config import (  # pyright: ignore[reportUnknownVariableType]
+    MARKET_RECOGNITION_EXPERIMENT as _RAW_MARKET_RECOGNITION_EXPERIMENT,
+    PRODUCTION_SCAN_PATTERN_TYPES as _RAW_PRODUCTION_SCAN_PATTERN_TYPES,
+)
+
+from ..runtime import get_runtime
+
+np: Any = _np
+pd: Any = _pd
+
+DAILY_ENGINE_VERSION: str = cast(str, _RAW_DAILY_ENGINE_VERSION)
+TICK_RULE_VERSION: str = cast(str, _RAW_TICK_RULE_VERSION)
+FIXED_STRATEGY_VERSION: str = cast(str, _RAW_FIXED_STRATEGY_VERSION)
+FIXED_TARGET_METHOD: str = cast(str, _RAW_FIXED_TARGET_METHOD)
+JOINT_LIFECYCLE_SCHEMA_VERSION: str = cast(str, _RAW_JOINT_LIFECYCLE_SCHEMA_VERSION)
+SUPPORTED_NEW_PATH_TYPES: Tuple[str, ...] = tuple(cast(Iterable[str], _RAW_SUPPORTED_NEW_PATH_TYPES))
+BUY_CANDIDATE_PATTERN_TYPES: Tuple[str, ...] = tuple(cast(Iterable[str], _RAW_BUY_CANDIDATE_PATTERN_TYPES))
+MARKET_RECOGNITION_EXPERIMENT: str = cast(str, _RAW_MARKET_RECOGNITION_EXPERIMENT)
+PRODUCTION_SCAN_PATTERN_TYPES: Tuple[str, ...] = tuple(cast(Iterable[str], _RAW_PRODUCTION_SCAN_PATTERN_TYPES))
+signal_pattern_payloads = cast(Any, _raw_signal_pattern_payloads)
 
 LIFECYCLE_SCHEMA_VERSION: str = JOINT_LIFECYCLE_SCHEMA_VERSION
 DISPLAY_DERIVATION_VERSION: str = "scan_decision_v4_watch_2atr"
@@ -48,28 +70,21 @@ def _resolve_recognition_config(experiment: Optional[str] = None) -> Any:
     """Use the market recognition profile for scans and instrument detail."""
     if experiment is not None and not isinstance(experiment, str):  # pyright: ignore[reportUnnecessaryIsInstance]
         raise ValueError("experiment must be a string")
-    resolver = cast(
-        Callable[[Optional[str]], Any],
-        getattr(api_facade(), "resolve_named_experiment", resolve_named_experiment),
-    )
-    return resolver((experiment or "").strip() or DEFAULT_MARKET_RECOGNITION_EXPERIMENT)
+    runtime = get_runtime()
+    if runtime.resolve_recognition_config is not None:
+        return runtime.resolve_recognition_config(experiment)
+    return runtime.resolve_named_experiment((experiment or "").strip() or DEFAULT_MARKET_RECOGNITION_EXPERIMENT)
 
 
 def _scan_version_metadata(experiment: Optional[str] = None) -> Dict[str, Any]:
     """Version tags for new scans; RULE_VERSION remains the legacy app label."""
-    facade = api_facade()
-    resolve_fn = cast(
-        Callable[[Optional[str]], Any],
-        getattr(facade, "_resolve_recognition_config", _resolve_recognition_config),
-    )
-    cfg = resolve_fn(experiment)
-    source_identity = cast(
-        Dict[str, Any],
-        getattr(facade, "LOADED_SOURCE_IDENTITY", LOADED_SOURCE_IDENTITY),
-    )
+    runtime = get_runtime()
+    if runtime.scan_version_metadata is not None:
+        return runtime.scan_version_metadata(experiment)
+    cfg = _resolve_recognition_config(experiment)
     return {
         "application_rule_version": APP_RULE_VERSION,
-        "source_identity": dict(source_identity),
+        "source_identity": dict(runtime.loaded_source_identity),
         "engine_version": DAILY_ENGINE_VERSION,
         "source_rule_version": DAILY_SOURCE_RULE_VERSION,
         "lifecycle_schema_version": LIFECYCLE_SCHEMA_VERSION,
@@ -132,17 +147,15 @@ def _gate_detail_plan_to_primary_signal(
 def _bars(code: str, kind: str, timeframe: str) -> Any:
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,16}", str(code)):
         raise HTTPException(400, "invalid instrument code")
-    facade = api_facade()
-    root: str = str(getattr(facade, "ROOT", ROOT))
+    runtime = get_runtime()
+    root = str(runtime.root)
     folder = "stocks" if kind == "stock" else "etfs"
     path = Path(root) / "data" / folder / f"{code}.csv"
     if not path.is_file():
         raise HTTPException(404, "本地历史文件不存在")
-    load_fn = cast(Callable[..., Any], getattr(facade, "load_daily_bars", load_daily_bars))
-    agg_fn = cast(Callable[..., Any], getattr(facade, "aggregate_weekly", aggregate_weekly))
-    result = load_fn(InstrumentFile(code, kind, str(path)), root=root)
+    result = runtime.load_daily_bars(InstrumentFile(code, kind, str(path)), root=root)
     if timeframe == "1w":
-        weekly = agg_fn(result, calendar=default_china_calendar())
+        weekly = runtime.aggregate_weekly(result, calendar=runtime.default_china_calendar())
         return weekly.bars
     return result.bars
 
@@ -150,14 +163,15 @@ def _bars(code: str, kind: str, timeframe: str) -> Any:
 def _market_data(code: str, kind: str) -> Any:
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,16}", str(code)) or kind not in ("stock", "etf"):
         raise HTTPException(400, "invalid instrument code or kind")
-    facade = api_facade()
-    root: str = str(getattr(facade, "ROOT", ROOT))
+    runtime = get_runtime()
+    if runtime.market_data is not None:
+        return runtime.market_data(code, kind)
+    root = str(runtime.root)
     folder = "stocks" if kind == "stock" else "etfs"
     path = Path(root) / "data" / folder / f"{code}.csv"
     if not path.is_file():
         raise HTTPException(404, "本地历史文件不存在")
-    load_fn = cast(Callable[..., Any], getattr(facade, "load_daily_bars", load_daily_bars))
-    return load_fn(InstrumentFile(code, kind, str(path)), root=root)
+    return runtime.load_daily_bars(InstrumentFile(code, kind, str(path)), root=root)
 
 
 def _quality_status(bars: Optional[Any]) -> str:

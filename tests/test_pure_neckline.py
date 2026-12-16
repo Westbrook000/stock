@@ -536,7 +536,7 @@ def test_pure_neckline_v4_cache_key_distinct_from_all_prior_versions():
     assert len(baseline_exp.cache_key()) == 6
 
 
-def test_pure_neckline_v4_market_scan_considers_buy_and_watches_forming(monkeypatch):
+def test_pure_neckline_v4_market_scan_considers_buy_and_watches_forming():
     from caisen import api
     from caisen.market_data import InstrumentFile, MarketDataResult
 
@@ -548,8 +548,12 @@ def test_pure_neckline_v4_market_scan_considers_buy_and_watches_forming(monkeypa
     buy_frame.attrs["provenance"] = {"data_version": "fixture-v1"}
 
     inst_buy = InstrumentFile("600901", "stock", "600901.csv")
-    monkeypatch.setattr(api, "load_daily_bars", lambda item, root: MarketDataResult(item, bars=buy_frame, quality_status="usable"))
-    buy_row, _ = api._analyze_scan_instrument(inst_buy, {"timeframes": ["1d"]})
+    with api.use_runtime(
+        api.ApiRuntimeContext(
+            load_daily_bars=lambda item, root: MarketDataResult(item, bars=buy_frame, quality_status="usable")
+        )
+    ):
+        buy_row, _ = api._analyze_scan_instrument(inst_buy, {"timeframes": ["1d"]})
     assert buy_row["action"] == "CONSIDER_BUY"
     assert any(p["pattern_type"] == "pure_neckline_bottom" for p in buy_row["patterns"])
 
@@ -562,8 +566,12 @@ def test_pure_neckline_v4_market_scan_considers_buy_and_watches_forming(monkeypa
     watch_frame.attrs["provenance"] = {"data_version": "fixture-v1"}
 
     inst_watch = InstrumentFile("600902", "stock", "600902.csv")
-    monkeypatch.setattr(api, "load_daily_bars", lambda item, root: MarketDataResult(item, bars=watch_frame, quality_status="usable"))
-    watch_row, _ = api._analyze_scan_instrument(inst_watch, {"timeframes": ["1d"]})
+    with api.use_runtime(
+        api.ApiRuntimeContext(
+            load_daily_bars=lambda item, root: MarketDataResult(item, bars=watch_frame, quality_status="usable")
+        )
+    ):
+        watch_row, _ = api._analyze_scan_instrument(inst_watch, {"timeframes": ["1d"]})
     assert watch_row["action"] == "WATCH"
     assert watch_row["watch"][0]["pattern_type"] == "pure_neckline_bottom"
 

@@ -198,7 +198,7 @@ def test_http_contract_health_retired_410_and_404_routes() -> None:
     assert missing_scan.status_code == 404
 
 
-def test_http_contract_scan_shape_scope_and_analysis(monkeypatch: Any) -> None:
+def test_http_contract_scan_shape_scope_and_analysis() -> None:
     class _DeferredThread:
         def __init__(self, target: Any, args: Any = (), daemon: bool = False) -> None:
             self.target = target
@@ -207,60 +207,49 @@ def test_http_contract_scan_shape_scope_and_analysis(monkeypatch: Any) -> None:
         def start(self) -> None:
             return None
 
-    monkeypatch.setattr(api, "discover_instruments", lambda root: [])
-    monkeypatch.setattr(api.threading, "Thread", _DeferredThread)
-
-    client = _AsgiClient(api.app)
-
-    bad_scope = client.post("/api/v1/scans", json={"pattern_types": ["triangle_top"]})
-    assert bad_scope.status_code == 400
-
-    ok_scan = client.post(
-        "/api/v1/scans",
-        json={"timeframes": ["1d"], "kinds": ["stock"], "pattern_types": ["pure_neckline_bottom", "bull_flag"]},
-    )
-    assert ok_scan.status_code == 202
-    scan_data = ok_scan.json()
-    assert scan_data["status"] == "queued"
-    assert scan_data["job_id"]
-
     daily_bars = _sample_daily_bars()
     instrument = InstrumentFile("000001", "stock", "000001.csv")
-    monkeypatch.setattr(
-        api,
-        "_market_data",
-        lambda code, kind: MarketDataResult(instrument, bars=daily_bars, quality_status="usable"),
-    )
-    monkeypatch.setattr(
-        api,
-        "aggregate_weekly",
-        lambda result, calendar=None: MarketDataResult(
+    runtime = api.ApiRuntimeContext(
+        discover_instruments=lambda root: [],
+        thread_factory=_DeferredThread,
+        market_data=lambda code, kind: MarketDataResult(instrument, bars=daily_bars, quality_status="usable"),
+        aggregate_weekly=lambda result, calendar=None: MarketDataResult(
             instrument, bars=pd.DataFrame(columns=daily_bars.columns), quality_status="insufficient"
         ),
+        recognize_daily_history=lambda *args, **kwargs: {"patterns": [], "signals": [], "latest_bar": None},
     )
-    monkeypatch.setattr(
-        api,
-        "recognize_daily_history",
-        lambda *args, **kwargs: {"patterns": [], "signals": [], "latest_bar": None},
-    )
+    with api.use_runtime(runtime):
+        client = _AsgiClient(api.create_app(runtime))
 
-    asof_resp = client.get("/api/v1/analysis", params={"code": "000001", "asof": "2025-01-15"})
-    assert asof_resp.status_code == 422
+        bad_scope = client.post("/api/v1/scans", json={"pattern_types": ["triangle_top"]})
+        assert bad_scope.status_code == 400
 
-    analysis_resp = client.get("/api/v1/analysis", params={"code": "000001", "kind": "stock", "timeframe": "1d"})
-    assert analysis_resp.status_code == 200
-    payload = analysis_resp.json()
-    assert "_bars" in payload
-    assert "_chart_offset" in payload
-    parsed_analysis = AnalysisResponse.model_validate(payload)
-    assert parsed_analysis.code == "000001"
-    assert parsed_analysis.decision.action in {
-        "CONSIDER_BUY",
-        "WATCH",
-        "SELL_IF_HELD",
-        "WAIT",
-        "INSUFFICIENT_DATA",
-    }
+        ok_scan = client.post(
+            "/api/v1/scans",
+            json={"timeframes": ["1d"], "kinds": ["stock"], "pattern_types": ["pure_neckline_bottom", "bull_flag"]},
+        )
+        assert ok_scan.status_code == 202
+        scan_data = ok_scan.json()
+        assert scan_data["status"] == "queued"
+        assert scan_data["job_id"]
+
+        asof_resp = client.get("/api/v1/analysis", params={"code": "000001", "asof": "2025-01-15"})
+        assert asof_resp.status_code == 422
+
+        analysis_resp = client.get("/api/v1/analysis", params={"code": "000001", "kind": "stock", "timeframe": "1d"})
+        assert analysis_resp.status_code == 200
+        payload = analysis_resp.json()
+        assert "_bars" in payload
+        assert "_chart_offset" in payload
+        parsed_analysis = AnalysisResponse.model_validate(payload)
+        assert parsed_analysis.code == "000001"
+        assert parsed_analysis.decision.action in {
+            "CONSIDER_BUY",
+            "WATCH",
+            "SELL_IF_HELD",
+            "WAIT",
+            "INSUFFICIENT_DATA",
+        }
 
 
 def test_frontend_openapi_schema_matches_app_openapi() -> None:

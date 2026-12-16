@@ -146,22 +146,25 @@ def test_buy_priority_and_watch_uses_the_frozen_instance(monkeypatch):
         "CONSIDER_BUY", "WATCH", "WAIT"]
 
 
-def test_scan_and_detail_report_same_current_watch(monkeypatch):
+def test_scan_and_detail_report_same_current_watch():
     from caisen.market_data import InstrumentFile, MarketDataResult
     instrument = InstrumentFile("test", "stock", "fixture")
     day = pd.Timestamp("2025-01-03")
     bars = pd.DataFrame([{"date":day,"open":9.,"high":9.5,"low":8.5,"close":9.,"volume":100.}])
     result = MarketDataResult(instrument, bars=bars, quality_status="usable")
     weekly = MarketDataResult(instrument, bars=bars.iloc[:0], quality_status="insufficient")
-    monkeypatch.setattr(api, "load_daily_bars", lambda *a, **kw: result)
-    monkeypatch.setattr(api, "_market_data", lambda *a, **kw: result)
-    monkeypatch.setattr(api, "aggregate_weekly", lambda *a, **kw: weekly)
-    monkeypatch.setattr(api, "recognize_daily_history", lambda *a, **kw: {
-        "patterns":[forming()], "signals":[],
-        "latest_bar":{"date":"2025-01-03","index":0,"previous_atr":1.}})
-    scan, _ = api._analyze_scan_instrument(instrument, {"timeframes":["1d"]})
-    detail = api.analysis("test")["decision"]
-    assert scan["action"] == detail["action"] == "WATCH"
-    assert scan["watch"] == [{key: value for key, value in detail["watch"][0].items()
-                              if key in {"timeframe", "pattern_type", "observed_date", "boundary", "distance_atr"}}]
-    assert "strategy_events" not in scan
+    runtime = api.ApiRuntimeContext(
+        load_daily_bars=lambda *a, **kw: result,
+        market_data=lambda *a, **kw: result,
+        aggregate_weekly=lambda *a, **kw: weekly,
+        recognize_daily_history=lambda *a, **kw: {
+            "patterns":[forming()], "signals":[],
+            "latest_bar":{"date":"2025-01-03","index":0,"previous_atr":1.}},
+    )
+    with api.use_runtime(runtime):
+        scan, _ = api._analyze_scan_instrument(instrument, {"timeframes":["1d"]})
+        detail = api.analysis("test")["decision"]
+        assert scan["action"] == detail["action"] == "WATCH"
+        assert scan["watch"] == [{key: value for key, value in detail["watch"][0].items()
+                                  if key in {"timeframe", "pattern_type", "observed_date", "boundary", "distance_atr"}}]
+        assert "strategy_events" not in scan

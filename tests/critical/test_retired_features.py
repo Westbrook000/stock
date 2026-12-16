@@ -33,14 +33,17 @@ def test_product_only_exposes_scan_and_detail_and_no_calibration_modules():
     assert not (root/'calibration').exists()
 
 
-def test_refresh_progress_is_visible_only_for_the_live_process(monkeypatch):
+def test_refresh_progress_is_visible_only_for_the_live_process():
     from caisen.market_data import InstrumentFile
-    monkeypatch.setattr(api,'discover_instruments',lambda root:[InstrumentFile('000001','stock','one.csv')])
-    monkeypatch.setattr(api,'refresh_one',lambda *args:{'code':'000001','kind':'stock','rows':2})
-    api._refresh_worker('transient-refresh',{'scope':'all'})
-    assert api.get_job('transient-refresh')['success_count']==1
-    assert store.list_jobs()[1] == 0
-    api._jobs.pop('transient-refresh')
-    with pytest.raises(HTTPException) as error:
-        api.get_job('transient-refresh')
-    assert error.value.status_code==404
+    runtime = api.ApiRuntimeContext(
+        discover_instruments=lambda root: [InstrumentFile('000001', 'stock', 'one.csv')],
+        refresh_one=lambda *args: {'code': '000001', 'kind': 'stock', 'rows': 2},
+    )
+    with api.use_runtime(runtime):
+        api._refresh_worker('transient-refresh', {'scope': 'all'})
+        assert api.get_job('transient-refresh')['success_count'] == 1
+        assert store.list_jobs()[1] == 0
+        runtime.jobs.pop('transient-refresh')
+        with pytest.raises(HTTPException) as error:
+            api.get_job('transient-refresh')
+        assert error.value.status_code == 404

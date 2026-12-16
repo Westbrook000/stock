@@ -126,6 +126,7 @@ _KNOWN_TERMINAL_SIGNAL_REEMISSIONS = {
 }
 
 
+@pytest.mark.slow
 @pytest.mark.skipif(_LOCAL_DATA_ROOT is None, reason="local /data/stocks CSVs unavailable in clean CI checkout")
 @pytest.mark.parametrize("code", _TOP10_MULTI_SIGNAL_STOCKS)
 def test_local_multi_signal_stocks_match_backtest_and_scan_over_five_years(code):

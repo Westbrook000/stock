@@ -40,7 +40,7 @@ PYRIGHT_BIN="$(resolve_tool pyright)" || {
 "$PYRIGHT_BIN" --pythonpath "$PYTHON_BIN"
 
 echo "[pre-push] 3/4 critical tests (tests/critical)..."
-"$PYTHON_BIN" -m pytest tests/critical -q
+"$PYTHON_BIN" -m pytest tests/critical -n auto --dist loadgroup -q
 
 if [ "${CAISEN_SKIP_RELEASE_GATE:-0}" = "1" ]; then
     echo "[pre-push] 4/4 market release check skipped (CAISEN_SKIP_RELEASE_GATE=1)."

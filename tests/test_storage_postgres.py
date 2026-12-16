@@ -21,6 +21,7 @@ from caisen.storage import (
 
 DEFAULT_TEST_DATABASE_URL = "postgresql+psycopg://localhost:5432/caisen_test"
 REPO_ROOT = Path(__file__).resolve().parents[1]
+pytestmark = pytest.mark.xdist_group("postgres")
 
 
 def _test_database_url() -> str:

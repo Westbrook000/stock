@@ -7,10 +7,8 @@ execution rules for every variant, recorded by their fingerprints.
 
 from __future__ import annotations
 
-from collections import Counter, defaultdict
-import math
+from collections import defaultdict
 
-import pandas as pd
 
 
 VARIANT_NAMES = ("production_v8", "frozen_confirmation")

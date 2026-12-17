@@ -409,6 +409,44 @@ def test_failed_frontend_smoke_restores_previous_service(tmp_path):
     assert json.loads(state.read_text())["pid"] == 103
 
 
+def test_release_cli_prints_concise_summary_and_keeps_full_receipt(tmp_path, monkeypatch, capsys):
+    def fake_perform(args, release_root, artifact_dir, receipt):
+        del args, release_root, artifact_dir
+        receipt.update(
+            commit=SHA,
+            stage="complete",
+            strategy={"experiment_id": "unified", "cache_key": ["unified", True]},
+            service={"pid": 4321, "checkout": "/very/long/checkout/path"},
+            scan_job_id="a" * 32,
+            scan_job={"status": "completed", "versions": {"recognition_config": ["unified", True]}},
+        )
+
+    monkeypatch.setattr(release, "perform_release", fake_perform)
+    code = release.main([
+        "--ref", "HEAD",
+        "--snapshot-root", str(tmp_path),
+        "--state-dir", str(tmp_path / "releases"),
+    ])
+
+    assert code == 0
+    output_lines = capsys.readouterr().out.strip().splitlines()
+    assert len(output_lines) == 1
+    summary = json.loads(output_lines[0])
+    receipt_path = Path(summary["receipt"])
+    assert receipt_path.is_file()
+    assert summary == {
+        "status": "passed",
+        "commit": SHA,
+        "service_pid": 4321,
+        "scan_job_id": "a" * 32,
+        "receipt": str(receipt_path),
+    }
+    full_receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    assert full_receipt["status"] == "passed"
+    assert full_receipt["service"]["checkout"] == "/very/long/checkout/path"
+    assert full_receipt["scan_job"]["versions"]["recognition_config"] == ["unified", True]
+
+
 def test_overlong_reused_result_never_queries_or_restarts_service(tmp_path, monkeypatch):
     doc = manifest(tmp_path)
     doc["release_evidence"]["wall_seconds"] = 901

@@ -12,6 +12,8 @@
 
 发布工作树由发布入口调用 `scripts/bootstrap_worktree.sh` 准备运行时链接（`.venv`、`frontend/node_modules`、`caisen/_accel_native.so`），并执行 `npm --prefix frontend run build` 生成 `frontend/dist`；这些生成物和链接必须在 `.gitignore` 中保持忽略，以便候选工作树仍为干净提交。发布工作树与开发工作树共用 `scripts/bootstrap_worktree.sh` 的运行时链接逻辑，避免前后端依赖准备分叉。
 
+发布入口结束时标准输出只打印一行摘要（`status`、`commit`、`service_pid`、`scan_job_id`、`receipt` 及失败时的 `error`）；完整发布回执保存在摘要中的 `receipt` 文件。
+
 千标验收通过后才重启 `127.0.0.1:8301`。发布入口检查进程启动时记录的提交、实际识别配置、前端页面可访问性（`GET /` 返回 200，包含应用根节点且引用的 `/assets/*.js` 可访问）和真实小扫描的保存结果。健康检查、前端烟雾检查或小扫描失败时恢复上一条可用服务，用验收记录确认恢复是否成功。发布目录保留候选、千标、扫描和恢复证据。
 
 老服务没有发布记录时，首次发布可用 `--adopt-legacy-pid` 和 `--legacy-commit` 指定已核实的进程及源码版本。自动流程只接管核验通过的监听者。 legacy 服务的回退验证口径记录在本次验收结果中。

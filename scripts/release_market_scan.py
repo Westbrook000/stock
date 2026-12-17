@@ -576,7 +576,16 @@ def main(argv=None):
         else:
             receipt.update(status="passed", stage="complete")
         write_json(receipt_path, receipt)
-        print(json.dumps(receipt, ensure_ascii=False))
+        summary = {
+            "status": receipt["status"],
+            "commit": receipt.get("commit"),
+            "service_pid": (receipt.get("service") or {}).get("pid"),
+            "scan_job_id": receipt.get("scan_job_id"),
+            "receipt": str(receipt_path),
+        }
+        if receipt.get("error"):
+            summary["error"] = receipt["error"]
+        print(json.dumps(summary, ensure_ascii=False))
         return 0 if receipt["status"] == "passed" else 1
 
 

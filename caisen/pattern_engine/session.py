@@ -1593,7 +1593,7 @@ class DailyRecognitionSession:
 
         def geometry_key(candidate):
             return (candidate["family"], tuple(
-                (p.index, p.kind, float(p.price))
+                (p.index, p.kind, float(p.price), int(p.confirmed_at), p.confirmed_date)
                 for p in candidate["sequence"]))
 
         dominant_candidate = {}

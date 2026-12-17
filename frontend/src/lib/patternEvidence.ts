@@ -328,13 +328,14 @@ export function evidenceLabel(item: EvidenceEntry): string {
   } else if (typeof value === 'boolean') {
     value = value ? '是' : '否';
   } else if (rec) {
-    if (rec._position_history || rec._cache) return `${prefix}内部数据`;
-    value = JSON.stringify(rec);
+    return '';
   } else if (typeof value === 'number') {
     value = formatNumber(value);
   }
 
-  return `${prefix}${EVIDENCE_LABELS[code] || code}：${String(value ?? '—')}`;
+  const label = EVIDENCE_LABELS[code];
+  if (!label) return '';
+  return `${prefix}${label}：${String(value ?? '—')}`;
 }
 
 export const LIFECYCLE_END_REASONS: Record<string, string> = {

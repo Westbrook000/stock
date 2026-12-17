@@ -215,6 +215,9 @@ class AnalysisPattern(_PatternContractModel):
     direction: str
     state: str
     formed_at: str
+    formation_start: Optional[str] = None
+    formation_end: Optional[str] = None
+    formation_bars: Optional[int] = None
     confirmed_at: Any = None
     key_points: Dict[str, Any] = {}
     neckline: Optional[Dict[str, float]] = None

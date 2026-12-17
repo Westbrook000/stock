@@ -702,6 +702,9 @@ describe('detailChart option builder', () => {
     pattern_type: 'pure_neckline_bottom',
     state: 'confirmed',
     formed_at: '2026-01-02',
+    formation_start: '2026-01-02',
+    formation_end: '2026-01-03',
+    formation_bars: 2,
     confirmation_date: '2026-01-06',
     invalidation: 15,
   };
@@ -734,7 +737,7 @@ describe('detailChart option builder', () => {
     patterns: [selected, { pattern_type: 'pure_neckline_bottom', invalidation: 14 }],
   };
 
-  it('only selected structure contributes levels and clipped boundary survives zoom', () => {
+  it('keeps full history in ECharts data and drives viewport through dataZoom start/end', () => {
     const res = buildDetailChartOption({
       data: input,
       visibleCount: 4,
@@ -745,9 +748,38 @@ describe('detailChart option builder', () => {
     const series = res.option.series as Array<Record<string, unknown>>;
     const markLine = series[0].markLine as { data: Array<{ yAxis: number }> };
     expect(markLine.data.map((item) => item.yAxis)).toEqual([15]);
+    expect((series[0].data as unknown[]).length).toBe(8);
+    expect((series.find((s) => s.name === '成交量')?.data as unknown[]).length).toBe(8);
     const boundary = series.find((s) => s.name === '颈线');
-    expect(JSON.stringify(boundary?.data)).toBe('[[0,19],[1,18.5],[2,18]]');
-    expect(res.patternSummary).toMatch(/2026-01-02.*2026-01-03.*2026-01-06/);
+    expect(JSON.stringify(boundary?.data)).toBe('[[2,20],[6,18]]');
+    const xAxis = res.option.xAxis as Array<{ data: string[] }>;
+    expect(xAxis[0].data).toEqual(bars.map((item) => item.date));
+    const dataZoom = res.option.dataZoom as Array<Record<string, unknown>>;
+    expect(dataZoom[0]).toMatchObject({
+      type: 'inside',
+      start: 50,
+      end: 100,
+      zoomOnMouseWheel: false,
+      moveOnMouseMove: true,
+    });
+    expect(dataZoom[1]).toMatchObject({ type: 'slider', start: 50, end: 100 });
+    expect(res.first).toBe(4);
+    expect(res.last).toBe(7);
+    expect(res.allBars).toHaveLength(8);
+    expect(res.patternSummary).toContain('形成 2026-01-02 ~ 2026-01-03（2根K）');
+    expect(res.patternSummary).toContain('首次确认 2026-01-06');
+  });
+
+  it('maps range presets to full-history dataZoom windows', () => {
+    const res = buildDetailChartOption({
+      data: input,
+      visibleCount: 8,
+      chartCenter: null,
+      selectedPattern: null,
+    });
+    const dataZoom = res.option.dataZoom as Array<Record<string, unknown>>;
+    expect(dataZoom[0]).toMatchObject({ start: 0, end: 100 });
+    expect((res.option.series as Array<{ data: unknown[] }>)[0].data).toHaveLength(8);
   });
 
   it('dynamic flag exit suppresses the fixed invalidation overlay', () => {

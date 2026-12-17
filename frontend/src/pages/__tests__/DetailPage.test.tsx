@@ -238,3 +238,218 @@ describe('DetailPage', () => {
     expect(screen.getAllByText(/AkShare Sina daily history/).length).toBeGreaterThanOrEqual(2);
   });
 });
+
+describe('DetailPage optimization behaviors', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function stubAnalysis(payload: unknown) {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/v1/analysis')) {
+          return { ok: true, status: 200, text: async () => JSON.stringify(payload) };
+        }
+        if (url.includes('/api/v1/health')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ status: 'ok', rule_version: 'test', research_snapshot_date: '2026-01-01' }),
+          };
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }),
+    );
+  }
+
+  function analysisPayload(overrides: Record<string, unknown> = {}) {
+    const bars = makeBars(30);
+    return {
+      code: '001313',
+      kind: 'stock',
+      timeframe: '1d',
+      _bars: bars,
+      _chart_offset: 0,
+      chart_is_preview: false,
+      data_quality: { quality_status: 'insufficient' },
+      strategy_version: 'daily_four_patterns_measured_target_v2',
+      target_method: 'signal_pattern_first_measured_target',
+      display_derivation_version: 'v1',
+      recognition_experiment: 'baseline',
+      timeframe_comparison: {
+        requested: '1d',
+        other_timeframe: '1w',
+        other_confirmed_patterns: [],
+        conflict: true,
+      },
+      patterns: [],
+      decision: {
+        action: 'WAIT',
+        explanation: '等待',
+        reason_codes: [],
+        patterns: [],
+        data_warnings: [
+          '1w: weekly calendar uses observed-Friday fallback; holiday sessions are not verified',
+          '1d: rejected 2 malformed OHLCV row(s)',
+        ],
+        timeframe_conflict: true,
+        rank: { confirmed_timeframes: 0 },
+      },
+      ...overrides,
+    };
+  }
+
+  it('groups tiered top alerts and removes noise/chart-note/volume boilerplate', async () => {
+    const bars = makeBars(30);
+    const flag = {
+      pattern_id: 'flag-1',
+      code: '001313',
+      kind: 'stock',
+      timeframe: '1d',
+      pattern_type: 'bull_flag',
+      direction: 'bullish',
+      state: 'confirmed',
+      formed_at: bars[2].date,
+      formation_start: bars[2].date,
+      formation_end: bars[10].date,
+      formation_bars: 9,
+      confirmation_date: bars[12].date,
+      key_points: {
+        pivot_1_index: 2,
+        pivot_1_date: bars[2].date,
+        pivot_1: 6.43,
+        pivot_2_index: 6,
+        pivot_2_date: bars[6].date,
+        pivot_2: 8.78,
+        pivot_3_index: 9,
+        pivot_3_date: bars[9].date,
+        pivot_3: 8.13,
+        latest_anchor_index: 10,
+      },
+      neckline: { slope: 0, intercept: 8.78 },
+      evidence: [
+        {
+          code: 'flag_geometry',
+          value: {
+            pole_lo0_date: bars[2].date,
+            pole_hi0_date: bars[6].date,
+            pole_bars: 5,
+            pole_gain_pct: 0.3,
+            pole_er: 0.8,
+            flag_bars: 4,
+            correction_ratio: 0.25,
+            channel_width_ratio: 0.2,
+            max_wick_pierce_atr: 0.4,
+            known_at: bars[10].date,
+          },
+        },
+        {
+          code: 'flag_breakout',
+          value: {
+            date: bars[12].date,
+            close: 9.1,
+            frozen_boundary: 8.78,
+            required_close: 8.94,
+            prior_high: 8.78,
+            flag_breakout_stage: 'channel_breakout',
+            measured_target_locked: true,
+          },
+        },
+        { code: 'unknown_debug_payload', value: { secret: 'raw-json-should-not-render' } },
+      ],
+    };
+    const payload = analysisPayload({ patterns: [flag], decision: { ...analysisPayload().decision, patterns: [flag] } });
+    stubAnalysis(payload);
+
+    renderDetail('/detail?code=001313&kind=stock&timeframe=1d&pattern_id=flag-1');
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('当前行情数据不足，暂不用于正式判断');
+    });
+    const alerts = screen.getByLabelText('详情提示');
+    expect(alerts).toHaveTextContent('日线：剔除 2 条无效 OHLCV 记录');
+    expect(alerts).toHaveTextContent(
+      '下飘旗形已收盘突破通道上轨，等待收盘站上前高 8.78以解锁测幅目标',
+    );
+    expect(alerts).not.toHaveTextContent('observed-Friday');
+    expect(screen.queryByText(/日线与周线方向冲突/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/量能仅作辅助/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/显示 \d+ \/ \d+ 根/)).not.toBeInTheDocument();
+    expect(screen.getByText('查看识别依据').closest('details')).toHaveAttribute('open');
+    expect(screen.getByText('旗杆区间')).toBeInTheDocument();
+    expect(screen.getAllByText(/形成 .* ~ .*（9根K）/).length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByText(/引擎 |规则集 |raw-json-should-not-render|unknown_debug_payload/)).not.toBeInTheDocument();
+  });
+
+  it('expands only the selected pattern evidence by default', async () => {
+    const bars = makeBars(30);
+    const base = {
+      code: '001313',
+      kind: 'stock',
+      timeframe: '1d',
+      direction: 'bullish',
+      state: 'confirmed',
+      formed_at: bars[2].date,
+      formation_start: bars[2].date,
+      formation_end: bars[10].date,
+      formation_bars: 9,
+      confirmation_date: bars[12].date,
+      key_points: {
+        pivot_1_index: 2,
+        pivot_1_date: bars[2].date,
+        pivot_1: 6.43,
+        pivot_2_index: 6,
+        pivot_2_date: bars[6].date,
+        pivot_2: 8.78,
+        pivot_3_index: 9,
+        pivot_3_date: bars[9].date,
+        pivot_3: 8.13,
+        latest_anchor_index: 10,
+      },
+      neckline: { slope: 0, intercept: 7.23 },
+      evidence: [],
+    };
+    const flag = {
+      ...base,
+      pattern_id: 'flag-1',
+      pattern_type: 'bull_flag',
+      evidence: [{ code: 'flag_geometry', value: { pole_lo0_date: bars[2].date, pole_hi0_date: bars[6].date, known_at: bars[10].date, pole_bars: 5, pole_gain_pct: 0.3, pole_er: 0.8, flag_bars: 4, correction_ratio: 0.25, channel_width_ratio: 0.2, max_wick_pierce_atr: 0.4 } }],
+    };
+    const spring = {
+      ...base,
+      pattern_id: 'spring-1',
+      pattern_type: 'support_spring',
+      evidence: [
+        { code: 'support_floor', value: { floor: 7.23, touch_count: 2 } },
+        { code: 'spring_reclaim', value: { breakdown_start_date: bars[8].date, breakdown_min_low: 6.43, breakdown_depth_ratio: 0.11, base_duration_days: 78, reclaim_date: bars[12].date, reclaim_close: 7.56, reclaim_required_close: 7.42 } },
+      ],
+    };
+    stubAnalysis(
+      analysisPayload({
+        data_quality: { quality_status: 'usable' },
+        decision: {
+          action: 'WAIT',
+          explanation: '等待',
+          reason_codes: [],
+          patterns: [flag, spring],
+          data_warnings: [],
+          timeframe_conflict: false,
+          rank: { confirmed_timeframes: 0 },
+        },
+        patterns: [flag, spring],
+      }),
+    );
+
+    renderDetail('/detail?code=001313&kind=stock&timeframe=1d&pattern_id=flag-1');
+
+    await waitFor(() => expect(screen.getAllByText('查看识别依据')).toHaveLength(2));
+    const summaries = screen.getAllByText('查看识别依据');
+    expect(summaries[0].closest('details')).toHaveAttribute('open');
+    expect(summaries[1].closest('details')).not.toHaveAttribute('open');
+    expect(screen.getByText('旗杆')).toBeInTheDocument();
+    expect(screen.getByText('支撑底价').closest('details')).toBe(summaries[1].closest('details'));
+    expect(screen.getByText('支撑底价').closest('details')).not.toHaveAttribute('open');
+  });
+});

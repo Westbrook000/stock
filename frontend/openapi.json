@@ -906,6 +906,39 @@
             "type": "string",
             "title": "Formed At"
           },
+          "formation_start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Formation Start"
+          },
+          "formation_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Formation End"
+          },
+          "formation_bars": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Formation Bars"
+          },
           "confirmed_at": {
             "title": "Confirmed At"
           },

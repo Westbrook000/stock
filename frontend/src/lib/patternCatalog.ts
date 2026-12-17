@@ -186,8 +186,14 @@ export function dataWarningLabel(warning: unknown): string {
     value = '数据量不足，暂不用于正式判断';
   } else {
     const split = value.match(/^unverified price discontinuity split (\d+) segment\(s\)$/);
+    const malformed = value.match(/^rejected (\d+) malformed OHLCV row\(s\)$/);
+    const duplicate = value.match(/^removed (\d+) duplicate date row\(s\), keeping last$/);
     if (split) {
       value = `发现未核验的价格断点，已分成 ${split[1]} 段分析`;
+    } else if (malformed) {
+      value = `剔除 ${malformed[1]} 条无效 OHLCV 记录`;
+    } else if (duplicate) {
+      value = `合并 ${duplicate[1]} 条重复日期记录（保留最后一条）`;
     }
   }
   return timeframe + value;

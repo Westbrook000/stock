@@ -11,6 +11,7 @@ import {
   type JobStatusResponse,
 } from '../api/caisenApi';
 import { ActionPill } from '../components/ActionPill';
+import { DetailAlertBanner } from '../components/DetailAlertBanner';
 import {
   UNIFIED_FLAG_EXPERIMENTS,
   formatNumber,
@@ -26,14 +27,26 @@ import {
   type PatternLike,
 } from '../lib/patternChart';
 import {
-  evidenceLabel,
+  dataZoomToViewport,
+  panChartViewport,
+  resolveChartWheelIntent,
+  viewportToDataZoom,
+  zoomChartViewport,
+} from '../lib/chartViewport';
+import { buildDetailAlerts } from '../lib/detailAlerts';
+import {
   formatTradePlanLines,
   formatWatchSummary,
-  isInternalEvidence,
   patternEndSummary,
   type TradePlanLike,
   type WatchLike,
 } from '../lib/patternEvidence';
+import { buildPatternEvidenceSections } from '../lib/patternEvidenceSections';
+import {
+  formatFirstConfirmation,
+  formatFormationSpan,
+  formatPatternTerminal,
+} from '../lib/patternFormation';
 import { JOB_TERMINAL_STATUSES } from '../lib/jobs';
 import { formatRefreshSummary, type RefreshJobLike } from '../lib/refreshReport';
 import { isTerminalPattern } from '../lib/scanFilters';
@@ -128,6 +141,7 @@ export function DetailPage() {
   const chartContainerRef = useRef<HTMLDivElement | null>(null);
   const chartPatternRef = useRef<HTMLParagraphElement | null>(null);
   const chartInstanceRef = useRef<echarts.ECharts | null>(null);
+  const latestChartModelRef = useRef<ReturnType<typeof buildDetailChartOption> | null>(null);
 
   const analysisQuery = useQuery({
     queryKey: ['analysis', code, kind, timeframe, experiment],
@@ -218,19 +232,25 @@ export function DetailPage() {
       allBars.length,
       customWindowBars,
     );
-    return buildDetailChartOption({
-      data: {
-        _bars: allBars,
-        _chart_offset: data._chart_offset,
-        code: data.code,
-        timeframe: data.timeframe,
-        chart_is_preview: data.chart_is_preview,
-      },
-      visibleCount,
-      chartCenter,
-      selectedPattern: geometryError ? null : selectedPattern,
-    });
+    try {
+      return buildDetailChartOption({
+        data: {
+          _bars: allBars,
+          _chart_offset: data._chart_offset,
+          code: data.code,
+          timeframe: data.timeframe,
+          chart_is_preview: data.chart_is_preview,
+        },
+        visibleCount,
+        chartCenter,
+        selectedPattern: geometryError ? null : selectedPattern,
+      });
+    } catch {
+      // The selected-pattern effect surfaces geometry parse errors in the top banner.
+      return null;
+    }
   }, [data, allBars, rangePreset, customWindowBars, chartCenter, selectedPattern, geometryError]);
+  latestChartModelRef.current = chartModel;
 
   // Render ECharts
   useEffect(() => {
@@ -248,6 +268,116 @@ export function DetailPage() {
       // Ignore canvas/ECharts errors in headless test environments without canvas
     }
   }, [chartModel]);
+
+  // TradingView-like wheel interaction: vertical wheel / pinch zooms X around
+  // the cursor; horizontal swipe / Shift+wheel pans across full history.
+  useEffect(() => {
+    const container = chartContainerRef.current;
+    if (!container) return;
+    const resolveAnchorRatio = (
+      instance: echarts.ECharts,
+      clientX: number,
+      viewportStart: number,
+      viewportEnd: number,
+    ): number => {
+      const rect = container.getBoundingClientRect();
+      const localX = clientX - rect.left;
+      try {
+        const converter = (instance as unknown as {
+          convertFromPixel?: (finder: { xAxisIndex: number }, value: number) => unknown;
+        }).convertFromPixel;
+        const converted = converter ? converter.call(instance, { xAxisIndex: 0 }, localX) : undefined;
+        if (typeof converted === 'number' && Number.isFinite(converted)) {
+          const span = Math.max(1, viewportEnd - viewportStart);
+          return Math.max(0, Math.min(1, (converted - viewportStart) / span));
+        }
+      } catch {
+        // Fall back to plot-area geometry below.
+      }
+      const plotWidth = rect.width > 0 ? Math.max(1, rect.width - 250) : 1;
+      const left = rect.left + 120;
+      if (clientX >= left && clientX <= left + plotWidth) {
+        return Math.max(0, Math.min(1, (clientX - left) / plotWidth));
+      }
+      if (rect.width > 0) {
+        return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      }
+      return 0.5;
+    };
+    const handleWheel = (event: WheelEvent) => {
+      const model = latestChartModelRef.current;
+      const instance = chartInstanceRef.current;
+      if (!model || !instance) return;
+      const total = model.allBars.length;
+      if (total < 2) return;
+      const intent = resolveChartWheelIntent({
+        deltaX: event.deltaX,
+        deltaY: event.deltaY,
+        deltaMode: event.deltaMode,
+        ctrlKey: event.ctrlKey,
+        shiftKey: event.shiftKey,
+      });
+      if (!intent) return;
+      event.preventDefault();
+      let viewport = { start: model.first, end: model.last };
+      try {
+        const rawOption = (instance as unknown as {
+          getOption?: () => { dataZoom?: Array<{ start?: number; end?: number }> };
+        }).getOption?.();
+        const zoom = rawOption?.dataZoom?.[0];
+        if (
+          zoom &&
+          typeof zoom.start === 'number' &&
+          Number.isFinite(zoom.start) &&
+          typeof zoom.end === 'number' &&
+          Number.isFinite(zoom.end)
+        ) {
+          viewport = dataZoomToViewport(zoom.start, zoom.end, total);
+        }
+      } catch {
+        // Keep the React-computed viewport when the chart instance is unavailable.
+      }
+      let next;
+      if (intent.kind === 'zoom') {
+        const anchorRatio = resolveAnchorRatio(instance, event.clientX, viewport.start, viewport.end);
+        next = zoomChartViewport({
+          start: viewport.start,
+          end: viewport.end,
+          total,
+          delta: intent.delta,
+          anchorRatio,
+        });
+      } else {
+        const rect = container.getBoundingClientRect();
+        const plotWidth = Math.max(1, (rect.width || 800) - 250);
+        const span = viewport.end - viewport.start + 1;
+        const deltaBars = (intent.delta / plotWidth) * span * 1.5;
+        next = panChartViewport({
+          start: viewport.start,
+          end: viewport.end,
+          total,
+          deltaBars,
+        });
+      }
+      const zoomRange = viewportToDataZoom(next, total);
+      try {
+        const dispatcher = (instance as unknown as {
+          dispatchAction?: (action: Record<string, unknown>) => void;
+        }).dispatchAction;
+        dispatcher?.call(instance, { type: 'dataZoom', start: zoomRange.start, end: zoomRange.end });
+      } catch {
+        // The React state update below still applies the new viewport.
+      }
+      const count = next.end - next.start + 1;
+      const presets = [60, 120, 250, 500];
+      const matchedPreset = presets.find((preset) => preset === count);
+      setCustomWindowBars(count);
+      setChartCenter((next.start + next.end + 1) / 2);
+      setRangePreset(count >= total ? 'all' : matchedPreset ? String(matchedPreset) : 'custom');
+    };
+    container.addEventListener('wheel', handleWheel, { passive: false });
+    return () => container.removeEventListener('wheel', handleWheel);
+  }, []);
 
   useEffect(() => {
     const handleResize = () => {
@@ -427,18 +557,29 @@ export function DetailPage() {
     (p) => p.pattern_id === selectedPattern?.pattern_id,
   );
 
-  const chartNote = geometryError
-    ? geometryError
-    : data?.chart_is_preview
-      ? '周线预览 · 不产生正式信号'
-      : chartModel
-        ? `显示 ${chartModel.bars.length.toLocaleString()} / ${chartModel.allBars.length.toLocaleString()} 根${data?.timeframe === '1w' ? '周' : '日'}K · 可拖动下方滑块或滚轮缩放`
-        : '';
+  const alerts = useMemo(
+    () =>
+      buildDetailAlerts({
+        isError: analysisQuery.isError,
+        errorMessage:
+          analysisQuery.isError
+            ? analysisQuery.error instanceof Error
+              ? analysisQuery.error.message
+              : String(analysisQuery.error)
+            : undefined,
+        geometryError,
+        data,
+        selectedPattern,
+      }),
+    [analysisQuery.isError, analysisQuery.error, geometryError, data, selectedPattern],
+  );
 
   const isRefreshBusy = refreshMutation.isPending || Boolean(refreshJobId);
 
   return (
     <div className="space-y-5">
+      <DetailAlertBanner alerts={alerts} />
+
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">形态详情</h1>
@@ -587,9 +728,6 @@ export function DetailPage() {
               回到最新
             </button>
           </div>
-          <span role="status" className="text-xs text-slate-500">
-            {chartNote}
-          </span>
         </div>
 
         {/* Refresh status & provenance report */}
@@ -665,25 +803,9 @@ export function DetailPage() {
         </div>
       </section>
 
-      {/* Error State */}
-      {analysisQuery.isError && (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">
-          分析失败：
-          {analysisQuery.error instanceof Error
-            ? analysisQuery.error.message
-            : String(analysisQuery.error)}
-        </div>
-      )}
-
       {/* Decision & Pattern Cards */}
       {data && (
         <div className="space-y-4">
-          {data.decision?.timeframe_conflict && (
-            <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900">
-              日线与周线方向冲突：请分别查看两周期结构。
-            </div>
-          )}
-
           <DecisionCard decision={data.decision} />
 
           <div className="space-y-3">
@@ -763,13 +885,12 @@ function DecisionCard({ decision }: { decision: AnalysisResponse['decision'] }) 
       </div>
       <div>
         日线/周线确认数：{String((decision.rank as { confirmed_timeframes?: number } | undefined)?.confirmed_timeframes ?? 0)}{' '}
-        · 方向冲突：{decision.timeframe_conflict ? '是' : '否'} · 排序依据：
+        · 排序依据：
         {plan
           ? `${target}，${plan.reward_risk == null ? '—' : `${formatNumber(plan.reward_risk)}R`}，风险 ${formatNumber((plan.planned_risk_pct || 0) * 100)}%`
           : '没有通过确认的计划'}
       </div>
       <div>原因：{reasons}</div>
-      <div className="text-xs text-slate-500">量能仅作辅助，不作买入门槛。</div>
       {decision.action === 'WATCH' && decision.watch?.[0] && (
         <div className="text-xs text-amber-800">
           {formatWatchSummary(decision.watch[0] as unknown as WatchLike)}
@@ -804,15 +925,19 @@ function PatternCard({
   selected: boolean;
   onSelect: () => void;
 }) {
-  const pivotDate = (pattern.evidence ?? []).find((item) => item.code === 'confirmed_date')?.value;
-  const confirmed = pattern.confirmation_date || (typeof pivotDate === 'string' ? pivotDate : '') || '—';
-  const confirmationLabel = pattern.confirmation_date ? '价格确认' : '结构点确认';
   const overlaps = ((pattern.evidence ?? []).find(
     (item) => item.code === 'competing_topology_labels',
   )?.value ?? []) as string[];
   const endSummary = patternEndSummary(pattern);
-  const visibleEvidence = (pattern.evidence ?? []).filter((item) => !isInternalEvidence(item));
+  const evidenceSections = buildPatternEvidenceSections(pattern);
   const planLines = formatTradePlanLines(pattern.trade_plan);
+  const formationLine = [
+    formatFormationSpan(pattern),
+    formatFirstConfirmation(pattern),
+    formatPatternTerminal(pattern),
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   return (
     <article
@@ -837,9 +962,7 @@ function PatternCard({
               {pattern.timeframe === '1w' ? '周线' : '日线'} · {stateLabel(pattern)}
             </span>
           </div>
-          <div className="text-xs text-slate-500">
-            形成 {pattern.formed_at || '—'} · {confirmationLabel} {confirmed}
-          </div>
+          <div className="text-xs text-slate-500">{formationLine}</div>
           {pattern.flags?.includes('ambiguous_structure') && (
             <div className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900">
               <strong>候选形态有重叠，暂不生成买卖计划</strong>
@@ -852,16 +975,26 @@ function PatternCard({
             </div>
           )}
           {endSummary && <div className="text-xs text-slate-500">{endSummary}</div>}
-          <details className="pt-1 text-xs text-slate-600">
-            <summary className="cursor-pointer font-medium text-slate-700">查看识别依据</summary>
-            <div className="mt-1.5 space-y-1 rounded-lg bg-slate-50 p-2.5">
-              <div className="text-slate-500">
-                引擎 {pattern.rule_version || '—'} · 规则集 {pattern.source_rule_version || '—'} ·
-                数据 {pattern.data_version || '—'}
+          {evidenceSections.length > 0 && (
+            <details open={selected} className="pt-1 text-xs text-slate-600">
+              <summary className="cursor-pointer font-medium text-slate-700">查看识别依据</summary>
+              <div className="mt-2 space-y-2 rounded-lg bg-slate-50 p-2.5">
+                {evidenceSections.map((section) => (
+                  <section key={section.title} className="space-y-1">
+                    <h4 className="font-semibold text-slate-700">{section.title}</h4>
+                    <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 sm:grid-cols-3">
+                      {section.items.map((item) => (
+                        <div key={item.label} className="min-w-0">
+                          <dt className="text-[11px] text-slate-500">{item.label}</dt>
+                          <dd className="font-medium text-slate-800">{item.value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </section>
+                ))}
               </div>
-              <div>{visibleEvidence.map((item) => evidenceLabel(item)).join(' · ')}</div>
-            </div>
-          </details>
+            </details>
+          )}
           {planLines && (
             <div className="mt-2 rounded-lg bg-slate-50 p-2.5 text-xs text-slate-700 space-y-0.5">
               <div>

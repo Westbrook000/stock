@@ -16,8 +16,6 @@ const LABELS: Record<string, Record<string, string>> = {
   kind: { stock: '股票', etf: 'ETF' },
   timeframe: { '1d': '日线', '1w': '周线' },
   shape: {
-    w_bottom: 'W底',
-    inverse_head_shoulders: '头肩底',
     triangle_bottom: '底部三角形',
     pure_neckline_bottom: '纯颈线大底',
     bull_flag: '上升旗形',

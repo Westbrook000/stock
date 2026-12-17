@@ -173,6 +173,14 @@ def test_openapi_schema_exposes_all_v1_routes_and_pydantic_models() -> None:
     analysis_props = components["AnalysisResponse"]["properties"]
     assert "_bars" in analysis_props
     assert "_chart_offset" in analysis_props
+    for model_name in ("ScanPatternSummary", "AnalysisPattern"):
+        pattern_props = components[model_name]["properties"]
+        assert "parent_id" not in pattern_props
+        assert "execution_suppressed" not in pattern_props
+    assert "nested_in_main_bottom" not in components["TradePlan"]["properties"].get(
+        "reason_codes", {}
+    ).get("items", {}).get("enum", [])
+    assert "main_structure_not_selected_primary" not in str(schema)
 
 
 def test_http_contract_health_retired_410_and_404_routes() -> None:

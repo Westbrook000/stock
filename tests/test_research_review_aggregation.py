@@ -41,7 +41,7 @@ def test_stratification_uses_frozen_boundary_daily_close_and_atr_definitions():
         {"date": "2025-01-03", "open": 10, "high": 10.5, "low": 9, "close": 9.5},
         {"date": "2025-01-04", "open": 9.5, "high": 10, "low": 9, "close": 9.5},
     ])
-    pattern = {"pattern_id": "p", "pattern_type": "w_bottom", "neckline": {"slope": 0.0},
+    pattern = {"pattern_id": "p", "pattern_type": "pure_neckline_bottom", "neckline": {"slope": 0.0},
                "evidence": [{"code": "main_structure", "value": {
                    "pivot_scale": "2atr_5pct", "neckline_independent_test_count": 2}},
                             {"code": "neckline_breakout", "value": {
@@ -49,7 +49,7 @@ def test_stratification_uses_frozen_boundary_daily_close_and_atr_definitions():
                                 "frozen_neckline": 10, "atr14_previous": 2}}]}
     signal = {"signal_date": "2025-01-01", "entry_date": "2025-01-02",
               "patterns": [pattern]}
-    trade = {"pattern_ids": ["p"], "pattern_types": ["w_bottom"],
+    trade = {"pattern_ids": ["p"], "pattern_types": ["pure_neckline_bottom"],
              "signal_date": "2025-01-01", "entry_date": "2025-01-02",
              "exit_date": "2025-01-04", "exit_reason": "stop_loss",
              "holding_sessions": 2, "pnl": -8000}

@@ -17,7 +17,7 @@ LOT_SIZE = 100
 TARGET_METHOD = "signal_pattern_first_measured_target"
 SUPPORT_SPRING_TARGET_FRACTION = 0.20
 SUPPORT_SPRING_TARGET_METHOD = "fixed_20pct_entry_target"
-MAIN_BOTTOM_TYPES = frozenset({"w_bottom", "inverse_head_shoulders", "triangle_bottom", "pure_neckline_bottom"})
+MAIN_BOTTOM_TYPES = frozenset({"triangle_bottom", "pure_neckline_bottom"})
 PATTERN_TYPES = set(MAIN_BOTTOM_TYPES) | {"bull_flag", "triangle_top"}
 
 
@@ -288,11 +288,7 @@ def measured_pattern_target(
         neckline_at_signal = float(frozen_neckline) if frozen_neckline is not None else slope * signal_index + intercept
     except (KeyError, TypeError, ValueError, IndexError):
         return None
-    if pattern_type == "w_bottom":
-        height = neckline_at_signal - sum(price for _, price in low_pivots) / len(low_pivots)
-    elif pattern_type == "inverse_head_shoulders":
-        height = neckline_at_signal - min(price for _, price in low_pivots)
-    elif pattern_type == "triangle_bottom":
+    if pattern_type == "triangle_bottom":
         lower_slope = (
             (low_pivots[-1][1] - low_pivots[0][1]) / (low_pivots[-1][0] - low_pivots[0][0])
             if low_pivots[-1][0] != low_pivots[0][0]

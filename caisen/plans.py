@@ -9,7 +9,7 @@ from .pattern_engine.patterns import _at
 from .pattern_engine.primitives import flag_structure_exit_buffer
 
 BUY_CANDIDATE_PATTERN_TYPES = frozenset({
-    'w_bottom', 'inverse_head_shoulders', 'triangle_bottom', 'pure_neckline_bottom', 'bull_flag',
+    'triangle_bottom', 'pure_neckline_bottom', 'bull_flag',
     'support_spring', 'triangle_top',
 })
 
@@ -47,7 +47,6 @@ def build_trade_plan(pattern, entry_price, cash=100000, lot_size=100, bars=None,
     p = pattern.to_dict() if hasattr(pattern, 'to_dict') else dict(pattern)
     evidence = {item['code']: item.get('value') for item in p.get('evidence', [])}
     main = evidence.get('main_structure') or {}
-    selection = evidence.get('main_selection') or {}
     reasons = []
     entry = float(entry_price)
     valid_entry = math.isfinite(entry) and entry > 0
@@ -59,20 +58,8 @@ def build_trade_plan(pattern, entry_price, cash=100000, lot_size=100, bars=None,
         reasons.append('pattern_not_confirmed_bullish')
     if 'ambiguous_structure' in (p.get('flags') or []):
         reasons.append('ambiguous_structure')
-    if p.get('parent_id') or (evidence.get('execution_suppression') or {}).get('suppressed'):
-        reasons.append('nested_in_main_bottom')
-    if main:
-        if main.get('role') != 'main' or main.get('signal_eligible') is not True:
-            reasons.append('main_structure_not_signal_eligible')
-        instance_id = (evidence.get('joint_lifecycle') or evidence.get('lifecycle') or {}).get('instance_id')
-        primary_instance_id = selection.get('primary_instance_id')
-        same_primary = (
-            primary_instance_id == instance_id
-            if primary_instance_id and instance_id
-            else selection.get('primary_pattern_id') == p.get('pattern_id')
-        )
-        if selection.get('selected') is not True or not same_primary:
-            reasons.append('main_structure_not_selected_primary')
+    if main and (main.get('role') != 'main' or main.get('signal_eligible') is not True):
+        reasons.append('main_structure_not_signal_eligible')
 
     confirmation_date = p.get('confirmation_date')
     date_to_index = {}

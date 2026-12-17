@@ -48,7 +48,7 @@ def bottom_pattern_fixture(pattern_type, early_break=False):
     return frame, pivots
 
 
-@pytest.mark.parametrize("pattern_type", ["w_bottom", "inverse_head_shoulders", "triangle_bottom"])
+@pytest.mark.parametrize("pattern_type", ["triangle_bottom"])
 def test_detector_emits_each_aged_low_pattern_when_it_first_breaks_after_maturity(pattern_type):
     frame, pivots = bottom_pattern_fixture(pattern_type)
 
@@ -65,7 +65,7 @@ def test_detector_emits_each_aged_low_pattern_when_it_first_breaks_after_maturit
     assert evidence["pattern_quality_pass"] is True
 
 
-@pytest.mark.parametrize("pattern_type", ["w_bottom", "inverse_head_shoulders", "triangle_bottom"])
+@pytest.mark.parametrize("pattern_type", ["triangle_bottom"])
 def test_detector_permanently_drops_each_low_pattern_after_an_early_break(pattern_type):
     frame, pivots = bottom_pattern_fixture(pattern_type, early_break=True)
 

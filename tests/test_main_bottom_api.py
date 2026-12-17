@@ -131,7 +131,7 @@ def test_scan_exposes_and_uses_exact_same_day_emitted_signal_ids():
     event_date = "2026-10-16"
     signal = {"signal_date": event_date, "entry_date": None,
               "pattern_ids": ["primary", "secondary-flag"],
-              "pattern_types": ["w_bottom", "bull_flag"],
+              "pattern_types": ["pure_neckline_bottom", "bull_flag"],
               "pattern": {"pattern_id": "primary"},
               "patterns": [{"pattern_id": "primary"}, {"pattern_id": "secondary-flag"}]}
     recognition = {"patterns": [], "signals": [signal], "performance": {}}
@@ -175,7 +175,7 @@ def test_analysis_maps_window_indices_to_full_chart():
     daily = _bars(pd.bdate_range("2010-01-04", "2026-10-28"))
     weekly = _bars(pd.date_range("2010-01-08", "2026-10-23", freq="W-FRI"))
     main = Pattern(
-        pattern_id="main-chart", code="000001", kind="stock", timeframe="1d", pattern_type="w_bottom",
+        pattern_id="main-chart", code="000001", kind="stock", timeframe="1d", pattern_type="pure_neckline_bottom",
         direction="bullish", state="forming", formed_at="2022-01-01", confirmed_at=None,
         key_points={"pivot_1_index":2,"pivot_1_date":"2021-10-29","pivot_1":8.0,
                     "pivot_2_index":20,"pivot_2_date":"2021-11-24","pivot_2":12.0,
@@ -225,7 +225,7 @@ def test_analysis_maps_window_indices_to_full_chart():
 def test_snapshot_keeps_all_main_events_of_one_existing_family():
     def make_event(pattern_id, formed_at, is_main):
         return Pattern(
-            pattern_id=pattern_id, code="000001", kind="stock", timeframe="1d", pattern_type="w_bottom",
+            pattern_id=pattern_id, code="000001", kind="stock", timeframe="1d", pattern_type="pure_neckline_bottom",
             direction="bullish", state="forming", formed_at=formed_at, confirmed_at=None,
             evidence=[{"code":"main_structure","value":{"role":"main"}}] if is_main else [],
         )
@@ -240,27 +240,27 @@ def test_snapshot_keeps_all_main_events_of_one_existing_family():
     assert {pattern.pattern_id for pattern in result} == {"main-old", "main-new", "legacy-new"}
 
 
-def test_current_decision_uses_selected_main_not_historical_confirmations():
-    def event(pattern_id, direction, state, selected, role="main"):
+def test_decision_includes_every_active_main_structure_regardless_of_primary_selection():
+    def event(pattern_id, pattern_type, direction, state, selected, role="main"):
         return Pattern(
-            pattern_id=pattern_id, code="000001", kind="stock", timeframe="1d", pattern_type="w_bottom",
+            pattern_id=pattern_id, code="000001", kind="stock", timeframe="1d", pattern_type=pattern_type,
             direction=direction, state=state, formed_at="2020-01-01", confirmed_at=10,
             evidence=([{"code":"main_structure","value":{"role":role,"signal_eligible":True}},
                       {"code":"main_selection","value":{"selected":selected}}] if role else []),
         )
-    historical_bear = event("old-main", "bearish", "confirmed", False)
-    selected_main = event("selected-main", "bullish", "forming", True)
-    legacy = event("legacy", "bearish", "confirmed", False, role=None)
+    primary_main = event("primary-main", "pure_neckline_bottom", "bullish", "forming", True)
+    co_confirmed_main = event("co-confirmed-main", "triangle_bottom", "bullish", "forming", False)
+    legacy = event("legacy", "spring", "bearish", "confirmed", False, role=None)
 
-    selected = _decision_patterns_by_timeframe({"1d":[historical_bear,selected_main,legacy]})
+    selected = _decision_patterns_by_timeframe({"1d":[primary_main, co_confirmed_main, legacy]})
 
-    assert [item.pattern_id for item in selected["1d"]] == ["selected-main"]
+    assert [item.pattern_id for item in selected["1d"]] == ["primary-main", "co-confirmed-main"]
 
 
 def test_current_decision_does_not_reselect_an_expired_structure():
     expired = Pattern(
         pattern_id="expired", code="000008", kind="stock", timeframe="1d",
-        pattern_type="w_bottom", direction="bullish", state="expired",
+        pattern_type="pure_neckline_bottom", direction="bullish", state="expired",
         formed_at="2024-10-18", confirmed_at=None, evidence=[
             {"code": "main_structure", "value": {"role": "main", "signal_eligible": False,
                 "terminal_state": "expired"}},

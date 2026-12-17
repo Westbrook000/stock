@@ -4,7 +4,7 @@ import pytest
 from caisen.decision import _label, rank_scan_results, synthesize_decision
 
 
-def pattern(pattern_type="w_bottom", direction="bullish", state="confirmed", targets=None, **extra):
+def pattern(pattern_type="triangle_bottom", direction="bullish", state="confirmed", targets=None, **extra):
     result = {
         "pattern_id": "id-" + pattern_type,
         "code": "000001",
@@ -42,7 +42,7 @@ def test_confirmed_bullish_plan_does_not_require_metadata_verification():
     )
 
     assert result["action"] == "CONSIDER_BUY"
-    assert result["selected_plan"]["pattern_id"] == "id-w_bottom"
+    assert result["selected_plan"]["pattern_id"] == "id-triangle_bottom"
     assert "volume_data_unverified" not in result["selected_plan"]["reason_codes"]
     assert result["data_quality"]["1w"] == "insufficient"
     assert result["selected_plan"]["data_warnings"] == []
@@ -65,7 +65,7 @@ def test_only_first_confirmation_day_can_create_a_scan_buy_action():
 def test_complete_main_bottom_waiting_for_neckline_is_not_labeled_as_unformed():
     candidate = pattern(state="forming", evidence=[{"code": "main_structure", "value": {"role": "main"}}])
 
-    assert _label(candidate) == "W底，已成型，等待颈线有效突破"
+    assert _label(candidate) == "收敛三角形底部，已成型，等待颈线有效突破"
 
 
 def test_expired_pattern_is_not_kept_as_an_active_decision_pattern():
@@ -80,8 +80,8 @@ def test_expired_pattern_is_not_kept_as_an_active_decision_pattern():
     assert result["reason_codes"] == ["no_current_pattern"]
 
 
-def test_only_three_migrated_bullish_bottom_shapes_can_create_buy_plans():
-    allowed = ("w_bottom", "inverse_head_shoulders", "triangle_bottom", "bull_flag", "triangle_top")
+def test_only_migrated_bullish_bottom_shapes_can_create_buy_plans():
+    allowed = ("triangle_bottom", "pure_neckline_bottom", "bull_flag", "triangle_top")
     excluded = ("spring", "bear_flag", "m_top", "false_breakout", "head_shoulders")
 
     for pattern_type in allowed:
@@ -116,7 +116,7 @@ def test_only_three_migrated_bullish_bottom_shapes_can_create_buy_plans():
 
 
 def test_one_qualified_timeframe_is_sufficient_for_buy_recommendation():
-    daily = pattern("w_bottom", volume_verified=True, execution_rules_verified=True)
+    daily = pattern(volume_verified=True, execution_rules_verified=True)
     weekly = pattern("triangle_bottom", volume_verified=False, execution_rules_verified=True,
                      timeframe="1w", state="forming", confirmation_date=None)
     result = synthesize_decision(
@@ -129,7 +129,7 @@ def test_one_qualified_timeframe_is_sufficient_for_buy_recommendation():
 
 
 def test_main_bottom_shapes_can_pass_without_volume_and_use_fixed_fill_risk():
-    for pattern_type in ("w_bottom", "inverse_head_shoulders", "triangle_bottom"):
+    for pattern_type in ("triangle_bottom", "pure_neckline_bottom"):
         candidate = pattern(
             pattern_type, volume_verified=False, execution_rules_verified=True,
             evidence=[{"code":"main_structure", "value":{"role":"main","signal_eligible":True}},
@@ -154,7 +154,7 @@ def test_main_bottom_shapes_can_pass_without_volume_and_use_fixed_fill_risk():
 
 def test_main_bottom_requires_explicit_structure_signal_eligibility():
     candidate = pattern(
-        "w_bottom", volume_verified=False,
+        "triangle_bottom", volume_verified=False,
         evidence=[{"code":"main_structure", "value":{"role":"main","signal_eligible":False}},
                   {"code":"targets", "value":{"available":True,"prices":[12.0]}}],
     )
@@ -168,26 +168,39 @@ def test_main_bottom_requires_explicit_structure_signal_eligibility():
     assert "main_structure_not_signal_eligible" in result["candidate_plans"][0]["reason_codes"]
 
 
-def test_selected_main_structure_suppresses_nested_child_buy_plan():
+def test_same_day_main_structures_and_former_nested_children_compete_independently():
     main = pattern(
-        "w_bottom", pattern_id="main", volume_verified=False,
+        "pure_neckline_bottom", pattern_id="main", volume_verified=False,
         evidence=[{"code":"main_structure", "value":{"role":"main","signal_eligible":True}},
                   {"code":"main_selection", "value":{"selected":True,"primary_pattern_id":"main"}},
                   {"code":"targets", "value":{"available":True,"prices":[12.0]}}],
     )
-    child = pattern("bull_flag", pattern_id="child", parent_id="main",
-                    volume_verified=True, execution_rules_verified=True,
+    second_main = pattern(
+        "triangle_bottom", pattern_id="second-main", volume_verified=False,
+        evidence=[{"code":"main_structure", "value":{"role":"main","signal_eligible":True}},
+                  {"code":"main_selection", "value":{"selected":False,"primary_pattern_id":"main"}},
+                  {"code":"targets", "value":{"available":True,"prices":[13.0]}}],
+    )
+    child = pattern("bull_flag", pattern_id="child",
+                    volume_verified=False, execution_rules_verified=True,
                     evidence=[{"code":"execution_suppression",
-                               "value":{"suppressed":True,"reason":"nested_in_main_bottom","parent_id":"main"}}])
+                               "value":{"suppressed":True,"reason":"nested_in_main_bottom","parent_id":"main"}},
+                              {"code":"targets", "value":{"available":True,"prices":[12.5]}}])
     result = synthesize_decision(
-        "000001", "stock", {"1d": [main, child]},
+        "000001", "stock", {"1d": [main, second_main, child]},
         {"1d": 10.0}, {"1d": "usable"},
         bars_by_timeframe={"1d": scan_bars()},
     )
 
     assert result["action"] == "CONSIDER_BUY"
-    assert [plan["pattern_id"] for plan in result["candidate_plans"]] == ["main"]
-    assert result["selected_plan"]["pattern_id"] == "main"
+    assert [plan["pattern_id"] for plan in result["candidate_plans"]] == [
+        "main", "second-main", "child",
+    ]
+    assert result["selected_plan"]["pattern_id"] == "second-main"
+    assert all("nested_in_main_bottom" not in plan["reason_codes"]
+               for plan in result["candidate_plans"])
+    assert all("main_structure_not_selected_primary" not in plan["reason_codes"]
+               for plan in result["candidate_plans"])
 
 
 def test_target_reached_shape_is_visible_but_not_actionable():
@@ -225,20 +238,20 @@ def test_competing_topology_waits_without_a_buy_plan():
     assert result["patterns"][0]["display_label"].endswith("结构存在歧义")
 
 
-def test_forming_pattern_waits_and_keeps_w_bottom_unconfirmed_label():
+def test_forming_pattern_waits_and_keeps_unconfirmed_label():
     result = synthesize_decision(
         "000001", "stock", {"1d": [pattern(state="forming")]},
         {"1d": 10.0}, {"1d": "usable"},
     )
 
     assert result["action"] == "WAIT"
-    assert result["patterns"][0]["display_label"] == "W底，未确认"
+    assert result["patterns"][0]["display_label"] == "收敛三角形底部，未确认"
     assert "pattern_waiting_for_breakout" in result["reason_codes"]
     assert result["candidate_plans"] == []
 
 
 def test_each_buy_candidate_stays_visible_and_waits_before_its_confirmation_breakout():
-    for pattern_type in ("w_bottom", "inverse_head_shoulders", "triangle_bottom"):
+    for pattern_type in ("triangle_bottom", "pure_neckline_bottom"):
         result = synthesize_decision(
             "000001", "stock", {"1d": [pattern(pattern_type, state="forming")]},
             {"1d": 10.0}, {"1d": "usable"},
@@ -278,7 +291,7 @@ def test_unsupported_bearish_pattern_does_not_enter_new_path_conflict_logic():
     assert result["action"] == "CONSIDER_BUY"
     assert result["timeframe_conflict"] is False
     assert "timeframe_direction_conflict" not in result["reason_codes"]
-    assert {item["pattern_type"] for item in result["patterns"]} == {"w_bottom"}
+    assert {item["pattern_type"] for item in result["patterns"]} == {"triangle_bottom"}
 
 
 def test_unsupported_bearish_signal_does_not_trigger_sell_warning():
@@ -359,7 +372,7 @@ def test_buy_scan_sort_is_rule_based_and_stable():
 def test_decision_only_selects_pattern_ids_from_emitted_first_confirmation_signals():
     selected = pattern(pattern_id="emitted-primary", confirmation_date="2026-10-10",
                        evidence=[{"code": "targets", "value": {"available": True, "prices": [13.0]}}])
-    sibling = pattern("inverse_head_shoulders", pattern_id="unemitted-sibling",
+    sibling = pattern("pure_neckline_bottom", pattern_id="unemitted-sibling",
                       confirmation_date="2026-10-10",
                       evidence=[{"code": "targets", "value": {"available": True, "prices": [14.0]}}])
     bars = pd.DataFrame({"date": ["2026-10-10"], "close": [10.0], "high": [10.1], "low": [9.9]})
@@ -373,7 +386,7 @@ def test_decision_only_selects_pattern_ids_from_emitted_first_confirmation_signa
 
 
 def test_missing_primary_target_waits_instead_of_using_valid_secondary_flag_target():
-    primary = pattern("w_bottom", pattern_id="emitted-main",
+    primary = pattern("triangle_bottom", pattern_id="emitted-main",
                       evidence=[
                           {"code": "main_structure", "value": {"role": "main", "signal_eligible": True}},
                           {"code": "main_selection", "value": {"selected": True,
@@ -397,7 +410,7 @@ def test_missing_primary_target_waits_instead_of_using_valid_secondary_flag_targ
 
 def test_main_bottom_keeps_neckline_as_structure_reference_but_stop_uses_actual_fill():
     candidate = pattern(
-        "w_bottom", pattern_id="main-stop", invalidation=8.0, targets=[16.0],
+        "triangle_bottom", pattern_id="main-stop", invalidation=8.0, targets=[16.0],
         evidence=[
             {"code":"main_structure","value":{"role":"main","signal_eligible":True,
              "neckline_at_observed":13.0,"plan_stop_level":12.98,"support_lower":8.0,
@@ -468,7 +481,7 @@ def test_watch_candidates_respect_coordinate_offset_only_for_v8_global_scales():
     # V7 main_bottoms keep local window coordinates (level evaluated at local index=10, NOT 110)
     v7_line = {"slope": -0.1, "intercept": 11.2}  # at local index=10 => 10.2; at 110 => 0.2 (< close!)
     v7_w = pattern(
-        "w_bottom",
+        "triangle_bottom",
         state="forming",
         confirmation_date=None,
         key_points={"pivot_scale": "2ATR"},

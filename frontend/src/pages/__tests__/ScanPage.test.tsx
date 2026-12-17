@@ -47,7 +47,7 @@ describe('ScanPage workbench slice', () => {
                 rule_version: 'caisen-v17',
                 app_version: '0.1.0',
                 broker_orders: false,
-                scan_pattern_types: ['w_bottom', 'bull_flag', 'support_spring'],
+                scan_pattern_types: ['pure_neckline_bottom', 'bull_flag', 'support_spring'],
                 recognition_experiment: 'unified_bull_flag_market',
                 source_identity: {},
                 pid: 1,
@@ -95,7 +95,7 @@ describe('ScanPage workbench slice', () => {
                     patterns: [
                       {
                         pattern_id: 'p1',
-                        pattern_type: 'w_bottom',
+                        pattern_type: 'pure_neckline_bottom',
                         timeframe: '1d',
                         state: 'confirmed',
                         confirmation_date: '2026-12-10',
@@ -148,7 +148,7 @@ describe('ScanPage workbench slice', () => {
                 rule_version: 'caisen-v17',
                 app_version: '0.1.0',
                 broker_orders: false,
-                scan_pattern_types: ['w_bottom', 'bull_flag'],
+                scan_pattern_types: ['pure_neckline_bottom', 'bull_flag'],
                 recognition_experiment: 'unified_bull_flag_market',
                 source_identity: {},
                 pid: 1,
@@ -175,7 +175,7 @@ describe('ScanPage workbench slice', () => {
                 scanned: 1,
                 total: 1,
                 result_count: 1,
-                pattern_types: ['w_bottom', 'bull_flag'],
+                pattern_types: ['pure_neckline_bottom', 'bull_flag'],
               }),
           };
         }

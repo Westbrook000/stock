@@ -75,9 +75,8 @@ def representative_patterns(row, by_type=False):
         matches = [p for p in row.get("patterns", []) or []
                    if p.get("timeframe") == timeframe and p.get("state") not in _TERMINAL]
         marked = next((p for p in matches if p.get("pattern_id") in relevant), None)
-        primary = [p for p in matches if not p.get("parent_id") and not p.get("execution_suppressed")]
-        main = [p for p in primary if p.get("selected_main") or p.get("is_main_structure")]
-        selected = marked or max(main or primary, default=None,
+        main = [p for p in matches if p.get("selected_main") or p.get("is_main_structure")]
+        selected = marked or max(main or matches, default=None,
                                  key=lambda p: p.get("confirmation_date") or p.get("formed_at") or "")
         if selected and not by_type:
             yield {k:selected[k] for k in _PATTERN_FIELDS if selected.get(k) is not None}
@@ -87,7 +86,7 @@ def representative_patterns(row, by_type=False):
                 group = pattern.get("pattern_type")
                 if not group:
                     continue
-                key = (pattern is selected, pattern in main, pattern in primary,
+                key = (pattern is selected, pattern in main,
                        pattern.get("confirmation_date") or pattern.get("formed_at") or "")
                 if group not in best or key > best[group][0]:
                     best[group] = (key, pattern)

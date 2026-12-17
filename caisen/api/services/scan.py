@@ -274,12 +274,6 @@ def _analyze_scan_instrument(
                     False,
                 )
             )
-            suppressed = any(
-                item.get("code") == "execution_suppression"
-                and isinstance(item.get("value"), dict)
-                and item["value"].get("suppressed") is True
-                for item in p.evidence
-            )
             pattern_rows.append(
                 {
                     "pattern_id": p.pattern_id,
@@ -290,10 +284,8 @@ def _analyze_scan_instrument(
                     "formed_at": p.formed_at,
                     "confirmation_date": p.confirmation_date,
                     "evidence": p.evidence,
-                    "parent_id": p.parent_id,
                     "is_main_structure": is_main,
                     "selected_main": selected_main,
-                    "execution_suppressed": suppressed,
                 }
             )
         row: Dict[str, Any] = {
@@ -623,6 +615,36 @@ def list_scans_service(page: int = 1) -> Dict[str, Any]:
     return {"items": items, "total": total, "page": page, "page_size": 50}
 
 
+_LEGACY_SUPPRESSION_FIELDS = ("parent_id", "execution_suppressed")
+_LEGACY_SUPPRESSION_EVIDENCE = ("execution_suppression", "main_children")
+
+
+def _strip_legacy_pattern_fields(item: Dict[str, Any]) -> Dict[str, Any]:
+    """Silently ignore suppressed parent/child fields left in historical scan rows."""
+    cleaned = dict(item)
+    patterns = cleaned.get("patterns")
+    if isinstance(patterns, list):
+        stripped: List[Any] = []
+        for pattern in cast(List[Any], patterns):
+            if not isinstance(pattern, dict):
+                stripped.append(pattern)
+                continue
+            source = cast(Dict[str, Any], pattern)
+            row: Dict[str, Any] = {key: value for key, value in source.items()
+                                   if key not in _LEGACY_SUPPRESSION_FIELDS}
+            evidence = row.get("evidence")
+            if isinstance(evidence, list):
+                row["evidence"] = [
+                    entry for entry in cast(List[Any], evidence)
+                    if not (isinstance(entry, dict)
+                            and cast(Dict[str, Any], entry).get("code")
+                            in _LEGACY_SUPPRESSION_EVIDENCE)
+                ]
+            stripped.append(row)
+        cleaned["patterns"] = stripped
+    return cleaned
+
+
 def scan_results_service(
     scan_id: str,
     q: Optional[str] = None,
@@ -662,7 +684,7 @@ def scan_results_service(
     except ValueError as exc:
         raise HTTPException(400, str(exc))
     return {
-        "items": items,
+        "items": [_strip_legacy_pattern_fields(item) for item in items],
         "total": total,
         "page": page,
         "page_size": 50,

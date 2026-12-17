@@ -111,7 +111,7 @@ def test_scan_date_window_with_no_rows_keeps_insufficient_data_row():
 def test_scan_pattern_display_prefilter_does_not_narrow_scan_or_decision_inputs():
     instrument = InstrumentFile("000001", "stock", "one.csv")
     w_bottom = Pattern(pattern_id="w", code="000001", kind="stock", timeframe="1d",
-                       pattern_type="w_bottom", direction="bullish", state="confirmed",
+                       pattern_type="pure_neckline_bottom", direction="bullish", state="confirmed",
                        formed_at="2026-10-01", confirmed_at=2, confirmation_date="2026-10-15",
                        evidence=[{"code":"main_structure", "value":{"role":"main"}},
                                  {"code":"main_selection", "value":{"selected":True}}])
@@ -138,8 +138,8 @@ def test_scan_pattern_display_prefilter_does_not_narrow_scan_or_decision_inputs(
     with api.use_runtime(runtime):
         api._scan_worker("shape-job", {"timeframes": ["1d"]}, executor_factory=ThreadPoolExecutor)
 
-    assert {pattern["pattern_type"] for pattern in runtime.jobs["shape-job"]["results"][0]["patterns"]} == {"w_bottom"}
-    assert {pattern.pattern_type for pattern in decision_inputs[0]["1d"]} == {"w_bottom"}
+    assert {pattern["pattern_type"] for pattern in runtime.jobs["shape-job"]["results"][0]["patterns"]} == {"pure_neckline_bottom"}
+    assert {pattern.pattern_type for pattern in decision_inputs[0]["1d"]} == {"pure_neckline_bottom"}
     assert "pattern_migration" not in runtime.jobs["shape-job"]["results"][0]
 
 
@@ -365,14 +365,14 @@ def test_scan_history_routes_filter_persisted_results_without_rescanning():
                     rule_version="rules-v1", app_version="app-v1")
     save_scan_result("history-1", 0, {
         "code": "000001", "kind": "stock", "name": "样本公司", "category": "银行",
-        "action": "WAIT", "patterns": [{"pattern_type": "w_bottom", "timeframe": "1d"}],
+        "action": "WAIT", "patterns": [{"pattern_type": "pure_neckline_bottom", "timeframe": "1d"}],
         "latest_date": "2026-10-15",
     })
     update_scan_run("history-1", status="completed", progress=1, scanned=1)
 
     history = api.list_scans(page=1)
     result = api.scan_results("history-1", q="样本", kind="stock", category="银行", action="WAIT",
-                              pattern_types="w_bottom", timeframes="1d", page=1, sort="code")
+                              pattern_types="pure_neckline_bottom", timeframes="1d", page=1, sort="code")
 
     assert history["items"][0]["run_id"] == "history-1"
     assert history["items"][0]["params"]["date_to"] == "2026-10-15"
@@ -453,13 +453,16 @@ def test_scan_worker_marks_all_instrument_failures_failed_and_keeps_history():
     assert rows[0]["state"] == "data_error"
 
 
-def test_main_bottom_detail_groups_selected_parent_children_and_volume_support():
+def test_main_bottom_detail_flattens_active_patterns_without_suppression_grouping():
     from pathlib import Path
     root = Path(__file__).parents[1] / "frontend" / "src"
     detail = (root / "pages" / "DetailPage.tsx").read_text(encoding="utf-8")
     chart = (root / "lib" / "patternChart.ts").read_text(encoding="utf-8")
     assert "已选主结构" in detail
-    assert "已纳入主结构的子形态" in detail
+    assert "已纳入主结构的子形态" not in detail
+    assert "该结构已包含在上层主形态中" not in detail
+    assert "mainParents" not in detail
+    assert "mainChildren" not in detail
     assert "量能仅作辅助" in detail
     assert "不作买入门槛" in detail
     assert "neckline_tests" in chart

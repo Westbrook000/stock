@@ -1,14 +1,12 @@
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 
 from caisen.pattern_engine import main_bottoms as bottoms
-from tests.local_inputs import require_local_input
 
 
-@pytest.mark.parametrize("family", ["w_bottom", "inverse_head_shoulders", "triangle_bottom"])
+@pytest.mark.parametrize("family", ["triangle_bottom"])
 def test_relative_height_filters_each_boundary_before_formation_checks(monkeypatch, family):
     dates = pd.bdate_range("2018-01-01", periods=240)
     frame = pd.DataFrame({"date": dates, "close": 3.5, "low": 3.0, "high": 4.0})
@@ -56,32 +54,3 @@ def test_relative_height_filters_each_boundary_before_formation_checks(monkeypat
         assert seen == []  # head is 1.00, not the 3.00 shoulders
     else:
         assert len(seen) == 1  # upper edge at the lowest point is within 100%
-
-
-@pytest.mark.parametrize("code,folder,cutoff,left,right,expected_date", [
-    ("600715", "stocks", "2019-02-13", "2014-06-09", "2019-01-31", None),
-    ("600108", "stocks", "2024-10-08", "2024-02-06", "2024-09-18", "2024-10-08"),
-])
-def test_real_w_bottom_neckline_relative_height(code, folder, cutoff, left, right, expected_date):
-    source = Path(__file__).parents[1] / "data" / folder / f"{code}.csv"
-    bars = pd.read_csv(require_local_input(source), parse_dates=["date"])
-    patterns = bottoms.detect_main_bottoms(bars[bars.date <= cutoff].reset_index(drop=True), code)
-    matches = []
-    for pattern in patterns:
-        if pattern.pattern_type != "w_bottom" or pattern.formed_at != left:
-            continue
-        evidence = {item["code"]: item["value"] for item in pattern.evidence}
-        if evidence["main_structure"]["latest_anchor_date"] == right:
-            matches.append((pattern.confirmation_date, evidence["neckline_selection"]["neckline_relative_height"]))
-    if expected_date is None:
-        assert matches == []
-    else:
-        assert matches
-        for date, check in matches:
-            assert date == expected_date
-            between = bars[(bars.date > left) & (bars.date < right)]
-            assert check["reference_date"] == between.loc[between.high.idxmax(), "date"].date().isoformat()
-            assert check["base_price"] == pytest.approx((2.22 + 2.25) / 2)
-            assert check["relative_height"] == pytest.approx(
-                check["neckline_price"] / check["base_price"] - 1)
-            assert check["relative_height"] <= 1.0

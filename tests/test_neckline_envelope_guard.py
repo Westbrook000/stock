@@ -1,19 +1,10 @@
-"""Pressure must contain formation prices; only W/IHS have a decline cap."""
+"""Pressure must contain formation prices; shared decline measurement stays informational."""
 import numpy as np
 import pandas as pd
-import pytest
 from pathlib import Path
 
 from caisen.pattern_engine.main_bottoms import _neckline_decline_check, _neckline_formation_coverage
 from tests.local_inputs import require_local_input
-
-
-@pytest.mark.parametrize('family', ['w_bottom', 'inverse_head_shoulders'])
-def test_decline_is_measured_through_observation_and_accepts_exact_twenty_percent(family):
-    line = {'slope': -.02, 'intercept': 10.0}
-    assert _neckline_decline_check(family, line, 0, 100)['passed']
-    assert not _neckline_decline_check(family, line, 0, 101)['passed']
-    assert not _neckline_decline_check(family, line, 0, 150)['passed']
 
 
 def test_triangle_and_flag_have_no_decline_cap():
@@ -35,14 +26,6 @@ def test_final_weak_crossing_and_breakout_are_outside_formation_coverage():
     result = _neckline_formation_coverage(high, np.full(5, .2),
                                         {'slope': 0., 'intercept': 10.}, 0, 2, .01)
     assert result['passed']  # 0.08 wick is within 0.5ATR; later bars are breakout attempts.
-
-
-@pytest.mark.parametrize('date,end', [('2014-08-04', 4012), ('2014-08-11', 4017)])
-def test_reported_600108_w_neckline_is_too_steep(date, end):
-    result = _neckline_decline_check('w_bottom',
-        {'slope': -.020192307692307673, 'intercept': 87.15942307692299}, 3845, end)
-    assert not result['passed']
-    assert result['relative_decline'] > .35
 
 
 def test_reported_600108_ihs_neckline_does_not_cover_the_formation():

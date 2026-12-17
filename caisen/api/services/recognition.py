@@ -237,7 +237,7 @@ def _main_selection(pattern: Any) -> Dict[str, Any]:
 
 
 def _decision_patterns_by_timeframe(patterns_by_timeframe: Dict[str, List[Any]]) -> Dict[str, List[Any]]:
-    """Use only selected events recognized by the causal main-structure engine."""
+    """Use every active causal pattern, including co-confirmed main structures."""
     terminal = {"expired", "invalidated", "target_reached", "followthrough_confirmed"}
     selected: Dict[str, List[Any]] = {}
     for timeframe, patterns in patterns_by_timeframe.items():
@@ -247,7 +247,7 @@ def _decision_patterns_by_timeframe(patterns_by_timeframe: Dict[str, List[Any]])
             if getattr(pattern, "pattern_type", None) in SUPPORTED_NEW_PATH_TYPES
             and (
                 getattr(pattern, "pattern_type", None) in _STANDALONE_NEW_PATH_TYPES
-                or (_is_main_bottom(pattern) and _main_selection(pattern).get("selected") is True)
+                or _is_main_bottom(pattern)
             )
             and getattr(pattern, "state", None) not in terminal
         ]

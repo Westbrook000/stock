@@ -13,14 +13,14 @@ describe('scanResults helpers', () => {
       buildScanResultsQuery({
         page: 3,
         action: 'CONSIDER_BUY',
-        patternTypes: ['w_bottom', 'triangle_bottom'],
+        patternTypes: ['pure_neckline_bottom', 'triangle_bottom'],
       }),
     );
     expect(query.get('page')).toBe('3');
     expect(query.get('sort')).toBe('rank');
     expect(query.get('order')).toBe('asc');
     expect(query.get('action')).toBe('CONSIDER_BUY');
-    expect(query.get('pattern_types')).toBe('w_bottom,triangle_bottom');
+    expect(query.get('pattern_types')).toBe('pure_neckline_bottom,triangle_bottom');
   });
 
   it('scan result query leaves optional filters empty when showing all results', () => {
@@ -58,7 +58,7 @@ describe('scanResults helpers', () => {
   it('scan representatives follow the selected shape and requested timeframe', () => {
     const row = {
       patterns: [
-        { pattern_type: 'w_bottom', timeframe: '1d', state: 'confirmed', confirmation_date: '2026-12-01' },
+        { pattern_type: 'pure_neckline_bottom', timeframe: '1d', state: 'confirmed', confirmation_date: '2026-12-01' },
         {
           pattern_type: 'bull_flag',
           timeframe: '1d',
@@ -103,9 +103,9 @@ describe('scanResults helpers', () => {
   });
 
   it('thumbnailPattern prioritizes decision_pattern for matching filters', () => {
-    const first = { pattern_type: 'w_bottom', timeframe: '1d', decision_pattern: false };
+    const first = { pattern_type: 'pure_neckline_bottom', timeframe: '1d', decision_pattern: false };
     const preferred = { pattern_type: 'bull_flag', timeframe: '1d', decision_pattern: true };
-    expect(thumbnailPattern({ patterns: [first, preferred] }, ['w_bottom', 'bull_flag'], '1d')).toEqual(
+    expect(thumbnailPattern({ patterns: [first, preferred] }, ['pure_neckline_bottom', 'bull_flag'], '1d')).toEqual(
       preferred,
     );
   });

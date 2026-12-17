@@ -152,7 +152,7 @@ def test_future_new_low_cannot_remove_a_confirmed_pattern_that_passed_at_signal_
 
     def recognize(bars):
         result = []
-        _add(result, bars, "fixture", "stock", "1d", "w_bottom", pivots,
+        _add(result, bars, "fixture", "stock", "1d", "triangle_bottom", pivots,
              float(bars.close.iloc[-1]), {"slope": 0.0, "intercept": 100.0},
              55.0, [2000.0], 110)
         return result
@@ -199,7 +199,7 @@ def test_early_breakout_is_not_reintroduced_after_the_structure_matures():
                                          (110, "low", 11.0))]
     found = []
 
-    _add(found, frame, "fixture", "stock", "1d", "w_bottom", pivots,
+    _add(found, frame, "fixture", "stock", "1d", "triangle_bottom", pivots,
          25.0, {"slope": 0.0, "intercept": 40.0}, 8.0, [70.0], 110)
 
     assert found == []

@@ -541,18 +541,11 @@ def attach_joint_lifecycle(pattern, discovered_at=None, discovery_kind="session_
                                         or (direct_high is not None
                                             and float(flag_close) > float(direct_high))))
     flag_eligible = bool(flag_breakout_qualified and state == "confirmed"
-                         and not pattern.parent_id
                          and (not canonical_flag_selection_recorded
                               or (canonical_flag_selection is not None and canonical_flag_selection.get("selected") is True)))
     main_eligible = bool(structure.get("role") == "main" and structure.get("signal_eligible")
-                         and main_selection.get("selected") is True and state == "confirmed")
-    suppression = values.get("execution_suppression") or {}
-    suppressed = bool(suppression.get("suppressed"))
-    eligible = (flag_eligible or main_eligible) and not suppressed and not pattern.parent_id
-    suppression_date = suppression.get("suppressed_at")
-    suppression_at_confirmation = bool(suppressed and (
-        not suppression_date or not pattern.confirmation_date
-        or suppression_date <= pattern.confirmation_date))
+                         and state == "confirmed")
+    eligible = flag_eligible or main_eligible
     main_selection_recorded = (structure.get("role") == "main"
                                and isinstance(main_selection, dict)
                                and isinstance(main_selection.get("selected"), bool))
@@ -563,9 +556,7 @@ def attach_joint_lifecycle(pattern, discovered_at=None, discovery_kind="session_
         and flag_lifecycle.get("entry_eligibility_at_confirmation_status") == "known")
     flag_entry_at_confirmation = bool(flag_lifecycle.get(
         "entry_eligible_at_confirmation", False) and flag_breakout_qualified
-        and (not flag_selection_recorded or (flag_selection is not None and flag_selection.get("selected") is True))
-        and not suppression_at_confirmation
-        and not pattern.parent_id)
+        and (not flag_selection_recorded or (flag_selection is not None and flag_selection.get("selected") is True)))
     if pattern.pattern_type != "bull_flag":
         flag_entry_status = "not_applicable"
         flag_entry_historical = None
@@ -592,9 +583,6 @@ def attach_joint_lifecycle(pattern, discovered_at=None, discovery_kind="session_
     elif flag_confirmation_evidence_present and not flag_breakout_qualified:
         flag_entry_status = "known_not_eligible_geometry_or_breakout_gate"
         flag_entry_historical = False
-    elif suppression_at_confirmation:
-        flag_entry_status = "known_suppressed_at_confirmation"
-        flag_entry_historical = False
     elif previous_lifecycle.get("schema_version") in {
             "joint-pattern-instance-v2", "joint-pattern-instance-v3"}:
         flag_entry_status = "unknown_legacy_lifecycle_schema"
@@ -617,11 +605,7 @@ def attach_joint_lifecycle(pattern, discovered_at=None, discovery_kind="session_
                     and previous_lifecycle.get("entry_eligibility_at_confirmation_status") == "known"):
                 main_entry_historical = previous_lifecycle.get("entry_eligible_at_confirmation")
             else:
-                main_entry_historical = bool(
-                    main_selection.get("selected")
-                    and structure.get("signal_eligible")
-                    and not suppression_at_confirmation
-                    and not pattern.parent_id)
+                main_entry_historical = bool(structure.get("signal_eligible"))
         else:
             main_entry_status = ("unknown_missing_confirmation_selection"
                                  if pattern.confirmation_date else "not_confirmed")

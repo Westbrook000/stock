@@ -7,7 +7,7 @@ from caisen.schemas import Pattern
 
 def pattern(**overrides):
     values=dict(pattern_id='000001:w',code='000001',kind='stock',timeframe='1d',
-                pattern_type='w_bottom',direction='bullish',state='confirmed',
+                pattern_type='pure_neckline_bottom',direction='bullish',state='confirmed',
                 formed_at='2025-01-02',confirmed_at=10,confirmation_date='2025-01-10',invalidation=9.5,targets=[12],
                 volume_verified=True,execution_rules_verified=True,
                 evidence=[dict(code='targets', value=dict(available=True, prices=[12.0]))])
@@ -87,10 +87,36 @@ def test_missing_confirmation_date_cannot_be_inferred_from_last_bar():
     assert 'missing_confirmation_date' in p['reason_codes']
 
 
-def test_execution_suppression_still_blocks_nested_child():
-    p=build_trade_plan(pattern(pattern_type='bull_flag',evidence=[dict(code='execution_suppression',value=dict(suppressed=True))]),10.1)
-    assert p['decision']=='WAIT'
-    assert 'nested_in_main_bottom' in p['reason_codes']
+def test_residual_execution_suppression_evidence_does_not_block_an_independent_plan():
+    bars = pd.DataFrame({'date':['2025-01-10'], 'close':[10.0], 'high':[10.1], 'low':[9.9]})
+    p = build_trade_plan(
+        pattern(
+            pattern_type='pure_neckline_bottom',
+            evidence=[
+                dict(code='targets', value=dict(available=True, prices=[13.0])),
+                dict(code='execution_suppression', value=dict(suppressed=True, parent_id='legacy-main')),
+            ],
+        ),
+        10.1,
+        bars=bars,
+    )
+    assert p['decision'] == 'CONSIDER_BUY'
+    assert 'nested_in_main_bottom' not in p['reason_codes']
+
+
+def test_unselected_same_day_main_structure_still_builds_an_independent_plan():
+    bars = pd.DataFrame({'date':['2025-01-10'], 'close':[10.0], 'high':[10.1], 'low':[9.9]})
+    candidate = pattern(
+        pattern_type='triangle_bottom',
+        evidence=[
+            dict(code='targets', value=dict(available=True, prices=[13.0])),
+            dict(code='main_structure', value=dict(role='main', signal_eligible=True)),
+            dict(code='main_selection', value=dict(selected=False, primary_pattern_id='other-main')),
+        ],
+    )
+    plan = build_trade_plan(candidate, 10.1, bars=bars)
+    assert plan['decision'] == 'CONSIDER_BUY'
+    assert 'main_structure_not_selected_primary' not in plan['reason_codes']
 
 
 def test_main_shape_reference_survives_but_exit_basis_is_actual_fill():

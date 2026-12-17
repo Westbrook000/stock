@@ -17,6 +17,8 @@ export function isInternalEvidence(item: EvidenceEntry): boolean {
       'confirmation_index',
       'break_index',
       'structure_uncertainty',
+      'execution_suppression',
+      'main_children',
     ].includes(code) ||
       code.endsWith('_pattern_id') ||
       /^inner_spring_(break_index|confirmation_index)$/.test(code) ||
@@ -187,18 +189,6 @@ export function evidenceLabel(item: EvidenceEntry): string {
       .join('；')}`;
   }
 
-  if (code === 'main_children' && Array.isArray(value)) {
-    return `内含子形态：${
-      value
-        .map((c) => {
-          const child = asRecord(c) ?? {};
-          const pt = String(child.pattern_type ?? '');
-          return `${PATTERN_NAMES[pt] || pt} ${String(child.anchor_start_date || '')}–${String(child.anchor_end_date || '')}`;
-        })
-        .join('；') || '无'
-    }`;
-  }
-
   if (code === 'support_tests' && Array.isArray(value)) {
     return `支撑测试：${
       value
@@ -240,10 +230,6 @@ export function evidenceLabel(item: EvidenceEntry): string {
 
   if (code === 'main_selection' && rec) {
     return `${rec.selected ? '已选主结构' : '未选主结构'} · 截至 ${String(rec.decided_at || '未知日期')} · ${String(rec.reason || '排序原因未记录')}`;
-  }
-
-  if (code === 'execution_suppression' && rec?.suppressed) {
-    return `已纳入上层主结构 ${String(rec.parent_id || '')}，不单独生成买入计划`;
   }
 
   if (code === 'support_floor' && rec) {

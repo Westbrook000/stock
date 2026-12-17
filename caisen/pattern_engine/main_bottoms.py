@@ -37,8 +37,6 @@ from caisen.pattern_engine.structure_boundary import (TERMINAL_PATTERN_STATES, a
 
 MAIN_RULES = load_rule_catalog().get("main_structure_extension", {})
 MAIN_PATTERN_TYPES = {
-    "w_bottom": "w_bottom",
-    "inverse_head_shoulders": "inverse_head_shoulders",
     "triangle_bottom": "triangle_bottom",
 }
 PIVOT_SCALES = tuple(
@@ -65,16 +63,12 @@ def _minimum_anchor_span_evidence(family, sequence, dates, timeframe):
     duration_rules = MAIN_RULES.get("minimum_duration_calendar_months_by_timeframe", {})
     minimum_months = int(duration_rules.get(
         "1w" if timeframe in {"1w", "weekly", "week"} else "1d", MIN_STRUCTURE_MONTHS))
-    if family not in {"w_bottom", "inverse_head_shoulders", "triangle_bottom"}:
+    if family != "triangle_bottom":
         return {"applies": False, "passed": True, "reason": "family_exempt",
                 "family": family, "minimum_duration_months": minimum_months}
     ordered = sorted(sequence, key=lambda pivot: pivot.index)
-    if family in {"w_bottom", "inverse_head_shoulders"}:
-        anchors = [pivot for pivot in ordered if pivot.kind == "low"]
-        anchor_role = "first_to_last_structural_low"
-    else:
-        anchors = [ordered[0], ordered[-1]] if len(ordered) >= 2 else ordered
-        anchor_role = "first_to_last_required_triangle_anchor"
+    anchors = [ordered[0], ordered[-1]] if len(ordered) >= 2 else ordered
+    anchor_role = "first_to_last_required_triangle_anchor"
     if len(anchors) < 2:
         return {"applies": True, "passed": False, "reason": "required_structure_anchors_missing",
                 "family": family, "anchor_role": anchor_role,
@@ -240,11 +234,8 @@ def _neckline_decline_check(family, line, pressure_start, observation_index):
     """Measure fall over the effective pressure segment, including its extension."""
     start, end = _at(line, pressure_start), _at(line, observation_index)
     decline = (start - end) / start if start > 0 else float('inf')
-    limited = family in {"w_bottom", "inverse_head_shoulders"}
-    maximum = float(MAIN_RULES.get("neckline_slope", {}).get(
-        "maximum_cumulative_relative_decline_w_ihs", .20))
-    return {"passed": start > 0 and end > 0 and (not limited or decline <= maximum + 1e-12),
-            "relative_decline": float(decline), "maximum_decline": maximum if limited else None,
+    return {"passed": start > 0 and end > 0,
+            "relative_decline": float(decline), "maximum_decline": None,
             "start_index": int(pressure_start), "end_index": int(observation_index)}
 
 
@@ -1210,27 +1201,11 @@ def _structure_candidates(pivots, timeframe, atr_values=None, tick_size=0.01,
                           allowed_families=None):
     candidates = []
     allowed = (set(allowed_families) if allowed_families is not None
-               else {"w_bottom", "inverse_head_shoulders", "triangle_bottom"})
+               else {"triangle_bottom"})
+    if "triangle_bottom" not in allowed:
+        return candidates
     lows = [pivot for pivot in pivots if pivot.kind == "low"]
     highs = [pivot for pivot in pivots if pivot.kind == "high"]
-    low_indices_ordered = [pivot.index for pivot in lows]
-    high_indices_ordered = [pivot.index for pivot in highs]
-    low_indices_sorted = all(left <= right for left, right in zip(
-        low_indices_ordered, low_indices_ordered[1:]))
-    high_indices_sorted = all(left <= right for left, right in zip(
-        high_indices_ordered, high_indices_ordered[1:]))
-    shoulder_pool = shoulder_pivots or lows
-    shoulder_lows = ([pivot for pivot in shoulder_pool if pivot.kind == "low"]
-                     if shoulder_pool is not lows else lows)
-    shoulder_low_indices = [pivot.index for pivot in shoulder_lows]
-    shoulder_low_indices_sorted = all(left <= right for left, right in zip(
-        shoulder_low_indices, shoulder_low_indices[1:]))
-
-    def interval_pivots(pool, indexes, is_sorted, start, end):
-        if is_sorted:
-            return pool[bisect_right(indexes, start):bisect_left(indexes, end)]
-        return [pivot for pivot in pool if start < pivot.index < end]
-
     vectors = _triangle_pivot_vectors(pivots, atr_values, tick_size)
     high_indices, high_prices = vectors[0], vectors[1]
     high_pivot_by_index = {}
@@ -1238,207 +1213,81 @@ def _structure_candidates(pivots, timeframe, atr_values=None, tick_size=0.01,
         current = high_pivot_by_index.get(pivot.index)
         if current is None or pivot.price > current.price:
             high_pivot_by_index[pivot.index] = pivot
-    if "w_bottom" in allowed:
-      for first in lows:
-        seconds = []
-        maximum_gap = float(MAIN_RULES.get("w_bottom", {}).get("maximum_trough_gap_ratio", 0.15))
-        possible_seconds = []
-        for second in lows:
-            if second.index <= first.index:
+    if default_compute_kernel.accel_available() and len(lows) >= 3 and len(high_indices) >= 2:
+        h_idx, h_prc, h_tol, l_idx, l_prc, l_tol = vectors
+        tri_tuples = default_compute_kernel.triangle_find_candidates(
+            l_idx, l_prc, l_tol,
+            h_idx, h_prc, h_tol,
+        )
+        if tri_tuples is not None:
+            high_idx_list = high_indices.tolist()
+            for k1, h1, k2, h2, k3 in tri_tuples:
+                candidates.append([
+                    "triangle_bottom",
+                    [
+                        lows[k1],
+                        high_pivot_by_index[high_idx_list[h1]],
+                        lows[k2],
+                        high_pivot_by_index[high_idx_list[h2]],
+                        lows[k3],
+                    ],
+                ])
+            return candidates
+    high_indices_list = high_indices.tolist()
+    high_prices_list = high_prices.tolist()
+    pair_max_high = {}
+    for pos_a, low_a in enumerate(lows):
+        idx_a = low_a.index
+        price_a = float(low_a.price)
+        for low_b in lows[pos_a + 1:]:
+            if float(low_b.price) <= price_a:
                 continue
-            gap_ratio = abs(float(first.price) - float(second.price)) / max(
-                float(first.price), float(second.price))
-            if gap_ratio <= maximum_gap:
-                possible_seconds.append((gap_ratio, -(second.index - first.index),
-                                         second.index, second))
-        if fast_candidate_enumeration:
-            possible_seconds.sort(key=lambda item: item[:3])
-        for gap_ratio, negative_span, _, second in possible_seconds:
-            between_highs = interval_pivots(
-                highs, high_indices_ordered, high_indices_sorted, first.index, second.index)
-            if not between_highs:
+            idx_b = low_b.index
+            start_h = bisect_right(high_indices_list, idx_a)
+            end_h = bisect_left(high_indices_list, idx_b)
+            if end_h <= start_h:
                 continue
-            inner_lows = interval_pivots(
-                lows, low_indices_ordered, low_indices_sorted, first.index, second.index)
-            support = min(float(first.price), float(second.price))
-            if any(float(pivot.price) < support - _pivot_tolerance(pivot, atr_values, tick_size)
-                   for pivot in inner_lows):
+            if end_h - start_h <= 64:
+                best_k = start_h
+                best_p = high_prices_list[start_h]
+                for k in range(start_h + 1, end_h):
+                    if high_prices_list[k] > best_p:
+                        best_p = high_prices_list[k]
+                        best_k = k
+            else:
+                best_k = start_h + int(np.argmax(high_prices[start_h:end_h]))
+            pair_max_high[(idx_a, idx_b)] = high_pivot_by_index[high_indices_list[best_k]]
+    for first in lows:
+        triangle_candidates = []
+        seconds = [pivot for pivot in lows if pivot.index > first.index
+                   and float(pivot.price) > float(first.price)]
+        for second in seconds:
+            first_high_pivot = pair_max_high.get((first.index, second.index))
+            if first_high_pivot is None:
                 continue
-            middle = max(between_highs, key=lambda pivot: pivot.price)
-            known_atr = (atr_values[middle.index]
-                         if atr_values is not None and middle.index < len(atr_values) else np.nan)
-            rim_threshold = min(float(known_atr) if np.isfinite(known_atr) else 0.0,
-                                max(float(first.price), float(second.price)) * 0.05)
-            if float(middle.price) - max(float(first.price), float(second.price)) >= rim_threshold:
-                seconds.append((gap_ratio, negative_span, second))
-                if fast_candidate_enumeration:
-                    break
-        if seconds:
-            second = (seconds[0][2] if fast_candidate_enumeration else
-                      min(seconds, key=lambda item: (item[0], item[1], item[2].index))[2])
-            candidates.append(("w_bottom", [first, second]))
-    ihs_rules = MAIN_RULES.get("inverse_head_shoulders", {})
-    maximum_shoulder_gap = float(ihs_rules.get("maximum_shoulder_gap_to_head_depth_ratio", 0.50))
-    maximum_leg_ratio = float(ihs_rules.get("maximum_leg_duration_ratio", 2.5))
-    min_shoulder_atr = float(ihs_rules.get("minimum_shoulder_head_separation_atr_multiple", 1.0))
-    min_ticks = float(MAIN_RULES.get("neckline_tests", {}).get("minimum_tolerance_ticks", 2))
-    shoulder_low_idx_arg = shoulder_low_indices if shoulder_low_indices_sorted else None
-    low_idx_arg = low_indices_ordered if low_indices_sorted else None
-    if "inverse_head_shoulders" in allowed:
-      for head in lows:
-        head_price = float(head.price)
-        head_tol = _pivot_tolerance(head, atr_values, tick_size)
-        raw_lefts = [pivot for pivot in lows if pivot.index < head.index and pivot.price > head.price]
-        raw_rights = [pivot for pivot in lows if pivot.index > head.index and pivot.price > head.price]
-        if not raw_lefts or not raw_rights:
-            continue
-        lefts = []
-        for left in raw_lefts:
-            known_atr = (atr_values[left.index]
-                         if atr_values is not None and left.index < len(atr_values) else np.nan)
-            required_lift = max(min_ticks * tick_size,
-                                min_shoulder_atr * float(known_atr) if np.isfinite(known_atr) else 0.0)
-            if float(left.price) - head_price < required_lift:
-                continue
-            if low_values is not None:
-                seg = np.asarray(low_values[left.index:min(len(low_values), head.index + 1)], dtype=float)
-                seg = seg[np.isfinite(seg)]
-                if len(seg) and float(np.min(seg)) < head_price - head_tol:
+            first_high_price = float(first_high_pivot.price)
+            for third in lows:
+                if third.index <= second.index or float(third.price) <= float(second.price):
                     continue
-            lefts.append(left)
-        if not lefts:
-            continue
-        rights = []
-        for right in raw_rights:
-            known_atr = (atr_values[right.index]
-                         if atr_values is not None and right.index < len(atr_values) else np.nan)
-            required_lift = max(min_ticks * tick_size,
-                                min_shoulder_atr * float(known_atr) if np.isfinite(known_atr) else 0.0)
-            if float(right.price) - head_price < required_lift:
-                continue
-            if low_values is not None:
-                seg = np.asarray(low_values[head.index:min(len(low_values), right.index + 1)], dtype=float)
-                seg = seg[np.isfinite(seg)]
-                if len(seg) and float(np.min(seg)) < head_price - head_tol:
+                second_high_pivot = pair_max_high.get((second.index, third.index))
+                if second_high_pivot is None or first_high_price <= float(second_high_pivot.price):
                     continue
-            if not resolve_legacy_hook(
-                    "caisen.pattern_engine.main_bottoms", "_ihs_right_shoulder_intact", _ihs_right_shoulder_intact)(
-                    head, right, shoulder_lows, atr_values, tick_size,
-                    low_pivot_indexes=shoulder_low_idx_arg):
-                continue
-            rights.append(right)
-        if not rights:
-            continue
-        shoulder_pairs = []
-        selected_pair = None
-        pair_order = (((left, right) for right in reversed(rights) for left in reversed(lefts))
-                      if fast_candidate_enumeration else
-                      ((left, right) for left in lefts for right in rights))
-        for left, right in pair_order:
-                left_leg = head.index - left.index
-                right_leg = right.index - head.index
-                if min(left_leg, right_leg) <= 0 or max(left_leg, right_leg) / min(left_leg, right_leg) > maximum_leg_ratio:
+                sequence = [first, first_high_pivot, second, second_high_pivot, third]
+                if not _triangle_boundaries_intact(sequence, pivots, atr_values, tick_size, vectors):
                     continue
-                neck_highs = interval_pivots(
-                    highs, high_indices_ordered, high_indices_sorted, left.index, right.index)
-                if len(neck_highs) < 2:
-                    continue
-                depth = max(float(pivot.price) for pivot in neck_highs) - head_price
-                if depth <= 0:
-                    continue
-                shoulder_gap = abs(float(left.price) - float(right.price)) / depth
-                if shoulder_gap > maximum_shoulder_gap:
-                    continue
-                if not _ihs_valley_intact(
-                        left, head, right, lows, atr_values, tick_size,
-                        low_values=None,
-                        low_pivot_indexes=low_idx_arg):
-                    continue
-                local_span = left_leg + right_leg
-                shoulder_pairs.append((local_span, shoulder_gap, -(right.index - left.index),
-                                       left.index, [left, head, right]))
-                if fast_candidate_enumeration:
-                    selected_pair = [left, head, right]
-                    break
-        if shoulder_pairs:
-            selected = (selected_pair if fast_candidate_enumeration else min(
-                shoulder_pairs, key=lambda item: (
-                    -item[4][2].index, -item[4][0].index, item[1], item[3]))[4])
-            candidates.append(("inverse_head_shoulders", selected))
-    if "triangle_bottom" in allowed:
-      if default_compute_kernel.accel_available() and len(lows) >= 3 and len(high_indices) >= 2:
-          h_idx, h_prc, h_tol, l_idx, l_prc, l_tol = vectors
-          tri_tuples = default_compute_kernel.triangle_find_candidates(
-              l_idx, l_prc, l_tol,
-              h_idx, h_prc, h_tol,
-          )
-          if tri_tuples is not None:
-              high_idx_list = high_indices.tolist()
-              for k1, h1, k2, h2, k3 in tri_tuples:
-                  candidates.append([
-                      "triangle_bottom",
-                      [
-                          lows[k1],
-                          high_pivot_by_index[high_idx_list[h1]],
-                          lows[k2],
-                          high_pivot_by_index[high_idx_list[h2]],
-                          lows[k3],
-                      ],
-                  ])
-              return candidates
-      high_indices_list = high_indices.tolist()
-      high_prices_list = high_prices.tolist()
-      pair_max_high = {}
-      for pos_a, low_a in enumerate(lows):
-          idx_a = low_a.index
-          price_a = float(low_a.price)
-          for low_b in lows[pos_a + 1:]:
-              if float(low_b.price) <= price_a:
-                  continue
-              idx_b = low_b.index
-              start_h = bisect_right(high_indices_list, idx_a)
-              end_h = bisect_left(high_indices_list, idx_b)
-              if end_h <= start_h:
-                  continue
-              if end_h - start_h <= 64:
-                  best_k = start_h
-                  best_p = high_prices_list[start_h]
-                  for k in range(start_h + 1, end_h):
-                      if high_prices_list[k] > best_p:
-                          best_p = high_prices_list[k]
-                          best_k = k
-              else:
-                  best_k = start_h + int(np.argmax(high_prices[start_h:end_h]))
-              pair_max_high[(idx_a, idx_b)] = high_pivot_by_index[high_indices_list[best_k]]
-      for first in lows:
-          triangle_candidates = []
-          seconds = [pivot for pivot in lows if pivot.index > first.index
-                     and float(pivot.price) > float(first.price)]
-          for second in seconds:
-              first_high_pivot = pair_max_high.get((first.index, second.index))
-              if first_high_pivot is None:
-                  continue
-              first_high_price = float(first_high_pivot.price)
-              for third in lows:
-                  if third.index <= second.index or float(third.price) <= float(second.price):
-                      continue
-                  second_high_pivot = pair_max_high.get((second.index, third.index))
-                  if second_high_pivot is None or first_high_price <= float(second_high_pivot.price):
-                      continue
-                  sequence = [first, first_high_pivot, second, second_high_pivot, third]
-                  if not _triangle_boundaries_intact(sequence, pivots, atr_values, tick_size, vectors):
-                      continue
-                  width = first_high_price - float(first.price)
-                  triangle_candidates.append((-(third.index - first.index), -width,
-                                              second.index, ["triangle_bottom", sequence]))
-          if triangle_candidates:
-              candidates.append(min(triangle_candidates, key=lambda item: item[:3])[3])
+                width = first_high_price - float(first.price)
+                triangle_candidates.append((-(third.index - first.index), -width,
+                                            second.index, ["triangle_bottom", sequence]))
+        if triangle_candidates:
+            candidates.append(min(triangle_candidates, key=lambda item: item[:3])[3])
     return candidates
 
 
 def _make_main_pattern(bars, code, kind, timeframe, family, sequence, pivots,
                        atr_values, tick_size, pivot_scale, scale_name, background_bars=None,
                        collect_diagnostics=True, consumed_boundary_phases=None):
+    if family != "triangle_bottom":
+        return None
     index = bars.index
     frame = (bars if isinstance(index, pd.RangeIndex) and index.start == 0
              and index.step == 1 and index.stop == len(bars)
@@ -2599,7 +2448,7 @@ def _make_main_pattern(bars, code, kind, timeframe, family, sequence, pivots,
 
 def detect_main_bottoms(bars: pd.DataFrame, code="", kind="stock", timeframe="1d", tick_size=None,
                         background_bars=None):
-    """Detect long-cycle W, inverse head-and-shoulders, and triangle bottoms.
+    """Detect long-cycle triangle-bottom main structures.
 
     `bars` must be a causal daily prefix or calendar-complete weekly prefix.
     The complete supplied prefix is used for as-of low-position evidence; only
@@ -2669,92 +2518,63 @@ def detect_main_bottoms(bars: pd.DataFrame, code="", kind="stock", timeframe="1d
     events = list(unique.values())
     if events:
         rank = {"2atr_5pct": 0, "3atr_8pct": 1, "5atr_12pct": 2}
-        # A completed target is historical evidence, not an active parent or
-        # a candidate that should outrank a currently forming structure.
+
+        def anchor_signature(event):
+            points = event.key_points
+            signature = []
+            number = 1
+            while f"pivot_{number}_date" in points:
+                signature.append((str(points.get(f"pivot_{number}_date")),
+                                  str(points.get(f"pivot_{number}_kind"))))
+                number += 1
+            return tuple(signature)
+
+        # Identical pivots at multiple ATR scales are one structure: keep the
+        # coarsest-scale candidates and discard finer-scale aliases. Events at
+        # the retained scale (including retired-line snapshots) stay intact.
+        grouped = {}
+        ungrouped = []
+        for event in events:
+            signature = anchor_signature(event)
+            if signature:
+                grouped.setdefault((event.pattern_type, signature), []).append(event)
+            else:
+                ungrouped.append(event)
+        deduplicated_events = list(ungrouped)
+        for group in grouped.values():
+            coarsest = max(rank.get(event.key_points.get("pivot_scale"), -1) for event in group)
+            deduplicated_events.extend(
+                event for event in group
+                if rank.get(event.key_points.get("pivot_scale"), -1) == coarsest)
+        events = deduplicated_events
+
+        # A completed target is historical evidence, not an active candidate
+        # that should outrank a currently forming structure.
         active = [event for event in events
                   if derive_lifecycle_state(event) in {"forming", "confirmed"}]
         pool = active or events
-        internal_parents = {}
-        for child in pool:
-            child_dates = [_ts(value) for key, value in child.key_points.items()
-                           if key.startswith("pivot_") and key.endswith("_date") and value]
-            child_start = min(child_dates) if child_dates else _ts(child.formed_at)
-            child_end = max(child_dates) if child_dates else _ts(child.last_observed_date)
-            action_date = _ts(child.confirmation_date or child.last_observed_date)
-            parents = []
-            for parent in pool:
-                if (parent.pattern_type != "inverse_head_shoulders"
-                        or derive_lifecycle_state(parent) not in {"forming", "confirmed"}):
-                    continue
-                parent_start = _ts(parent.key_points.get("pivot_1_date", parent.formed_at))
-                parent_end = _ts(parent.key_points.get("pivot_3_date", parent.last_observed_date))
-                same_head_and_right = (
-                    parent.key_points.get("pivot_2_date") == child.key_points.get("pivot_2_date")
-                    and parent.key_points.get("pivot_3_date") == child.key_points.get("pivot_3_date"))
-                parent_scale = rank.get(parent.key_points.get("pivot_scale"), -1)
-                child_scale = rank.get(child.key_points.get("pivot_scale"), -1)
-                parent_evidence = {item["code"]: item["value"] for item in parent.evidence}
-                known_at = _ts(parent_evidence.get("neckline_selection", {}).get(
-                    "structure_known_at", parent_start))
-                strictly_nested = parent_start <= child_start and child_end <= parent_end and (
-                    parent_start < child_start or child_end < parent_end)
-                if (parent.pattern_id != child.pattern_id and not same_head_and_right and strictly_nested
-                        and parent_scale >= child_scale
-                        and known_at <= action_date):
-                    parents.append((parent_start, parent_end, parent))
-            if parents:
-                internal_parents[child.pattern_id] = max(
-                    parents, key=lambda item: (item[0], item[1], item[2].pattern_id))[2]
-        primary_pool = [event for event in pool if event.pattern_id not in internal_parents] or pool
 
         def primary_rank(event):
             test_evidence = next((item["value"] for item in event.evidence
                                   if item["code"] == "neckline_tests"), [])
             test_count = len(test_evidence)
             test_span = max((int(item.get("test_span_bars", 0)) for item in test_evidence), default=0)
-            duration = (_ts(event.last_observed_date) - _ts(event.formed_at)).days
-            head_depth = 0.0
-            if event.pattern_type == "inverse_head_shoulders":
-                left_shoulder, head, right_shoulder = (event.key_points.get(f"pivot_{number}")
-                                                       for number in (1, 2, 3))
-                if all(value is not None for value in (left_shoulder, head, right_shoulder)):
-                    head_depth = max(0.0, (float(left_shoulder) + float(right_shoulder)) / 2.0
-                                     - float(head))
             event_date = event.confirmation_date or event.last_observed_date
-            duration = (_ts(event.last_observed_date) - _ts(event.formed_at)).days
             scale_rank = rank.get(event.key_points.get("pivot_scale"), -1)
-            right_shoulder_date = (event.key_points.get("pivot_3_date", "")
-                                   if event.pattern_type == "inverse_head_shoulders" else "")
-            left_shoulder_date = (event.key_points.get("pivot_1_date", "")
-                                  if event.pattern_type == "inverse_head_shoulders" else "")
-            return (event.state == "confirmed", event_date,
-                    event.pattern_type == "w_bottom",
-                    scale_rank if event.pattern_type == "inverse_head_shoulders" else -1,
-                    right_shoulder_date, left_shoulder_date,
-                    duration if event.pattern_type == "inverse_head_shoulders" else 0,
-                    test_count, test_span, head_depth, event.formed_at,
-                    scale_rank, event.pattern_id)
-        primary = max(primary_pool, key=lambda event: (
-            *primary_rank(event),
-        ))
+            return (event.state == "confirmed", event_date, test_count, test_span,
+                    event.formed_at, scale_rank, event.pattern_id)
+
+        primary = max(pool, key=primary_rank)
         for event in events:
-            structure = next(item["value"] for item in event.evidence if item["code"] == "main_structure")
-            parent = internal_parents.get(event.pattern_id)
-            if parent is not None:
-                structure.update({"role": "internal", "signal_eligible": False,
-                                  "eligibility_reason": "nested_in_known_main_inverse_head_shoulders",
-                                  "parent_pattern_id": parent.pattern_id})
             event.evidence.append({"code": "main_selection", "value": {
                 "selected": event.pattern_id == primary.pattern_id,
                 "decided_at": str(frame.date.iloc[-1].date()),
                 "primary_pattern_id": primary.pattern_id,
-                "parent_pattern_id": parent.pattern_id if parent is not None else None,
-                "reason": ("nested_in_known_main_inverse_head_shoulders" if parent is not None else
-                           "latest_confirmation_then_pattern_family_then_coarsest_ihs_scale_then_structure_duration_then_pressure_evidence"),
+                "reason": "latest_confirmation_then_test_evidence_then_structure_duration_then_scale",
             }})
 
         def eligible_pattern_ids_at(as_of):
-            """Rebuild the live hierarchy at an event date, without future terminal states."""
+            """Rebuild the live independent set at an event date."""
             as_of_text = str(_ts(as_of).date())
             live = []
             for candidate in events:
@@ -2776,33 +2596,7 @@ def detect_main_bottoms(bars: pd.DataFrame, code="", kind="stock", timeframe="1d
                     if not state_date or state_date <= as_of_text:
                         continue
                 live.append(candidate)
-            nested = set()
-            for child in live:
-                child_points = [_ts(value) for key, value in child.key_points.items()
-                                if key.startswith("pivot_") and key.endswith("_date") and value]
-                if not child_points:
-                    continue
-                child_start = _ts(child.key_points.get("pivot_1_date", child.formed_at))
-                child_end = _ts(child.key_points.get("pivot_3_date", max(child_points)))
-                child_scale = rank.get(child.key_points.get("pivot_scale"), -1)
-                for parent in live:
-                    if parent.pattern_type != "inverse_head_shoulders" or parent.pattern_id == child.pattern_id:
-                        continue
-                    same_head_right = (
-                        parent.key_points.get("pivot_2_date") == child.key_points.get("pivot_2_date")
-                        and parent.key_points.get("pivot_3_date") == child.key_points.get("pivot_3_date"))
-                    parent_start = _ts(parent.key_points.get("pivot_1_date", parent.formed_at))
-                    parent_end = _ts(parent.key_points.get("pivot_3_date", parent.last_observed_date))
-                    parent_scale = rank.get(parent.key_points.get("pivot_scale"), -1)
-                    parent_detail = {item["code"]: item["value"] for item in parent.evidence}
-                    known_at = parent_detail.get("neckline_selection", {}).get("structure_known_at", parent.formed_at)
-                    strictly_inside = (parent_start <= child_start and child_end <= parent_end
-                                       and (parent_start < child_start or child_end < parent_end))
-                    if (not same_head_right and strictly_inside and parent_scale >= child_scale
-                            and known_at <= as_of_text):
-                        nested.add(child.pattern_id)
-                        break
-            return {item.pattern_id for item in live if item.pattern_id not in nested}
+            return {item.pattern_id for item in live}
 
         confirmation_dates = sorted({event.confirmation_date for event in events
                                      if event.confirmation_date})
@@ -2817,7 +2611,7 @@ def detect_main_bottoms(bars: pd.DataFrame, code="", kind="stock", timeframe="1d
                 "date": event.confirmation_date,
                 "eligible": event.pattern_id in selected_ids,
                 "eligible_instance_pattern_ids": sorted(selected_ids),
-                "rule": "as_of_ready_parent_hierarchy_v1",
+                "rule": "as_of_ready_independent_patterns_v1",
             }
     batch_discovery_date = str(_ts(full_history.date.iloc[-1]).date())
     from caisen.pattern_engine.structure_boundary import attach_joint_lifecycle
@@ -2850,67 +2644,16 @@ def _pattern_dates(pattern, bars_by_timeframe):
 
 
 def link_main_bottom_children(main_events: Iterable[Pattern], existing_patterns: Iterable[Pattern], bars_by_timeframe=None):
-    """Return copied events with causal same-timeframe parent/child relations.
+    """Return copied events without parent/child suppression.
 
-    A selected main bottom suppresses bullish structures whose known anchors
-    lie from its first trough through the breakout (or current observation if
-    still forming). Timeframes are never crossed.
+    Kept as a compatibility seam for callers of the former nested-suppression
+    adapter; every recognized pattern now remains independent.
     """
-    mains = [replace(event, key_points=deepcopy(event.key_points), evidence=deepcopy(event.evidence), flags=list(event.flags))
-             for event in main_events]
-    legacy = [replace(event, key_points=deepcopy(event.key_points), evidence=deepcopy(event.evidence), flags=list(event.flags))
-              for event in existing_patterns]
-    all_events = mains + legacy
-    parents = []
-    for event in mains:
-        evidence = {item["code"]: item["value"] for item in event.evidence}
-        structure = evidence.get("main_structure", {})
-        selection = evidence.get("main_selection", {})
-        if (selection.get("selected")
-                and derive_lifecycle_state(event) not in TERMINAL_PATTERN_STATES
-                and structure.get("terminal_state") not in TERMINAL_PATTERN_STATES):
-            parents.append((event, structure))
-    for child in all_events:
-        if child.direction != "bullish" or any(item["code"] == "main_structure" for item in child.evidence):
-            continue
-        child_dates = _pattern_dates(child, bars_by_timeframe)
-        if not child_dates:
-            continue
-        child_start, child_end = min(child_dates), max(child_dates)
-        matches = []
-        for parent, structure in parents:
-            if child.timeframe != parent.timeframe:
-                continue
-            start = _ts(structure["first_trough_date"]).normalize()
-            end_value = (structure.get("structure_end_date") or parent.confirmation_date
-                         or parent.last_observed_date or parent.formed_at)
-            end = _ts(end_value).normalize()
-            known_at = _ts(structure.get("frozen_at", parent.formed_at)).normalize()
-            actionable_date = _ts(child.confirmation_date or child.last_observed_date or child_end).normalize()
-            if known_at > actionable_date:
-                continue
-            if start <= child_start and child_end <= end:
-                matches.append((start, end, parent, structure))
-        if not matches:
-            continue
-        _, _, parent, structure = max(matches, key=lambda item: (item[0], item[1], item[2].pattern_id))
-        child.parent_id = parent.pattern_id
-        child.evidence.append({"code": "execution_suppression", "value": {
-            "suppressed": True, "reason": "nested_in_main_bottom", "parent_id": parent.pattern_id,
-            "first_trough_date": structure["first_trough_date"],
-            "structure_end_date": structure.get("structure_end_date"),
-            "suppressed_at": str(actionable_date.date()),
-        }})
-        child_ids = [item["value"] for item in parent.evidence if item["code"] == "main_children"]
-        if child_ids:
-            child_ids = child_ids[0]
-        else:
-            child_ids = []
-        child_ids.append({"pattern_id": child.pattern_id, "pattern_type": child.pattern_type,
-                          "anchor_start_date": str(child_start.date()), "anchor_end_date": str(child_end.date())})
-        parent.evidence = [item for item in parent.evidence if item["code"] != "main_children"]
-        parent.evidence.append({"code": "main_children", "value": child_ids})
-    for event in all_events:
+    del bars_by_timeframe
+    events = [replace(event, key_points=deepcopy(event.key_points),
+                      evidence=deepcopy(event.evidence), flags=list(event.flags))
+              for event in list(main_events) + list(existing_patterns)]
+    for event in events:
         if event.pattern_type == "bull_flag":
             attach_joint_lifecycle(event)
-    return all_events
+    return events

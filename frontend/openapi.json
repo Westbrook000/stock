@@ -1,8 +1,8 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "\u8521\u68ee\u91cf\u4ef7\u7ed3\u6784\u7814\u7a76\u7cfb\u7edf",
-    "description": "\u5e02\u573a\u626b\u63cf\u3001\u5f62\u6001\u56fe\u8868\u548c\u6a21\u62df\uff0c\u4e0d\u63d0\u4f9b\u5238\u5546\u4e0b\u5355\u3002",
+    "title": "蔡森量价结构研究系统",
+    "description": "市场扫描、形态图表和模拟，不提供券商下单。",
     "version": "0.9.0"
   },
   "paths": {
@@ -982,17 +982,6 @@
             "type": "string",
             "title": "Data Version",
             "default": "unknown"
-          },
-          "parent_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Parent Id"
           },
           "flags": {
             "items": {
@@ -3079,17 +3068,6 @@
             ],
             "title": "Confirmation Date"
           },
-          "parent_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Parent Id"
-          },
           "is_main_structure": {
             "anyOf": [
               {
@@ -3111,17 +3089,6 @@
               }
             ],
             "title": "Selected Main"
-          },
-          "execution_suppressed": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Execution Suppressed"
           },
           "evidence": {
             "items": {

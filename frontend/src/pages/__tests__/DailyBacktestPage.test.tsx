@@ -44,7 +44,7 @@ describe('DailyBacktestPage', () => {
                 rule_version: 'caisen-v17',
                 app_version: '0.1.0',
                 broker_orders: false,
-                scan_pattern_types: ['w_bottom'],
+                scan_pattern_types: ['pure_neckline_bottom'],
                 recognition_experiment: 'unified_bull_flag_market',
                 source_identity: {},
                 pid: 1,
@@ -122,7 +122,7 @@ describe('DailyBacktestPage', () => {
                   take_profit_rate: 0.45,
                   stop_loss_rate: 0.3,
                   by_shape: {
-                    w_bottom: {
+                    pure_neckline_bottom: {
                       trade_count: 50,
                       win_rate: 0.6,
                       avg_return_pct: 0.05,
@@ -148,7 +148,7 @@ describe('DailyBacktestPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '运行日线回测' }));
 
     await waitFor(() => {
-      expect(screen.getByText('W底')).toBeInTheDocument();
+      expect(screen.getByText('纯颈线大底')).toBeInTheDocument();
     });
     expect(screen.getByText('60.00%')).toBeInTheDocument();
     expect(screen.getByText(/信号形态首个有效等幅目标（旗形等收盘突破前高）/)).toBeInTheDocument();

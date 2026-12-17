@@ -152,7 +152,7 @@ def _valid_projection_geometry(seq, neck, targets, direction, end):
     return True
 
 
-_MATURITY_GATED_PATTERNS = {"w_bottom", "inverse_head_shoulders", "triangle_bottom", "pure_neckline_bottom"}
+_MATURITY_GATED_PATTERNS = {"triangle_bottom", "pure_neckline_bottom"}
 
 
 def _duration_quality(start_date, observed_date, confirmation_date=None):
@@ -282,22 +282,6 @@ def detect_patterns(bars: pd.DataFrame, code="", kind="stock", timeframe="1d", _
         i0, i1, i2, i3, i4 = [p.index for p in seq]
         if types == ["low", "high", "low", "high", "low"]:
             lo1, hi1, lo2, hi2, lo3 = [p.price for p in seq]
-            neck_hs=_line((i1, hi1), (i3, hi2))
-            if (lo2 < lo1 and lo2 < lo3
-                    and _passes_shoulder_tolerance("inverse_head_shoulders", seq, neck_hs)):
-                neck_level=_at(neck_hs,i4)
-                distance=neck_level-lo2
-                _add(found, frame, code, kind, timeframe, "inverse_head_shoulders", seq, close[-1],
-                     neck_hs, min(lo1, lo2, lo3), [neck_level+distance,neck_level+2*distance], i4)
-            if (_passes_trough_tolerance("w_bottom", seq)
-                    and _passes_duration_balance("w_bottom", seq)):
-                neck = _line((i1, hi1), (i3, hi2))
-                neck_level = (hi1 + hi2) / 2.0
-                bottom_level = (lo1 + lo2 + lo3) / 3.0
-                distance = neck_level - bottom_level
-                target = neck_level + distance
-                _add(found, frame, code, kind, timeframe, "w_bottom", seq, close[-1], neck,
-                     min(lo1, lo2, lo3), [target,target+distance], i4)
             # Both descending upper and ascending lower bounds indicate a converging base.
             lower = _line((i0, lo1), (i4, lo3))
             upper = _line((i1, hi1), (i3, hi2))
@@ -343,15 +327,6 @@ def detect_patterns(bars: pd.DataFrame, code="", kind="stock", timeframe="1d", _
             continue
         kinds = [p.kind for p in seq]
         a, b, c = seq
-        if (kinds == ["low", "high", "low"]
-                and _passes_trough_tolerance("w_bottom", seq)
-                and _passes_duration_balance("w_bottom", seq)):
-            line = {"slope": 0.0, "intercept": b.price}
-            bottom_mid = (a.price + c.price) / 2.0
-            distance = b.price - bottom_mid
-            first = b.price + distance
-            _add(found, frame, code, kind, timeframe, "w_bottom", seq, close[-1], line,
-                 min(a.price,c.price), [first,first+distance], c.index)
         if (kinds == ["high", "low", "high"]
                 and abs(a.price-c.price) < (max(a.price,c.price)-b.price)*0.55
                 and _passes_duration_balance("m_top", seq)):
@@ -520,10 +495,6 @@ def _add(out, frame, code, kind, tf, ptype, seq, current_close, neck, invalidati
     for n,p in enumerate(seq,1):
         points["pivot_%d_index"%n]=p.index
         points["pivot_%d"%n]=p.price
-    if ptype == "w_bottom":
-        lows = [p.price for p in seq if p.kind == "low"]
-        if len(lows) >= 2:
-            points["first_low"], points["second_low"] = lows[0], lows[1]
     if ptype == "m_top":
         highs = [p.price for p in seq if p.kind == "high"]
         if len(highs) >= 2:
@@ -545,22 +516,6 @@ def _add(out, frame, code, kind, tf, ptype, seq, current_close, neck, invalidati
             "history_end": low_quality.get("history_end"),
         }})
         evidence.append({"code": "pattern_quality_pass", "value": True})
-    if ptype == "w_bottom":
-        lows = [p for p in seq if p.kind == "low"]
-        highs = [p for p in seq if p.kind == "high"]
-        if len(lows) >= 2 and highs:
-            first, last = lows[0], lows[-1]
-            middle = max((p for p in highs if first.index < p.index < last.index),
-                         key=lambda pivot: pivot.price, default=None)
-            if middle is not None:
-                first_leg = middle.index - first.index
-                second_leg = last.index - middle.index
-                evidence.append({"code": "w_geometry_metrics", "value": {
-                    "first_leg_bars": first_leg,
-                    "second_leg_bars": second_leg,
-                    "leg_duration_ratio": round(max(first_leg, second_leg) / max(min(first_leg, second_leg), 1), 3),
-                    "trough_gap_pct": round(abs(first.price - last.price) / max(min(first.price, last.price), 1e-9) * 100, 2),
-                }})
     if crossed_data_break:
         evidence.append({"code":"data_discontinuity", "value":{"index":end,"date":str(dates[end].date()),"level":float(close_values[end])}})
     if structure_invalidation_index is not None:

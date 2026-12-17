@@ -33,7 +33,6 @@ class Pattern:
     volume_verified: bool = False
     rule_version: str = "caisen-v17"
     data_version: str = "unknown"
-    parent_id: Optional[str] = None
     flags: List[str] = field(default_factory=list)
     execution_rules_verified: bool = False
     last_observed_date: Optional[str] = None

@@ -1,6 +1,7 @@
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import type { ScanResultRow } from '../api/caisenApi';
 import type { ScanRowLike } from '../lib/scanResults';
+import type { ScanReturnLocationState } from '../lib/scanReturn';
 import {
   dataWarningLabel,
   formatNumber,
@@ -24,6 +25,7 @@ export function ScanResultRowCard({
   defaultTimeframe?: string;
 }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const timeframeList = selectedTimeframe ? [selectedTimeframe] : ['1d', '1w'];
   const shapes = historyPatterns(row as unknown as ScanRowLike & { patterns?: NonNullable<ScanResultRow['patterns']> }, {
     patternTypes: selectedPatternTypes,
@@ -67,7 +69,14 @@ export function ScanResultRowCard({
       kind: row.kind,
       timeframe: targetTimeframe,
     });
-    navigate(`/detail?${params.toString()}`);
+    const state: ScanReturnLocationState = {
+      fromScan: {
+        pathname: location.pathname,
+        search: location.search,
+        scrollY: window.scrollY,
+      },
+    };
+    navigate(`/detail?${params.toString()}`, { state });
   };
 
   return (

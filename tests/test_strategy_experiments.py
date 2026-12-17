@@ -18,7 +18,7 @@ def _signal(signal_date="2025-01-02", entry_date="2025-01-03", *, breakout=True)
         "date": signal_date, "frozen_neckline": 10.0}}] if breakout else [])
     pattern = {"pattern_id": "p1", "pattern_type": "pure_neckline_bottom", "direction": "bullish",
                "state": "confirmed", "confirmation_date": signal_date,
-               "parent_id": None, "neckline": {"slope": 1.0, "intercept": 8.0},
+               "neckline": {"slope": 1.0, "intercept": 8.0},
                "evidence": evidence}
     return {"signal_date": signal_date, "entry_date": entry_date,
             "pattern_ids": ["p1"], "pattern_types": ["pure_neckline_bottom"],
@@ -64,7 +64,7 @@ def test_multitag_gate_admits_only_qualifying_emitted_tags():
     bars = _bars()
     signal = _signal()
     residual = {"pattern_id": "p2", "pattern_type": "triangle_bottom", "direction": "bullish",
-                  "state": "confirmed", "confirmation_date": "2025-01-02", "parent_id": None,
+                  "state": "confirmed", "confirmation_date": "2025-01-02",
                   "neckline": {"slope": 0.0, "intercept": 11.0},
                   "evidence": [{"code": "neckline_breakout", "value": {
                       "date": "2025-01-02", "frozen_neckline": 11.0}},

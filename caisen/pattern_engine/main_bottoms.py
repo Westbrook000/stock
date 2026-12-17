@@ -1133,68 +1133,6 @@ def _triangle_boundaries_intact(sequence, pivots, atr_values=None, tick_size=0.0
     return True
 
 
-def _ihs_valley_intact(left, head, right, pivots, atr_values=None, tick_size=0.01,
-                       low_values=None, low_pivot_indexes=None):
-    tolerance = _pivot_tolerance(head, atr_values, tick_size)
-    if low_pivot_indexes is not None:
-        start = bisect_left(low_pivot_indexes, left.index)
-        end = bisect_right(low_pivot_indexes, right.index)
-        possible_lows = pivots[start:end]
-    else:
-        possible_lows = (pivot for pivot in pivots
-                         if pivot.kind == "low" and left.index <= pivot.index <= right.index)
-    if any(float(pivot.price) < float(head.price) - tolerance for pivot in possible_lows):
-        return False
-    if low_values is not None:
-        end = min(len(low_values), right.index + 1)
-        lows = np.asarray(low_values[left.index:end], dtype=float)
-        lows = lows[np.isfinite(lows)]
-        if len(lows) and float(np.min(lows)) < float(head.price) - tolerance:
-            return False
-    return True
-
-
-def _ihs_right_shoulder_intact(head, right, pivots, atr_values=None, tick_size=0.01,
-                               low_pivot_indexes=None):
-    """Reject a later shoulder if an earlier significant right-side trough exists."""
-    rules = MAIN_RULES.get("inverse_head_shoulders", {})
-    minimum_atr = float(rules.get(
-        "minimum_intervening_right_trough_head_separation_atr_multiple", 2.0))
-    minimum_ticks = float(MAIN_RULES.get("neckline_tests", {}).get("minimum_tolerance_ticks", 2))
-    right_tolerance = _pivot_tolerance(right, atr_values, tick_size)
-    if low_pivot_indexes is not None:
-        start = bisect_right(low_pivot_indexes, head.index)
-        end = bisect_left(low_pivot_indexes, right.index)
-        candidate_lows = pivots[start:end]
-    else:
-        candidate_lows = pivots
-    for pivot in candidate_lows:
-        if pivot.kind != "low" or not head.index < pivot.index < right.index:
-            continue
-        known_atr = (atr_values[pivot.index]
-                     if atr_values is not None and pivot.index < len(atr_values) else np.nan)
-        minimum_lift = max(minimum_ticks * tick_size,
-                           minimum_atr * float(known_atr) if np.isfinite(known_atr) else 0.0)
-        is_significant_shoulder = float(pivot.price) - float(head.price) >= minimum_lift
-        if is_significant_shoulder and float(pivot.price) < float(right.price) - right_tolerance:
-            return False
-    return True
-
-
-def _ihs_shoulders_have_depth(left, head, right, atr_values=None, tick_size=0.01):
-    minimum_atr = float(MAIN_RULES.get("inverse_head_shoulders", {}).get(
-        "minimum_shoulder_head_separation_atr_multiple", 1.0))
-    minimum_ticks = float(MAIN_RULES.get("neckline_tests", {}).get("minimum_tolerance_ticks", 2))
-    for shoulder in (left, right):
-        known_atr = (atr_values[shoulder.index]
-                     if atr_values is not None and shoulder.index < len(atr_values) else np.nan)
-        required_lift = max(minimum_ticks * tick_size,
-                            minimum_atr * float(known_atr) if np.isfinite(known_atr) else 0.0)
-        if float(shoulder.price) - float(head.price) < required_lift:
-            return False
-    return True
-
-
 def _structure_candidates(pivots, timeframe, atr_values=None, tick_size=0.01,
                           low_values=None, shoulder_pivots=None,
                           fast_candidate_enumeration=False,
@@ -1309,78 +1247,13 @@ def _make_main_pattern(bars, code, kind, timeframe, family, sequence, pivots,
         high_values = np.asarray(pd.to_numeric(frame.high, errors="coerce"), dtype=float)
     else:
         high_values = np.asarray(high_values, dtype=float)
-    low_values = frame.attrs.get("neckline_low_values")
-    if low_values is None or len(low_values) != len(frame):
-        low_values = np.asarray(pd.to_numeric(frame.low, errors="coerce"), dtype=float)
-    else:
-        low_values = np.asarray(low_values, dtype=float)
     first_trough = min((pivot for pivot in sequence if pivot.kind == "low"), key=lambda pivot: pivot.index)
     last_anchor = max(sequence, key=lambda pivot: pivot.index)
     low_pivots = [pivot for pivot in sequence if pivot.kind == "low"]
-    if family == "w_bottom" and len(low_pivots) >= 2:
-        maximum_gap = float(MAIN_RULES.get("w_bottom", {}).get("maximum_trough_gap_ratio", 0.15))
-        if max(float(pivot.price) for pivot in low_pivots) - min(float(pivot.price) for pivot in low_pivots) > max(low_pivots[0].price, low_pivots[-1].price) * maximum_gap:
-            return None
-        middle_highs = [pivot for pivot in pivots if pivot.kind == "high"
-                        and low_pivots[0].index < pivot.index < low_pivots[-1].index]
-        if not middle_highs:
-            return None
-        w_support_lower = min(float(item.price) for item in low_pivots)
-        for pivot in pivots:
-            if (pivot.kind == "low" and low_pivots[0].index < pivot.index < low_pivots[-1].index
-                    and float(pivot.price) < w_support_lower
-                    - _pivot_tolerance(pivot, atr_values, tick_size)):
-                return None
-        known_atrs = [atr_values[pivot.confirmed_at] for pivot in low_pivots
-                      if pivot.confirmed_at < len(atr_values) and np.isfinite(atr_values[pivot.confirmed_at])]
-        meaningful_rim = min(float(min(known_atrs, default=0.0)), max(float(low_pivots[0].price), float(low_pivots[-1].price)) * 0.05)
-        if max(float(pivot.price) for pivot in middle_highs) - max(float(pivot.price) for pivot in low_pivots) < meaningful_rim:
-            return None
-    w_middle_highs = ([pivot for pivot in pivots if pivot.kind == "high"
-                       and low_pivots[0].index < pivot.index < low_pivots[-1].index]
-                      if family == "w_bottom" else [])
-    minimum_neckline = None
-    if w_middle_highs:
-        middle = max(w_middle_highs, key=lambda pivot: pivot.price)
-        # Price tolerance describes the volatility at the rim price itself.
-        # Using the later pivot-confirmation ATR can shrink it by half during
-        # a slow reversal and reject a valid, independently tested neckline.
-        middle_atr = atr_values[middle.index] if middle.index < len(atr_values) else np.nan
-        middle_tolerance = max(float(MAIN_RULES.get("neckline_tests", {}).get("minimum_tolerance_ticks", 2)) * tick_size,
-                               float(MAIN_RULES.get("neckline_tests", {}).get(
-                                   "w_bottom_rim_association_tolerance_atr",
-                                   MAIN_RULES.get("neckline_tests", {}).get("tolerance_atr", 0.5)))
-                               * float(middle_atr) if np.isfinite(middle_atr) else 0.0)
-        # A resistance retest must reach the intervening W rim; tolerance
-        # applies to independent touch clustering, not to lowering the
-        # candidate neckline below the actual peak.
-        minimum_neckline = float(middle.price) - middle_tolerance
-    if family == "triangle_bottom":
-        triangle_highs = [pivot for pivot in sequence if pivot.kind == "high"]
-        triangle_lows = [pivot for pivot in sequence if pivot.kind == "low"]
-        if len(triangle_highs) < 2 or len(triangle_lows) < 2:
-            return None
-    if family == "inverse_head_shoulders":
-        head = next(pivot for pivot in sequence if pivot is not low_pivots[0]
-                    and pivot is not low_pivots[-1] and pivot.kind == "low")
-        left_leg = head.index - low_pivots[0].index
-        right_leg = low_pivots[-1].index - head.index
-        maximum_leg_ratio = float(MAIN_RULES.get("inverse_head_shoulders", {}).get(
-            "maximum_leg_duration_ratio", 2.5))
-        if (min(left_leg, right_leg) <= 0
-                or max(left_leg, right_leg) / min(left_leg, right_leg) > maximum_leg_ratio):
-            return None
-        if not resolve_legacy_hook(
-                "caisen.pattern_engine.main_bottoms", "_ihs_shoulders_have_depth", _ihs_shoulders_have_depth)(
-                low_pivots[0], head, low_pivots[-1], atr_values, tick_size):
-            return None
-        if not _ihs_valley_intact(low_pivots[0], head, low_pivots[-1],
-                                  pivots, atr_values, tick_size, low_values=low_values):
-            return None
-        if not resolve_legacy_hook(
-                "caisen.pattern_engine.main_bottoms", "_ihs_right_shoulder_intact", _ihs_right_shoulder_intact)(
-                head, low_pivots[-1], pivots, atr_values, tick_size):
-            return None
+    triangle_highs = [pivot for pivot in sequence if pivot.kind == "high"]
+    triangle_lows = low_pivots
+    if len(triangle_highs) < 2 or len(triangle_lows) < 2:
+        return None
     minimum_test_count = _minimum_neckline_test_count()
     neckline_diagnostics = {}
 
@@ -1415,29 +1288,19 @@ def _make_main_pattern(bars, code, kind, timeframe, family, sequence, pivots,
                 dict(anchor_span_evidence, known_index=known_index))
             return None
 
-    from caisen.pattern_engine.structure_boundary import pressure_search_start, formation_start_index, has_new_tests_after_failure
-    search_start = pressure_search_start(dates, timeframe)
-    triangle_fixed_neckline = None
-    if family == "triangle_bottom":
-        triangle_fixed_neckline = resolve_legacy_hook("caisen.pattern_engine.main_bottoms", "_qualify_neckline_slope", _qualify_neckline_slope)(
-            _line((triangle_highs[0].index, triangle_highs[0].price),
-                  (triangle_highs[-1].index, triangle_highs[-1].price)),
-            triangle_highs[0].index,
-            triangle_highs[-1].index,
-        )
-        if triangle_fixed_neckline is None:
-            return None
+    from caisen.pattern_engine.structure_boundary import formation_start_index, has_new_tests_after_failure
+    triangle_fixed_neckline = resolve_legacy_hook("caisen.pattern_engine.main_bottoms", "_qualify_neckline_slope", _qualify_neckline_slope)(
+        _line((triangle_highs[0].index, triangle_highs[0].price),
+              (triangle_highs[-1].index, triangle_highs[-1].price)),
+        triangle_highs[0].index,
+        triangle_highs[-1].index,
+    )
+    if triangle_fixed_neckline is None:
+        return None
     neckline_candidates = resolve_legacy_hook("caisen.pattern_engine.main_bottoms", "_independent_neckline_tests", _independent_neckline_tests)(
         pivots, first_trough, last_anchor, atr_values, dates, tick_size, timeframe,
-        search_window_start=(search_start if family in {"w_bottom", "inverse_head_shoulders"} else None),
-        lower_index=(search_start if family in {"w_bottom", "inverse_head_shoulders"} else first_trough.index),
-        # Pressure tests after the final structure trough can finish freezing
-        # the boundary, provided they are known before the breakout event.
-        upper_index=(len(frame) - 1 if family in {"w_bottom", "inverse_head_shoulders"}
-                     else last_anchor.index),
-        minimum_level=minimum_neckline,
-        maximum_level=(float(max(pivot.price for pivot in w_middle_highs)) + middle_tolerance
-                       if w_middle_highs else None),
+        lower_index=first_trough.index,
+        upper_index=last_anchor.index,
         bars=frame, return_candidates=True,
         diagnostics=neckline_diagnostics if collect_diagnostics else None,
         trusted_readonly_cache=True,
@@ -1447,188 +1310,84 @@ def _make_main_pattern(bars, code, kind, timeframe, family, sequence, pivots,
                            if len(candidate["tests"]) >= minimum_test_count]
     if not neckline_candidates:
         return None
-    if family == "triangle_bottom":
-        high_pivots = triangle_highs
-        low_pivots = triangle_lows
-        neckline = _line((high_pivots[0].index, high_pivots[0].price),
-                         (high_pivots[-1].index, high_pivots[-1].price))
-        neckline = resolve_legacy_hook("caisen.pattern_engine.main_bottoms", "_qualify_neckline_slope", _qualify_neckline_slope)(neckline, high_pivots[0].index, high_pivots[-1].index)
-        if neckline is None:
-            return None
-        filtered_candidates = []
-        for candidate in neckline_candidates:
-            candidate_tests = [test for test in candidate["tests"]
-                               if abs(test["level"] - _at(neckline, test["pivot_index"]))
-                               <= max(test["tolerance"], 2.0 * tick_size)]
-            if len(candidate_tests) < minimum_test_count:
-                record_neckline_rejection("tests_do_not_match_triangle_upper_boundary", {
-                    "candidate_id": candidate["tests"][0]["pair_id"],
-                    "test_dates": [test["pivot_date"] for test in candidate["tests"]],
-                    "matched_test_count": len(candidate_tests),
-                    "known_date": max(test["known_date"] for test in candidate["tests"]),
-                })
-                continue
-            coverage_start = min(test["pivot_index"] for test in candidate_tests)
-            coverage_end = max(test["known_index"] for test in candidate_tests)
-            idx = np.arange(coverage_start, coverage_end + 1, dtype=int)
-            interval_atr = np.asarray(atr_values, dtype=float)[idx]
-            tolerance = np.maximum(
-                float(MAIN_RULES.get("neckline_tests", {}).get("minimum_tolerance_ticks", 2)) * tick_size,
-                np.where(np.isfinite(interval_atr),
-                         float(MAIN_RULES.get("neckline_tests", {}).get("tolerance_atr", 0.5)) * interval_atr, 0.0))
-            excesses = high_values[idx] - _at(neckline, idx) - tolerance
-            if np.any(excesses > 1e-12):
-                worst = int(np.argmax(excesses))
-                record_neckline_rejection("triangle_upper_envelope_crossed", {
-                    "candidate_id": candidate["tests"][0]["pair_id"],
-                    "test_dates": [test["pivot_date"] for test in candidate_tests],
-                    "coverage_start_date": _date_text(dates, coverage_start, date_strings),
-                    "coverage_end_date": _date_text(dates, coverage_end, date_strings),
-                    "line": dict(neckline),
-                    "crossing_date": _date_text(dates, idx[worst], date_strings),
-                    "crossing_high": float(high_values[idx[worst]]),
-                    "maximum_excess": float(excesses[worst]),
-                    "known_date": _date_text(dates, coverage_end, date_strings),
-                })
-                continue
-            filtered_candidates.append(dict(
-                candidate, tests=candidate_tests, line=dict(neckline),
-                frozen_index=max(test["known_index"] for test in candidate_tests),
-                coverage_start_index=coverage_start, coverage_end_index=coverage_end))
-        neckline_candidates = filtered_candidates
-        if not neckline_candidates:
-            return None
-        _at(neckline, last_anchor.index)
-        lower_boundary = _line((low_pivots[0].index, low_pivots[0].price),
-                               (low_pivots[-1].index, low_pivots[-1].price))
-        if not _triangle_boundaries_intact(sequence, pivots, atr_values, tick_size):
-            return None
-        apex_index = _triangle_apex_index(neckline, lower_boundary)
-        if apex_index is None:
-            return None
-        if apex_index <= first_trough.index:
-            return None
-        neckline_rules = MAIN_RULES.get("neckline_tests", {})
-        weekly = timeframe in {"1w", "weekly", "week"}
-        minimum_gap = int(neckline_rules.get(
-            "minimum_separation_weekly_bars" if weekly else "minimum_separation_daily_sessions",
-            2 if weekly else 10))
-        between = [pivot for pivot in pivots if pivot.kind == "high"
-                   and low_pivots[0].index < pivot.index < low_pivots[-1].index]
-        support_departure = (_at(neckline, low_pivots[1].index) - float(low_pivots[1].price)
-                             if len(low_pivots) >= 3 else 0.0)
-        middle_atr = atr_values[low_pivots[1].confirmed_at] if len(low_pivots) >= 3 else np.nan
-        if (low_pivots[-1].index - low_pivots[0].index < minimum_gap
-                or not between or not np.isfinite(middle_atr) or support_departure < middle_atr):
-            return None
-        support_tests = [{"group_id": f"support-touch-{pivot.index}",
-                          "pivot_index": int(pivot.index), "pivot_date": pivot.date,
-                          "known_index": int(pivot.confirmed_at), "known_date": pivot.confirmed_date,
-                          "level": float(pivot.price), "valid": True}
-                         for pivot in (low_pivots[0], low_pivots[-1])]
-    else:
-        support_tests = []
-        qualified = []
-        maximum_shoulder_gap = float(MAIN_RULES.get("inverse_head_shoulders", {}).get(
-            "maximum_shoulder_gap_to_head_depth_ratio", 0.50))
-        for candidate in neckline_candidates:
-            candidate_line = resolve_legacy_hook("caisen.pattern_engine.main_bottoms", "_qualify_neckline_slope", _qualify_neckline_slope)(
-                candidate["line"], candidate["tests"][0]["pivot_index"],
-                candidate["tests"][-1]["pivot_index"])
-            if candidate_line is None:
-                record_neckline_rejection("slope_limit_exceeded_after_horizontal_conversion", {
-                    "candidate_id": candidate["tests"][0]["pair_id"],
-                    "test_dates": [test["pivot_date"] for test in candidate["tests"]],
-                    "line": dict(candidate["line"]),
-                    "known_date": max(test["known_date"] for test in candidate["tests"]),
-                })
-                continue
-            if family == "w_bottom":
-                rim_line = _at(candidate_line, middle.index)
-                if abs(rim_line - float(middle.price)) > middle_tolerance:
-                    record_neckline_rejection("w_neckline_not_matched_to_intervening_rim", {
-                        "candidate_id": candidate["tests"][0]["pair_id"],
-                        "test_dates": [test["pivot_date"] for test in candidate["tests"]],
-                        "rim_date": middle.date,
-                        "rim_price": float(middle.price),
-                        "line_at_rim": float(rim_line),
-                        "tolerance": float(middle_tolerance),
-                        "known_date": max(test["known_date"] for test in candidate["tests"]),
-                    })
-                    continue
-                intact = True
-                for pivot in w_middle_highs:
-                    tolerance = _pivot_tolerance(pivot, atr_values, tick_size)
-                    if _at(candidate_line, pivot.index) < float(pivot.price) - tolerance:
-                        intact = False
-                        break
-                if not intact:
-                    record_neckline_rejection("w_intervening_rim_not_covered", {
-                        "candidate_id": candidate["tests"][0]["pair_id"],
-                        "test_dates": [test["pivot_date"] for test in candidate["tests"]],
-                        "line": dict(candidate_line),
-                        "uncovered_rim_dates": [pivot.date for pivot in w_middle_highs
-                                                 if _at(candidate_line, pivot.index)
-                                                 < float(pivot.price) - _pivot_tolerance(pivot, atr_values, tick_size)],
-                        "known_date": max(test["known_date"] for test in candidate["tests"]),
-                    })
-                    continue
-            else:
-                ihs_neckline_rules = MAIN_RULES.get("inverse_head_shoulders_neckline", {})
-                if ihs_neckline_rules.get("require_independent_test_on_each_reaction_leg", True):
-                    reaction_ranges = [
-                        (low_pivots[0].index, head.index),
-                        (head.index, low_pivots[-1].index),
-                    ]
-                    test_indices = [int(test["pivot_index"]) for test in candidate["tests"]]
-                    missing_reaction_ranges = [position + 1 for position, (left, right) in
-                                               enumerate(reaction_ranges)
-                                               if not any(left < test_index < right
-                                                          for test_index in test_indices)]
-                    if missing_reaction_ranges:
-                        record_neckline_rejection("missing_ihs_reaction_side_test", {
-                            "candidate_id": candidate["tests"][0]["pair_id"],
-                            "test_dates": [test["pivot_date"] for test in candidate["tests"]],
-                            "missing_reaction_legs": missing_reaction_ranges,
-                            "known_date": max(test["known_date"] for test in candidate["tests"]),
-                        })
-                        continue
-                uncovered_lows = []
-                if ihs_neckline_rules.get("require_neckline_above_all_three_troughs", True):
-                    for pivot in low_pivots:
-                        tolerance = _pivot_tolerance(pivot, atr_values, tick_size)
-                        line_level = _at(candidate_line, pivot.index)
-                        if line_level < float(pivot.price) - tolerance:
-                            uncovered_lows.append({
-                                "date": pivot.date, "low": float(pivot.price),
-                                "neckline": float(line_level), "tolerance": float(tolerance),
-                            })
-                if uncovered_lows:
-                    record_neckline_rejection("neckline_below_ihs_structure", {
-                        "candidate_id": candidate["tests"][0]["pair_id"],
-                        "test_dates": [test["pivot_date"] for test in candidate["tests"]],
-                        "uncovered_structure_lows": uncovered_lows,
-                        "known_date": max(test["known_date"] for test in candidate["tests"]),
-                    })
-                    continue
-                neck_at_head = _at(candidate_line, head.index)
-                depth = neck_at_head - float(head.price)
-                shoulder_gap = abs(float(low_pivots[0].price) - float(low_pivots[-1].price))
-                if depth <= 0 or shoulder_gap / depth > maximum_shoulder_gap:
-                    record_neckline_rejection("shoulder_geometry_not_supported_by_boundary", {
-                        "candidate_id": candidate["tests"][0]["pair_id"],
-                        "test_dates": [test["pivot_date"] for test in candidate["tests"]],
-                        "line": dict(candidate_line),
-                        "head_depth": float(depth),
-                        "shoulder_gap_ratio": float(shoulder_gap / depth) if depth > 0 else None,
-                        "known_date": max(test["known_date"] for test in candidate["tests"]),
-                    })
-                    continue
-            qualified.append(dict(candidate, line=candidate_line))
-        neckline_candidates = qualified
-        if not neckline_candidates:
-            return None
-
+    high_pivots = triangle_highs
+    low_pivots = triangle_lows
+    neckline = _line((high_pivots[0].index, high_pivots[0].price),
+                     (high_pivots[-1].index, high_pivots[-1].price))
+    neckline = resolve_legacy_hook("caisen.pattern_engine.main_bottoms", "_qualify_neckline_slope", _qualify_neckline_slope)(neckline, high_pivots[0].index, high_pivots[-1].index)
+    if neckline is None:
+        return None
+    filtered_candidates = []
+    for candidate in neckline_candidates:
+        candidate_tests = [test for test in candidate["tests"]
+                           if abs(test["level"] - _at(neckline, test["pivot_index"]))
+                           <= max(test["tolerance"], 2.0 * tick_size)]
+        if len(candidate_tests) < minimum_test_count:
+            record_neckline_rejection("tests_do_not_match_triangle_upper_boundary", {
+                "candidate_id": candidate["tests"][0]["pair_id"],
+                "test_dates": [test["pivot_date"] for test in candidate["tests"]],
+                "matched_test_count": len(candidate_tests),
+                "known_date": max(test["known_date"] for test in candidate["tests"]),
+            })
+            continue
+        coverage_start = min(test["pivot_index"] for test in candidate_tests)
+        coverage_end = max(test["known_index"] for test in candidate_tests)
+        idx = np.arange(coverage_start, coverage_end + 1, dtype=int)
+        interval_atr = np.asarray(atr_values, dtype=float)[idx]
+        tolerance = np.maximum(
+            float(MAIN_RULES.get("neckline_tests", {}).get("minimum_tolerance_ticks", 2)) * tick_size,
+            np.where(np.isfinite(interval_atr),
+                     float(MAIN_RULES.get("neckline_tests", {}).get("tolerance_atr", 0.5)) * interval_atr, 0.0))
+        excesses = high_values[idx] - _at(neckline, idx) - tolerance
+        if np.any(excesses > 1e-12):
+            worst = int(np.argmax(excesses))
+            record_neckline_rejection("triangle_upper_envelope_crossed", {
+                "candidate_id": candidate["tests"][0]["pair_id"],
+                "test_dates": [test["pivot_date"] for test in candidate_tests],
+                "coverage_start_date": _date_text(dates, coverage_start, date_strings),
+                "coverage_end_date": _date_text(dates, coverage_end, date_strings),
+                "line": dict(neckline),
+                "crossing_date": _date_text(dates, idx[worst], date_strings),
+                "crossing_high": float(high_values[idx[worst]]),
+                "maximum_excess": float(excesses[worst]),
+                "known_date": _date_text(dates, coverage_end, date_strings),
+            })
+            continue
+        filtered_candidates.append(dict(
+            candidate, tests=candidate_tests, line=dict(neckline),
+            frozen_index=max(test["known_index"] for test in candidate_tests),
+            coverage_start_index=coverage_start, coverage_end_index=coverage_end))
+    neckline_candidates = filtered_candidates
+    if not neckline_candidates:
+        return None
+    _at(neckline, last_anchor.index)
+    lower_boundary = _line((low_pivots[0].index, low_pivots[0].price),
+                           (low_pivots[-1].index, low_pivots[-1].price))
+    if not _triangle_boundaries_intact(sequence, pivots, atr_values, tick_size):
+        return None
+    apex_index = _triangle_apex_index(neckline, lower_boundary)
+    if apex_index is None:
+        return None
+    if apex_index <= first_trough.index:
+        return None
+    neckline_rules = MAIN_RULES.get("neckline_tests", {})
+    weekly = timeframe in {"1w", "weekly", "week"}
+    minimum_gap = int(neckline_rules.get(
+        "minimum_separation_weekly_bars" if weekly else "minimum_separation_daily_sessions",
+        2 if weekly else 10))
+    between = [pivot for pivot in pivots if pivot.kind == "high"
+               and low_pivots[0].index < pivot.index < low_pivots[-1].index]
+    support_departure = (_at(neckline, low_pivots[1].index) - float(low_pivots[1].price)
+                         if len(low_pivots) >= 3 else 0.0)
+    middle_atr = atr_values[low_pivots[1].confirmed_at] if len(low_pivots) >= 3 else np.nan
+    if (low_pivots[-1].index - low_pivots[0].index < minimum_gap
+            or not between or not np.isfinite(middle_atr) or support_departure < middle_atr):
+        return None
+    support_tests = [{"group_id": f"support-touch-{pivot.index}",
+                      "pivot_index": int(pivot.index), "pivot_date": pivot.date,
+                      "known_index": int(pivot.confirmed_at), "known_date": pivot.confirmed_date,
+                      "level": float(pivot.price), "valid": True}
+                     for pivot in (low_pivots[0], low_pivots[-1])]
     geometry_start = min(pivot.index for pivot in sequence)
     geometry_end = max(pivot.index for pivot in sequence)
     geometry_pivots = [pivot for pivot in pivots
@@ -1637,26 +1396,10 @@ def _make_main_pattern(bars, code, kind, timeframe, family, sequence, pivots,
                              max((pivot.confirmed_at for pivot in geometry_pivots), default=0))
     if structure_known_at >= len(frame):
         return None
-    require_internal_rebound = bool(
-        experiment is not None and experiment.require_internal_rebound_coverage)
-    rebound_tolerances = frame.attrs.get("neckline_coverage_tolerances")
-    if require_internal_rebound and rebound_tolerances is None:
-        rules = MAIN_RULES.get("neckline_tests", {})
-        minimum_ticks = int(rules.get("minimum_tolerance_ticks", 2))
-        tolerance_atr = float(rules.get("tolerance_atr", 0.5))
-        rebound_tolerances = np.maximum(minimum_ticks * tick_size,
-                                        np.where(np.isfinite(atr_values),
-                                                 tolerance_atr * atr_values, 0.0))
-        frame.attrs["neckline_coverage_tolerances"] = rebound_tolerances
     prior_context = frame.attrs.get("prior_price_context") or {}
-    if family == "w_bottom":
-        reference = middle
-        base_price = (float(low_pivots[0].price) + float(low_pivots[-1].price)) / 2.0
-        base_kind = "mean_of_two_lows"
-    else:
-        reference = min(low_pivots, key=lambda pivot: (pivot.price, pivot.index))
-        base_price = float(reference.price)
-        base_kind = "lowest_structure_point"
+    reference = min(low_pivots, key=lambda pivot: (pivot.price, pivot.index))
+    base_price = float(reference.price)
+    base_kind = "lowest_structure_point"
     maximum_height = float(MAIN_RULES["neckline_relative_height"]["maximum_ratio"])
     if not np.isfinite(base_price) or base_price <= 0:
         return None
@@ -1692,26 +1435,6 @@ def _make_main_pattern(bars, code, kind, timeframe, family, sequence, pivots,
             continue
         candidate_evidence = dict(candidate, formation_coverage=coverage,
                                   neckline_relative_height=neckline_relative_height)
-        if require_internal_rebound and family in {"w_bottom", "inverse_head_shoulders"}:
-            structural_lows = sorted(low_pivots, key=lambda pivot: pivot.index)
-            if family == "inverse_head_shoulders":
-                rebound_segments = [(structural_lows[0].index, structural_lows[1].index),
-                                    (structural_lows[1].index, structural_lows[-1].index)]
-            else:
-                rebound_segments = [(structural_lows[0].index, structural_lows[-1].index)]
-            rebound_coverage = _internal_rebound_coverage(
-                high_values, atr_values, candidate["line"], rebound_segments, tick_size,
-                cache=frame.attrs.get("neckline_coverage_cache"),
-                tolerances=rebound_tolerances)
-            if not rebound_coverage["passed"]:
-                record_neckline_rejection("internal_rebound_not_covered", {
-                    "candidate_id": candidate["tests"][0]["pair_id"],
-                    "internal_rebound_coverage": rebound_coverage,
-                    "known_date": date_strings[max(structure_known_at,
-                                                   int(candidate["frozen_index"]))],
-                })
-                continue
-            candidate_evidence["internal_rebound_coverage"] = rebound_coverage
         covered_candidates.append(candidate_evidence)
     neckline_candidates = covered_candidates
     if not neckline_candidates:
@@ -2092,13 +1815,7 @@ def _make_main_pattern(bars, code, kind, timeframe, family, sequence, pivots,
         return None
 
     if breakout is not None:
-        if family == "triangle_bottom":
-            height = max(0.0, _at(neckline, first_trough.index) - _at(lower_boundary, first_trough.index))
-        elif family == "inverse_head_shoulders":
-            head = min(float(pivot.price) for pivot in low_pivots)
-            height = max(0.0, _at(neckline, breakout["index"]) - head)
-        else:
-            height = max(0.0, _at(neckline, breakout["index"]) - float(np.mean(support_values)))
+        height = max(0.0, _at(neckline, first_trough.index) - _at(lower_boundary, first_trough.index))
         first_target = float(breakout["close"] + height)
         second_target = float(breakout["close"] + 2.0 * height)
         if first_target > 0 and second_target > 0:
@@ -2296,12 +2013,11 @@ def _make_main_pattern(bars, code, kind, timeframe, family, sequence, pivots,
             "ratio": volume, "date": volume_date,
         }},
         {"code": "targets", "value": {"prices": target_values, "available": bool(breakout),
-                                       "formula": "neckline_height_projection" if family != "triangle_bottom"
-                                       else "triangle_width_projection",
-                                       "triangle_apex_index": float(apex_index) if family == "triangle_bottom" else None,
-                                       "triangle_base_width": (float(_at(neckline, first_trough.index)
-                                                                      - _at(lower_boundary, first_trough.index))
-                                                               if family == "triangle_bottom" else None)}},
+                                       "formula": "triangle_width_projection",
+                                       "triangle_apex_index": float(apex_index),
+                                       "triangle_base_width": float(
+                                           _at(neckline, first_trough.index)
+                                           - _at(lower_boundary, first_trough.index))}},
         {"code": "low_position", "value": low_position},
         {"code": "main_bottom_reference", "value": {
             "support_lower": float(support_lower), "support_upper": float(support_upper),
@@ -2355,13 +2071,8 @@ def _make_main_pattern(bars, code, kind, timeframe, family, sequence, pivots,
         snapshot.confirmed_at = int(old_breakout["index"])
         snapshot.confirmation_date = old_breakout["date"]
         snapshot.key_points["neckline_test_indices"] = [item["pivot_index"] for item in old_tests]
-        if family == "triangle_bottom":
-            old_height = max(0.0, _at(old_line, first_trough.index) - _at(lower_boundary, first_trough.index))
-        elif family == "inverse_head_shoulders":
-            old_height = max(0.0, _at(old_line, old_breakout["index"])
-                             - min(float(pivot.price) for pivot in low_pivots))
-        else:
-            old_height = max(0.0, _at(old_line, old_breakout["index"]) - float(np.mean(support_values)))
+        old_height = max(0.0, _at(old_line, first_trough.index)
+                         - _at(lower_boundary, first_trough.index))
         old_targets = ([float(old_breakout["close"] + old_height),
                         float(old_breakout["close"] + 2.0 * old_height)] if old_height > 0 else [])
         snapshot.targets = old_targets
@@ -2505,9 +2216,7 @@ def detect_main_bottoms(bars: pd.DataFrame, code="", kind="stock", timeframe="1d
     for pivot_scale, _, _ in PIVOT_SCALES:
         pivots = all_scale_pivots[pivot_scale]
         for family, sequence in _structure_candidates(
-                pivots, timeframe, atr_values, tick,
-                low_values=np.asarray(pd.to_numeric(frame.low, errors="coerce"), dtype=float),
-                shoulder_pivots=neckline_pivots):
+                pivots, timeframe, atr_values, tick):
             event = _make_main_pattern(frame, code, kind, timeframe, family, sequence, neckline_pivots,
                                        atr_values, tick, pivot_scale, horizon, background_bars=background)
             if event is not None:

@@ -1117,7 +1117,7 @@ class DailyRecognitionSession:
         flag_lifecycle = next(item["value"] for item in pattern.evidence
                               if item.get("code") == "flag_lifecycle")
         flag_lifecycle["selection_at_confirmation"] = {
-            "date": date, "selected": True, "parent_pattern_id": None,
+            "date": date, "selected": True,
             "rule": "independent_pattern_selection_v1"}
         lifecycle = self._attach_session_lifecycle(
             pattern, discovered_at=known_date or date)
@@ -1797,12 +1797,12 @@ class DailyRecognitionSession:
                 "date": current_date, "selected": selected_instance,
                 "primary_pattern_id": selected.pattern_id,
                 "primary_instance_id": primary_instance_id,
-                "reason": "latest_confirmation_then_pattern_family_then_coarsest_ihs_scale_then_structure_duration_then_pressure_evidence"})
+                "reason": "latest_confirmation_then_pattern_family_then_structure_duration_then_pressure_evidence"})
         self._persist_main_selection(selected, {
             "date": current_date, "selected": True,
             "primary_pattern_id": selected.pattern_id,
             "primary_instance_id": primary_instance_id,
-            "reason": "latest_confirmation_then_pattern_family_then_coarsest_ihs_scale_then_structure_duration_then_pressure_evidence"})
+            "reason": "latest_confirmation_then_pattern_family_then_structure_duration_then_pressure_evidence"})
         snapshots = [self._selected_snapshot(pattern, current_date,
                                              selected=(self._attach_session_lifecycle(pattern)["instance_id"]
                                                        == primary_instance_id),
@@ -1949,12 +1949,12 @@ class DailyRecognitionSession:
                 "date": current_date, "selected": selected_instance,
                 "primary_pattern_id": selected.pattern_id,
                 "primary_instance_id": primary_instance_id,
-                "reason": "latest_confirmation_then_pattern_family_then_coarsest_ihs_scale_then_structure_duration_then_pressure_evidence"})
+                "reason": "latest_confirmation_then_pattern_family_then_structure_duration_then_pressure_evidence"})
         self._persist_main_selection(selected, {
             "date": current_date, "selected": True,
             "primary_pattern_id": selected.pattern_id,
             "primary_instance_id": primary_instance_id,
-            "reason": "latest_confirmation_then_pattern_family_then_coarsest_ihs_scale_then_structure_duration_then_pressure_evidence"})
+            "reason": "latest_confirmation_then_pattern_family_then_structure_duration_then_pressure_evidence"})
         snapshots = [self._selected_snapshot(pattern, current_date,
                                              selected=(self._attach_session_lifecycle(pattern)["instance_id"]
                                                        == primary_instance_id),
@@ -1973,7 +1973,7 @@ class DailyRecognitionSession:
             "date": decided_at, "selected": bool(selected),
             "primary_pattern_id": primary_id or pattern.pattern_id,
             "primary_instance_id": primary_instance_id or lifecycle.get("instance_id"),
-            "reason": "latest_confirmation_then_pattern_family_then_coarsest_ihs_scale_then_structure_duration_then_pressure_evidence"})
+            "reason": "latest_confirmation_then_pattern_family_then_structure_duration_then_pressure_evidence"})
         return snapshot
 
     def _remember(self, signals):
@@ -2031,7 +2031,7 @@ class DailyRecognitionSession:
         }
         scale = rank.get(pattern.key_points.get("pivot_scale"), -1)
         return (pattern.confirmation_date or "", family_order.get(pattern.pattern_type, -1),
-                -1, "", "", 0, len(tests), span, pattern.formed_at, scale, pattern.pattern_id)
+                len(tests), span, pattern.formed_at, scale, pattern.pattern_id)
 
     def _independent_candidates(self, pool, candidates, action_date):
         unique = {p.pattern_id: p for p in candidates if p.pattern_id not in self.emitted_ids}

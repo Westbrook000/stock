@@ -379,18 +379,6 @@ class PatternTests(unittest.TestCase):
         self.assertEqual(next(item["value"] for item in found[0].evidence
                               if item["code"] == "confirmation_index"), 10)
 
-    def test_w_bottom_with_highly_unbalanced_legs_is_not_a_book_pattern_candidate(self):
-        from caisen.pattern_engine.patterns import detect_patterns
-
-        frame = swing_frame([10, 8, 12, 8.5, 10], spacing=10)
-        dates = pd.to_datetime(frame.date)
-        pivots = [Pivot(5, str(dates.iloc[5].date()), 8.0, "low", 7, str(dates.iloc[7].date())),
-                  Pivot(10, str(dates.iloc[10].date()), 12.0, "high", 12, str(dates.iloc[12].date())),
-                  Pivot(35, str(dates.iloc[35].date()), 8.5, "low", 37, str(dates.iloc[37].date()))]
-        with patch("caisen.pattern_engine.patterns.detect_pivots", return_value=pivots):
-            patterns = detect_patterns(frame, code="fixture", kind="stock", timeframe="1d")
-        self.assertFalse(any(pattern.pattern_type == "w_bottom" for pattern in patterns))
-
     def test_m_top_with_highly_unbalanced_legs_is_not_a_book_pattern_candidate(self):
         frame = swing_frame([8, 12, 7, 11.5, 10], spacing=10)
         dates = pd.to_datetime(frame.date)

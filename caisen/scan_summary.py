@@ -2,9 +2,30 @@
 import base64
 import math
 import re
+from typing import Any
 
 _TERMINAL = {"invalidated", "expired", "target_reached", "followthrough_confirmed"}
 _PATTERN_FIELDS = ("pattern_type", "direction", "timeframe", "state", "formed_at", "confirmation_date")
+_LEGACY_SUPPRESSION_FIELDS = frozenset({"parent_id", "parent_pattern_id", "execution_suppressed"})
+_LEGACY_SUPPRESSION_EVIDENCE = frozenset({"execution_suppression", "main_children"})
+
+
+def strip_legacy_suppression_metadata(value: Any) -> Any:
+    """Recursively drop removed parent/child suppression fields from stored payloads."""
+    if isinstance(value, list):
+        return [
+            strip_legacy_suppression_metadata(item)
+            for item in value
+            if not (isinstance(item, dict)
+                    and item.get("code") in _LEGACY_SUPPRESSION_EVIDENCE)
+        ]
+    if isinstance(value, dict):
+        return {
+            key: strip_legacy_suppression_metadata(item)
+            for key, item in value.items()
+            if key not in _LEGACY_SUPPRESSION_FIELDS
+        }
+    return value
 
 
 def _breakout_attempt(pattern):
@@ -184,9 +205,9 @@ def encode_mini_bars(bars):
     return base64.b64encode(encoded).decode("ascii")
 
 
-def scan_summary(row):
+def scan_summary(row) -> dict[str, Any]:
     version = 2 if row.get("summary_version") == 2 else 1
-    data = {"summary_version": version}
+    data: dict[str, Any] = {"summary_version": version}
     for key in ("code", "kind", "name", "category", "action", "latest_date", "latest_close", "state"):
         value = row.get(key)
         if value is not None and (not isinstance(value, float) or math.isfinite(value)):
@@ -196,7 +217,8 @@ def scan_summary(row):
         data["reason_codes"] = list(dict.fromkeys(str(code)[:120] for code in reasons))[:4]
     if row.get("error"):
         data["error"] = str(row["error"])[:240]
-    data["patterns"] = (row.get("patterns") or []) if version == 2 else list(representative_patterns(row))
+    data["patterns"] = strip_legacy_suppression_metadata(
+        (row.get("patterns") or []) if version == 2 else list(representative_patterns(row)))
     plan = row.get("selected_plan") or {}
     if plan:
         data["selected_plan"] = {key:plan[key] for key in (

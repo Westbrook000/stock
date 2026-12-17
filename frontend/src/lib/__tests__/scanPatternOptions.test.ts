@@ -20,4 +20,18 @@ describe('scan pattern options', () => {
       getScanPatternOptions(['pure_neckline_bottom', 'bull_flag', 'triangle_top', 'support_spring']),
     ).toEqual(['pure_neckline_bottom', 'bull_flag', 'support_spring']);
   });
+
+  it('only treats pure_neckline_bottom and triangle_bottom as Main Structures', () => {
+    const evidence = [{ code: 'main_structure', value: { role: 'main' } }];
+    expect(patternName({ pattern_type: 'pure_neckline_bottom', evidence })).toBe(
+      '主结构 · 纯颈线大底',
+    );
+    expect(patternName({ pattern_type: 'triangle_bottom', evidence })).toBe(
+      '主结构 · 收敛三角形底部',
+    );
+    expect(patternName({ pattern_type: 'w_bottom', evidence })).toBe('w_bottom');
+    expect(patternName({ pattern_type: 'inverse_head_shoulders', evidence })).toBe(
+      'inverse_head_shoulders',
+    );
+  });
 });

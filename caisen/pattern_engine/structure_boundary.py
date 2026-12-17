@@ -516,14 +516,10 @@ def attach_joint_lifecycle(pattern, discovered_at=None, discovery_kind="session_
     flag_lifecycle = values.get("flag_lifecycle", {}) or {}
     flag_known_at = flag_geometry.get("known_at")
     flag_selection = flag_lifecycle.get("selection_at_confirmation")
-    flag_selection_recorded = (isinstance(flag_selection, dict)
-                               and isinstance(flag_selection.get("selected"), bool))
     canonical_flag_selection = (previous_lifecycle.get("selection_at_confirmation")
                                 if prior_instance_matches
                                 and previous_lifecycle.get("selection_at_confirmation") is not None
                                 else flag_selection)
-    canonical_flag_selection_recorded = (isinstance(canonical_flag_selection, dict)
-                                         and isinstance(canonical_flag_selection.get("selected"), bool))
     flag_breakout_date = flag_breakout.get("date")
     flag_close = flag_breakout.get("close")
     flag_required = flag_breakout.get("required_close")
@@ -540,9 +536,7 @@ def attach_joint_lifecycle(pattern, discovered_at=None, discovery_kind="session_
                                    and (float(flag_close) > float(flag_required)
                                         or (direct_high is not None
                                             and float(flag_close) > float(direct_high))))
-    flag_eligible = bool(flag_breakout_qualified and state == "confirmed"
-                         and (not canonical_flag_selection_recorded
-                              or (canonical_flag_selection is not None and canonical_flag_selection.get("selected") is True)))
+    flag_eligible = bool(flag_breakout_qualified and state == "confirmed")
     main_eligible = bool(structure.get("role") == "main" and structure.get("signal_eligible")
                          and state == "confirmed")
     eligible = flag_eligible or main_eligible
@@ -555,8 +549,7 @@ def attach_joint_lifecycle(pattern, discovered_at=None, discovery_kind="session_
         "entry_eligible_at_confirmation" in flag_lifecycle
         and flag_lifecycle.get("entry_eligibility_at_confirmation_status") == "known")
     flag_entry_at_confirmation = bool(flag_lifecycle.get(
-        "entry_eligible_at_confirmation", False) and flag_breakout_qualified
-        and (not flag_selection_recorded or (flag_selection is not None and flag_selection.get("selected") is True)))
+        "entry_eligible_at_confirmation", False) and flag_breakout_qualified)
     if pattern.pattern_type != "bull_flag":
         flag_entry_status = "not_applicable"
         flag_entry_historical = None

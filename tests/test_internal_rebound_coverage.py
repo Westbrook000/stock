@@ -196,7 +196,7 @@ def test_minimum_anchor_span_uses_structure_anchors_and_calendar_boundaries_only
     def pivot(index, date, kind="low"):
         return Pivot(index, date, 10.0, kind, index + 1, date, "fixture")
 
-    for family in ("w_bottom", "inverse_head_shoulders"):
+    for family in ("w_bottom", "inverse_head_shoulders", "bull_flag"):
         exempt = _minimum_anchor_span_evidence(family, [pivot(0, "2024-10-18"),
                                                         pivot(40, "2024-11-27")],
                                                pd.date_range("2024-10-18", "2024-11-27", freq="D"), "1d")

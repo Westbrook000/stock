@@ -686,14 +686,14 @@ def test_flag_confirmation_selection_and_history_are_immutable_across_later_evid
     rejected.key_points["pivot_1_date"] = "1994-01-04"
     rejected.key_points["pivot_1"] = 10.1
     rejected_first = session._attach_session_lifecycle(rejected, discovered_at="1994-03-11")
-    assert rejected_first["entry_eligible"] is False
+    assert rejected_first["entry_eligible"] is True
     assert rejected_first["entry_eligible_at_confirmation"] is False
     rejected_flag_lifecycle = next(item["value"] for item in rejected.evidence
                                    if item["code"] == "flag_lifecycle")
     rejected_flag_lifecycle["entry_eligible_at_confirmation"] = True
     rejected_flag_lifecycle["selection_at_confirmation"]["selected"] = True
     rejected_second = session._attach_session_lifecycle(rejected)
-    assert rejected_second["entry_eligible"] is False
+    assert rejected_second["entry_eligible"] is True
     assert rejected_second["entry_eligible_at_confirmation"] is False
     assert rejected_second["selection_at_confirmation"]["selected"] is False
     rejected.state = "invalidated"

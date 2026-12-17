@@ -47,7 +47,7 @@ def evidence(pattern):
     return {item["code"]: item["value"] for item in pattern.evidence}
 
 
-def main_events(patterns, family="w_bottom"):
+def main_events(patterns, family="triangle_bottom"):
     return [item for item in patterns if item.pattern_type == family
             and evidence(item).get("main_structure", {}).get("role") == "main"]
 
@@ -68,9 +68,6 @@ def test_main_bottom_thresholds_are_declared_in_the_rule_catalog():
     assert MAIN_RULES["neckline_tests"]["minimum_independent_groups"] == 2
     assert MAIN_RULES["neckline_tests"]["consumed_boundary_phase_rule"] == \
         "same_structure_equivalent_frozen_neckline_v1"
-    assert MAIN_RULES["inverse_head_shoulders"]["maximum_leg_duration_ratio"] == 2.5
-    assert MAIN_RULES["inverse_head_shoulders"][
-        "minimum_intervening_right_trough_head_separation_atr_multiple"] == 2.0
     assert MAIN_RULES["breakout"]["close_buffer_previous_atr_multiple"] == 1.0
     assert tuple((name, atr_multiple, percent_multiple) for name, atr_multiple, percent_multiple in PIVOT_SCALES) == (
         ("2atr_5pct", 2.0, 0.05), ("3atr_8pct", 3.0, 0.08), ("5atr_12pct", 5.0, 0.12))
@@ -90,18 +87,6 @@ def test_pair_first_topology_enumerator_preserves_candidate_order_and_anchors():
             for family, sequence in optimized] == [
                 (family, [(p.index, p.kind, p.price) for p in sequence])
                 for family, sequence in reference]
-
-
-def test_main_bottom_requires_two_separated_resistance_tests_and_six_months():
-    bars = synthetic_w_bars().iloc[:600].copy()
-    # Keep the price geometry, but compress its observed dates to under six
-    # months. Even a valid swing sequence must not become a long-cycle event.
-    bars["date"] = pd.to_datetime(np.linspace(pd.Timestamp("2022-01-01").value,
-                                               pd.Timestamp("2022-05-01").value,
-                                               len(bars))).normalize()
-    found = detect_main_bottoms(bars, code="fixture", timeframe="1d")
-
-    assert not main_events(found)
 
 
 def test_appending_future_bars_does_not_rewrite_frozen_main_bottom_geometry():

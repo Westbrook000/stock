@@ -93,8 +93,13 @@ export interface PatternDisplayInput {
   evidence?: Array<{ code?: string; value?: unknown }>;
 }
 
+export const MAIN_STRUCTURE_TYPES = ['pure_neckline_bottom', 'triangle_bottom'] as const;
+
 export function isMainBottom(pattern?: PatternDisplayInput | null): boolean {
-  return (pattern?.evidence ?? []).some(
+  if (!pattern || !MAIN_STRUCTURE_TYPES.includes(pattern.pattern_type as (typeof MAIN_STRUCTURE_TYPES)[number])) {
+    return false;
+  }
+  return (pattern.evidence ?? []).some(
     (item) =>
       item.code === 'main_structure' &&
       item.value &&

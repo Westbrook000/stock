@@ -656,9 +656,8 @@ def _result_payload(
     if strategy_version == STRATEGY_VERSION:
         assumptions.update(
             {
-                "bottom_signal_source": "causal_selected_main_parent",
+                "bottom_signal_source": "causal_independent_patterns",
                 "bottom_signal_gates": [
-                    "selected_main_parent",
                     "six_calendar_month_structure_gate",
                     "close_above_frozen_neckline_by_max_two_ticks_or_previous_atr14",
                 ],

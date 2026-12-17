@@ -2,33 +2,16 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Literal, Optional, Union, cast
+from typing import Any, Dict, List, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-
-_LEGACY_SUPPRESSION_FIELDS = frozenset({"parent_id", "execution_suppressed"})
-_LEGACY_SUPPRESSION_EVIDENCE = frozenset({"execution_suppression", "main_children"})
+from caisen.scan_summary import strip_legacy_suppression_metadata
 
 
 def _drop_legacy_suppression_metadata(data: Any) -> Any:
     """Silently ignore removed nested-suppression fields in historical payloads."""
-    if not isinstance(data, dict):
-        return data
-    source = cast(Dict[str, Any], data)
-    cleaned: Dict[str, Any] = {
-        key: value for key, value in source.items() if key not in _LEGACY_SUPPRESSION_FIELDS
-    }
-    evidence = cleaned.get("evidence")
-    if isinstance(evidence, list):
-        entries = cast(List[Any], evidence)
-        cleaned["evidence"] = [
-            item
-            for item in entries
-            if not (isinstance(item, dict)
-                    and cast(Dict[str, Any], item).get("code") in _LEGACY_SUPPRESSION_EVIDENCE)
-        ]
-    return cleaned
+    return strip_legacy_suppression_metadata(data)
 
 
 class _ExtensibleModel(BaseModel):

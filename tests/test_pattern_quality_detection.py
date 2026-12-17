@@ -12,18 +12,9 @@ def bottom_pattern_fixture(pattern_type, early_break=False):
     close = [70.0] * len(dates)
     high = [95.0] * len(dates)
     low = [45.0] * len(dates)
-    if pattern_type == "w_bottom":
-        points = [(10, "low", 50.0), (40, "high", 90.0), (70, "low", 55.0),
-                  (100, "high", 90.0), (120, "low", 52.0)]
-        breakout = 92.0
-    elif pattern_type == "inverse_head_shoulders":
-        points = [(10, "low", 70.0), (40, "high", 80.0), (70, "low", 60.0),
-                  (100, "high", 80.0), (120, "low", 70.0)]
-        breakout = 82.0
-    else:
-        points = [(10, "low", 50.0), (40, "high", 90.0), (70, "low", 56.0),
-                  (100, "high", 84.0), (120, "low", 62.0)]
-        breakout = 90.0
+    points = [(10, "low", 50.0), (40, "high", 90.0), (70, "low", 56.0),
+              (100, "high", 84.0), (120, "low", 62.0)]
+    breakout = 82.0
     pivots = []
     for index, kind, price in points:
         close[index] = price
@@ -33,15 +24,11 @@ def bottom_pattern_fixture(pattern_type, early_break=False):
             high[index] = price
         pivots.append(Pivot(index, str(dates[index].date()), price, kind, index + 2,
                             str(dates[index + 2].date())))
-    if pattern_type == "triangle_bottom":
-        # With these frozen rails the upper boundary at index 150 is about 79.
-        breakout = 82.0
     close[150:] = [breakout] * (len(close) - 150)
     high[150] = max(high[150], breakout)
     if early_break:
         close[80] = 105.0
         high[80] = max(high[80], close[80])
-        # Keep confirmation absent at the mature signal checkpoint.
         close[150:] = [70.0] * (len(close) - 150)
     frame = pd.DataFrame({"date": dates, "open": close, "high": high,
                           "low": low, "close": close, "volume": [1000.0] * len(dates)})

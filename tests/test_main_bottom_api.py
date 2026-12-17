@@ -153,21 +153,27 @@ def test_scan_exposes_and_uses_exact_same_day_emitted_signal_ids():
     with api.use_runtime(runtime):
         row, _ = api._analyze_scan_instrument(instrument, {"timeframes": ["1d"]}, root="/tmp")
 
-    assert seen["allowed_pattern_ids_by_timeframe"] == {"1d": ["primary"]}
+    assert seen["allowed_pattern_ids_by_timeframe"] == {
+        "1d": ["primary", "secondary-flag"],
+    }
     assert "strategy_events" not in row
 
 
-def test_detail_plan_suppresses_same_day_secondary_bull_flag():
+def test_detail_plan_requires_a_same_day_emitted_signal_id():
     flag = Pattern(pattern_id="secondary-flag", code="000001", kind="stock", timeframe="1d",
                    pattern_type="bull_flag", direction="bullish", state="confirmed",
                    formed_at="2026-10-01", confirmed_at=3, confirmation_date="2026-10-16")
-    plan = {"decision":"CONSIDER_BUY","reason_codes":[]}
+    gated = _gate_detail_plan_to_primary_signal(
+        {"decision": "CONSIDER_BUY", "reason_codes": []},
+        flag, "1d", "2026-10-16", {"1d": ["primary"]})
+    assert gated["decision"] == "WAIT"
+    assert gated["reason_codes"] == ["not_backtest_primary_event"]
 
-    result = _gate_detail_plan_to_primary_signal(
-        plan, flag, "1d", "2026-10-16", {"1d":["primary"]})
-
-    assert result["decision"] == "WAIT"
-    assert result["reason_codes"] == ["not_backtest_primary_event"]
+    emitted = _gate_detail_plan_to_primary_signal(
+        {"decision": "CONSIDER_BUY", "reason_codes": []},
+        flag, "1d", "2026-10-16", {"1d": ["primary", "secondary-flag"]})
+    assert emitted["decision"] == "CONSIDER_BUY"
+    assert emitted["reason_codes"] == []
 
 
 def test_analysis_maps_window_indices_to_full_chart():

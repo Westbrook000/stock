@@ -99,17 +99,29 @@ def _scan_version_metadata(experiment: Optional[str] = None) -> Dict[str, Any]:
 
 
 def _same_day_signal_ids(recognition: Optional[Dict[str, Any]], observed_date: Optional[str]) -> List[str]:
-    """Primary snapshots the fixed backtest will use for latest-bar signals."""
+    """Every pattern snapshot emitted by signals on the observed date."""
     signals = cast(List[Dict[str, Any]], (recognition or {}).get("signals", []))
-    return sorted(
-        {
-            pattern_id
-            for signal in signals
-            if str(signal.get("signal_date", "")) == str(observed_date or "")
-            for pattern_id, _ in signal_pattern_payloads(signal)
-            if pattern_id
-        }
-    )
+    ids: set[str] = set()
+    for signal in signals:
+        if str(signal.get("signal_date", "")) != str(observed_date or ""):
+            continue
+        signal_ids: set[str] = set()
+        raw_ids = signal.get("pattern_ids")
+        if isinstance(raw_ids, list):
+            signal_ids.update(str(value) for value in cast(List[Any], raw_ids) if value)
+        for key in ("patterns", "pattern"):
+            raw = signal.get(key)
+            entries = cast(List[Any], raw) if isinstance(raw, list) else [raw]
+            for entry in entries:
+                if isinstance(entry, dict):
+                    pattern_id = cast(Dict[str, Any], entry).get("pattern_id")
+                    if pattern_id:
+                        signal_ids.add(str(pattern_id))
+        if not signal_ids:
+            signal_ids.update(
+                pattern_id for pattern_id, _ in signal_pattern_payloads(signal) if pattern_id)
+        ids.update(signal_ids)
+    return sorted(ids)
 
 
 def _compact_strategy_event(signal: Dict[str, Any], timeframe: str) -> Dict[str, Any]:
@@ -219,6 +231,11 @@ def _pattern_evidence(pattern: Any) -> List[Dict[str, Any]]:
 
 
 def _is_main_bottom(pattern: Any) -> bool:
+    pattern_type = (cast(Dict[str, Any], pattern).get("pattern_type")
+                    if isinstance(pattern, dict)
+                    else getattr(pattern, "pattern_type", None))
+    if pattern_type not in {"pure_neckline_bottom", "triangle_bottom"}:
+        return False
     evidence = _pattern_evidence(pattern)
     return any(
         item.get("code") == "main_structure"
@@ -226,14 +243,6 @@ def _is_main_bottom(pattern: Any) -> bool:
         and cast(Dict[str, Any], item["value"]).get("role") == "main"
         for item in evidence
     )
-
-
-def _main_selection(pattern: Any) -> Dict[str, Any]:
-    evidence = _pattern_evidence(pattern)
-    for item in evidence:
-        if item.get("code") == "main_selection" and isinstance(item.get("value"), dict):
-            return cast(Dict[str, Any], item["value"])
-    return {}
 
 
 def _decision_patterns_by_timeframe(patterns_by_timeframe: Dict[str, List[Any]]) -> Dict[str, List[Any]]:

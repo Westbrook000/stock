@@ -112,33 +112,6 @@ def test_pattern_evaluations_share_precomputed_neckline_context(monkeypatch):
     assert len(set(observed)) == 1
 
 
-def test_invalid_inverse_head_shoulders_is_rejected_before_neckline_search(monkeypatch):
-    import caisen.pattern_engine.main_bottoms as main_bottoms
-
-    dates = pd.bdate_range("2024-01-02", periods=20)
-    bars = pd.DataFrame({"date": dates, "open": 10.0, "high": 10.2,
-                         "low": 9.8, "close": 10.0, "volume": 1000})
-    points = [Pivot(index, str(dates[index].date()), price, kind, confirmed,
-                    str(dates[confirmed].date()), "5ATR|12%")
-              for index, price, kind, confirmed in (
-                  (0, 10.0, "low", 1), (1, 11.0, "high", 2),
-                  (2, 8.0, "low", 3), (3, 11.0, "high", 4),
-                  (19, 10.0, "low", 19))]
-    called = []
-
-    def fail_if_called(*_args, **_kwargs):
-        called.append(True)
-        raise AssertionError("invalid shoulder geometry should short-circuit first")
-
-    monkeypatch.setattr(main_bottoms, "_independent_neckline_tests", fail_if_called)
-    result = main_bottoms._make_main_pattern(
-        bars, "GEOMETRY", "stock", "1d", "inverse_head_shoulders", points,
-        points, np.full(len(bars), 0.5), 0.01, "5atr_12pct", "5y")
-
-    assert result is None
-    assert called == []
-
-
 def test_identical_confirmed_structure_evaluates_only_at_coarsest_scale(monkeypatch):
     import caisen.pattern_engine.session as incremental
     from caisen.schemas import Pivot

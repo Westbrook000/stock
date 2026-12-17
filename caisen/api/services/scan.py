@@ -30,6 +30,7 @@ from caisen.scan_summary import (  # pyright: ignore[reportUnknownVariableType]
     pattern_thumbnail as _raw_pattern_thumbnail,
     representative_patterns as _raw_representative_patterns,
     scan_summary as _raw_scan_summary,
+    strip_legacy_suppression_metadata,
 )
 from caisen.storage import beijing_now_iso
 from caisen.store import (  # pyright: ignore[reportUnknownVariableType]
@@ -615,34 +616,10 @@ def list_scans_service(page: int = 1) -> Dict[str, Any]:
     return {"items": items, "total": total, "page": page, "page_size": 50}
 
 
-_LEGACY_SUPPRESSION_FIELDS = ("parent_id", "execution_suppressed")
-_LEGACY_SUPPRESSION_EVIDENCE = ("execution_suppression", "main_children")
-
-
 def _strip_legacy_pattern_fields(item: Dict[str, Any]) -> Dict[str, Any]:
     """Silently ignore suppressed parent/child fields left in historical scan rows."""
-    cleaned = dict(item)
-    patterns = cleaned.get("patterns")
-    if isinstance(patterns, list):
-        stripped: List[Any] = []
-        for pattern in cast(List[Any], patterns):
-            if not isinstance(pattern, dict):
-                stripped.append(pattern)
-                continue
-            source = cast(Dict[str, Any], pattern)
-            row: Dict[str, Any] = {key: value for key, value in source.items()
-                                   if key not in _LEGACY_SUPPRESSION_FIELDS}
-            evidence = row.get("evidence")
-            if isinstance(evidence, list):
-                row["evidence"] = [
-                    entry for entry in cast(List[Any], evidence)
-                    if not (isinstance(entry, dict)
-                            and cast(Dict[str, Any], entry).get("code")
-                            in _LEGACY_SUPPRESSION_EVIDENCE)
-                ]
-            stripped.append(row)
-        cleaned["patterns"] = stripped
-    return cleaned
+    cleaned = strip_legacy_suppression_metadata(dict(item))
+    return cast(Dict[str, Any], cleaned)
 
 
 def scan_results_service(

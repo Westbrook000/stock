@@ -53,7 +53,7 @@ def _engineering_parameters():
 
 
 def _duration_balance_ratio(pattern_type, seq):
-    if pattern_type in ("w_bottom", "triangle_bottom"):
+    if pattern_type == "triangle_bottom":
         outer_kind, middle_kind = "low", "high"
     elif pattern_type in ("m_top", "triangle_top"):
         outer_kind, middle_kind = "high", "low"
@@ -81,18 +81,6 @@ def _passes_duration_balance(pattern_type, seq):
     limit = _engineering_parameters().get(pattern_type, {}).get("max_leg_duration_ratio")
     ratio = _duration_balance_ratio(pattern_type, seq)
     return limit is None or ratio is None or ratio <= float(limit)
-
-
-def _passes_trough_tolerance(pattern_type, seq):
-    if pattern_type != "w_bottom":
-        return True
-    limit = _engineering_parameters().get(pattern_type, {}).get("max_trough_gap_ratio")
-    if limit is None:
-        return True
-    lows = [float(pivot.price) for pivot in seq if pivot.kind == "low"]
-    if len(lows) < 2 or max(lows) <= 0:
-        return False
-    return (max(lows) - min(lows)) / max(lows) <= float(limit)
 
 
 def _passes_shoulder_tolerance(pattern_type, seq, neckline):

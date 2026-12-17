@@ -268,6 +268,7 @@ def test_decision_ranks_co_confirmed_main_structures_and_unblocked_flag_together
         "000001", "stock", {"1d": [main_a, main_b, enclosed_flag], "1w": []},
         {"1d": 10.0}, {"1d": "usable", "1w": "insufficient"},
         bars_by_timeframe={"1d": bars},
+        allowed_pattern_ids_by_timeframe={"1d": {"main-a", "main-b", "flag"}},
     )
 
     assert result["action"] == "CONSIDER_BUY"
@@ -278,3 +279,52 @@ def test_decision_ranks_co_confirmed_main_structures_and_unblocked_flag_together
                for plan in result["candidate_plans"])
     assert all("main_structure_not_selected_primary" not in plan["reason_codes"]
                for plan in result["candidate_plans"])
+
+
+def test_independent_backtest_opens_each_co_confirmed_and_formerly_enclosed_pattern():
+    from caisen.backtest import simulate_fixed_trades
+
+    frame = pd.DataFrame([
+        {"date": "2026-10-10", "open": 10.0, "high": 10.1, "low": 9.9, "close": 10.0, "volume": 1000},
+        {"date": "2026-10-11", "open": 10.0, "high": 13.2, "low": 9.9, "close": 13.0, "volume": 1000},
+        {"date": "2026-10-12", "open": 13.0, "high": 13.3, "low": 12.8, "close": 13.1, "volume": 1000},
+    ])
+
+    def payload(pattern_id: str, pattern_type: str) -> dict:
+        return {
+            "pattern_id": pattern_id,
+            "pattern_type": pattern_type,
+            "direction": "bullish",
+            "state": "confirmed",
+            "confirmed_at": 0,
+            "confirmation_date": "2026-10-10",
+            "evidence": [{"code": "targets", "value": {"available": True, "prices": [13.0]}}],
+        }
+
+    flag = payload("enclosed-flag", "bull_flag")
+    flag["key_points"] = {"pivot_1": 8.4, "pivot_2": 11.8, "pivot_5": 9.6}
+    flag["evidence"].append({"code": "flag_breakout", "value": {
+        "date": "2026-10-10", "prior_high": 11.8, "impulse_size": 3.4,
+        "pullback_low": 9.6, "measured_target_locked": False}})
+    patterns = [
+        payload("main-a", "pure_neckline_bottom"),
+        payload("main-b", "triangle_bottom"),
+        flag,
+    ]
+    signal = {
+        "signal_date": "2026-10-10",
+        "entry_date": "2026-10-11",
+        "primary_pattern_id": "main-a",
+        "pattern_ids": ["main-a", "main-b", "enclosed-flag"],
+        "pattern_types": ["pure_neckline_bottom", "triangle_bottom", "bull_flag"],
+        "pattern_tags": [{"pattern_id": item["pattern_id"], "pattern_type": item["pattern_type"]}
+                         for item in patterns],
+        "pattern": patterns[0],
+        "patterns": patterns,
+    }
+
+    result = simulate_fixed_trades(frame, [signal])
+
+    assert {trade["pattern_ids"][0] for trade in result["trades"]} == {
+        "main-a", "main-b", "enclosed-flag"}
+    assert all(trade["exit_reason"] == "take_profit" for trade in result["trades"])

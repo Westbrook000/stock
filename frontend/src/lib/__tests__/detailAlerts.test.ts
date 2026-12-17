@@ -10,7 +10,10 @@ describe('detail alert tiers', () => {
       data: {
         timeframe: '1w',
         chart_is_preview: true,
-        data_quality: { quality_status: 'insufficient' },
+        data_quality: {
+          quality_status: 'insufficient',
+          warnings: ['rejected 3 malformed OHLCV row(s)'],
+        },
         decision: {
           data_warnings: [
             '1d: unverified price discontinuity split 2 segment(s)',

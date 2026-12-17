@@ -66,10 +66,13 @@ function collectDataWarnings(data: NonNullable<DetailAlertInput['data']>): strin
     .map((item) => String(item ?? ''))
     .filter(Boolean);
   const results: string[] = [];
+  const seenBodies = new Set<string>();
   for (const raw of candidates) {
     const { timeframe, body } = stripWarningPrefix(raw);
     if (timeframe && timeframe !== activeTimeframe) continue;
+    if (seenBodies.has(body)) continue;
     if (!isSubstantiveWarning(body)) continue;
+    seenBodies.add(body);
     const label = dataWarningLabel(raw);
     if (label && !results.includes(label)) results.push(label);
   }

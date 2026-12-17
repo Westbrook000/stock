@@ -42,11 +42,7 @@ import {
   type WatchLike,
 } from '../lib/patternEvidence';
 import { buildPatternEvidenceSections } from '../lib/patternEvidenceSections';
-import {
-  formatFirstConfirmation,
-  formatFormationSpan,
-  formatPatternTerminal,
-} from '../lib/patternFormation';
+import { formatPatternStatusLine } from '../lib/patternFormation';
 import { JOB_TERMINAL_STATUSES } from '../lib/jobs';
 import { formatRefreshSummary, type RefreshJobLike } from '../lib/refreshReport';
 import { isTerminalPattern } from '../lib/scanFilters';
@@ -250,7 +246,10 @@ export function DetailPage() {
       return null;
     }
   }, [data, allBars, rangePreset, customWindowBars, chartCenter, selectedPattern, geometryError]);
-  latestChartModelRef.current = chartModel;
+
+  useEffect(() => {
+    latestChartModelRef.current = chartModel;
+  }, [chartModel]);
 
   // Render ECharts
   useEffect(() => {
@@ -931,13 +930,7 @@ function PatternCard({
   const endSummary = patternEndSummary(pattern);
   const evidenceSections = buildPatternEvidenceSections(pattern);
   const planLines = formatTradePlanLines(pattern.trade_plan);
-  const formationLine = [
-    formatFormationSpan(pattern),
-    formatFirstConfirmation(pattern),
-    formatPatternTerminal(pattern),
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  const formationLine = formatPatternStatusLine(pattern);
 
   return (
     <article

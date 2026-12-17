@@ -90,3 +90,16 @@ export function formatPatternTerminal(pattern: FormationPatternLike): string {
   }
   return '';
 }
+
+export function formatPatternStatusLine(
+  pattern: FormationPatternLike,
+  separator = ' · ',
+): string {
+  return [
+    formatFormationSpan(pattern),
+    formatFirstConfirmation(pattern),
+    formatPatternTerminal(pattern),
+  ]
+    .filter(Boolean)
+    .join(separator);
+}

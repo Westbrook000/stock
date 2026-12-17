@@ -1,11 +1,7 @@
 import type { EChartsOption } from 'echarts';
 import { viewportForWindow, viewportToDataZoom } from './chartViewport';
 import { formatNumber, stateLabel } from './patternCatalog';
-import {
-  formatFirstConfirmation,
-  formatFormationSpan,
-  formatPatternTerminal,
-} from './patternFormation';
+import { formatPatternStatusLine } from './patternFormation';
 
 export interface ChartBar {
   date: string;
@@ -920,12 +916,7 @@ export function formatChartPatternSummary(
           ],
         }
       : selectedPattern;
-  return [
-    `当前图示：${stateLabel(pattern)}`,
-    formatFormationSpan(pattern),
-    formatFirstConfirmation(pattern),
-    formatPatternTerminal(pattern),
-  ]
+  return [`当前图示：${stateLabel(pattern)}`, formatPatternStatusLine(pattern, ' ｜ ')]
     .filter(Boolean)
     .join(' ｜ ');
 }

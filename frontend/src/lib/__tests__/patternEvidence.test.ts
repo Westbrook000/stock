@@ -96,6 +96,12 @@ describe('patternEvidence', () => {
     expect(triEv).toMatch(/收敛度 62\.0%/);
   });
 
+  it('silently ignores unknown codes and never falls back to raw JSON debug output', () => {
+    expect(evidenceLabel({ code: 'unknown_internal_code', value: { secret: 'raw' } })).toBe('');
+    expect(evidenceLabel({ code: 'unknown_internal_code', value: 42 })).toBe('');
+    expect(evidenceLabel({ code: 'pattern_quality_pass', value: false })).toBe('形态质量门槛：未通过');
+  });
+
   it('filters internal position-history and cache evidence entries', () => {
     expect(
       isInternalEvidence({

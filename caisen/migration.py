@@ -4,8 +4,6 @@ from .rules.catalog import load_rule_catalog
 
 
 SUPPORTED_NEW_PATH_TYPES = (
-    "w_bottom",
-    "inverse_head_shoulders",
     "triangle_bottom",
     "pure_neckline_bottom",
     "bull_flag",

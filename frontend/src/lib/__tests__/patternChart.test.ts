@@ -18,7 +18,7 @@ describe('patternChart geometry', () => {
   it('maps historical pattern geometry, dates, terminal states, viewport, and immutability', () => {
     const bars = makeUtcBars(300, 2025, 10);
     const shape: PatternLike = {
-      pattern_type: 'w_bottom',
+      pattern_type: 'm_top',
       state: 'target_reached',
       key_points: {
         pivot_1_index: 4,
@@ -36,7 +36,7 @@ describe('patternChart geometry', () => {
     const before = JSON.stringify(shape);
     const g = patternGeometry({ _bars: bars, _chart_offset: 20 }, shape);
     expect(g.anchors.map((p) => p.index)).toEqual([24, 40, 54]);
-    expect(g.anchors.map((p) => p.name)).toEqual(['左底', '颈线拐点', '右底']);
+    expect(g.anchors.map((p) => p.name)).toEqual(['左顶', '颈线拐点', '右顶']);
     expect(g.end).toBe(90);
     expect(g.first).toBeLessThan(24);
     expect(g.last).toBeGreaterThan(90);
@@ -87,7 +87,7 @@ describe('patternChart geometry', () => {
   it('maps main-bottom actual dates, grouped neckline tests, frozen breakout, and alternatives', () => {
     const bars = makeUtcBars(300, 2025, 10);
     const main: PatternLike = {
-      pattern_type: 'w_bottom',
+      pattern_type: 'pure_neckline_bottom',
       state: 'confirmed',
       chart_offset: 100,
       key_points: {
@@ -101,7 +101,7 @@ describe('patternChart geometry', () => {
       evidence: [
         {
           code: 'main_structure',
-          value: { role: 'main', family: 'w_bottom', support_lower: 8, support_upper: 9, neckline: 12 },
+          value: { role: 'main', family: 'pure_neckline_bottom', support_lower: 8, support_upper: 9, neckline: 12 },
         },
         {
           code: 'neckline_tests',
@@ -186,8 +186,8 @@ describe('patternChart geometry', () => {
       evidence: [{ code: 'main_structure', value: { role: 'main', support_lower: 8, support_upper: 9 } }],
     };
     expect(patternGeometry({ _bars: bars, _chart_offset: 20 }, mainW).anchors.map((p) => p.name)).toEqual([
-      '左底',
-      '右底',
+      '结构点1',
+      '结构点2',
     ]);
 
     // Joint lifecycle overrides legacy geometry and filters out other instances
@@ -699,7 +699,7 @@ describe('detailChart option builder', () => {
   }));
   const selected: PatternLike = {
     pattern_id: 'chosen',
-    pattern_type: 'w_bottom',
+    pattern_type: 'pure_neckline_bottom',
     state: 'confirmed',
     formed_at: '2026-01-02',
     confirmation_date: '2026-01-06',
@@ -731,7 +731,7 @@ describe('detailChart option builder', () => {
     _bars: bars,
     timeframe: '1d',
     code: '603233',
-    patterns: [selected, { pattern_type: 'w_bottom', invalidation: 14 }],
+    patterns: [selected, { pattern_type: 'pure_neckline_bottom', invalidation: 14 }],
   };
 
   it('only selected structure contributes levels and clipped boundary survives zoom', () => {

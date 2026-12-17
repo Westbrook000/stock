@@ -8,7 +8,7 @@ from caisen.decision import synthesize_decision
 from tests.flag_bars import _make_bull_flag_v2_bars
 
 
-def test_suppressed_bull_flag_does_not_leak_progress_reason():
+def test_residual_suppression_evidence_does_not_hide_bull_flag_progress_reason():
     suppressed_flag = {
         "pattern_id": "000001-1d-bull_flag-suppressed",
         "code": "000001",
@@ -40,7 +40,7 @@ def test_suppressed_bull_flag_does_not_leak_progress_reason():
         bars_by_timeframe={"1d": _make_bull_flag_v2_bars(total_days=45).iloc[:1]},
     )
     assert decision["action"] == "WAIT"
-    assert "bull_flag_prior_high_cleared" not in decision["reason_codes"]
+    assert "bull_flag_prior_high_cleared" in decision["reason_codes"]
     assert "bull_flag_target_locked" not in decision["reason_codes"]
 
 

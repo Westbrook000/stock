@@ -196,25 +196,11 @@ def test_minimum_anchor_span_uses_structure_anchors_and_calendar_boundaries_only
     def pivot(index, date, kind="low"):
         return Pivot(index, date, 10.0, kind, index + 1, date, "fixture")
 
-    short_w = [pivot(0, "2024-10-18"), pivot(12, "2024-10-30", "high"),
-               pivot(40, "2024-11-27")]
-    rejected = _minimum_anchor_span_evidence("w_bottom", short_w,
-        pd.date_range("2024-10-18", "2024-11-27", freq="D"), "1d")
-    assert rejected["passed"] is False
-    assert rejected["first_anchor_date"] == "2024-10-18"
-    assert rejected["last_anchor_date"] == "2024-11-27"
-    assert rejected["minimum_anchor_date"] == "2025-04-18"
-
-    at_daily_boundary = [pivot(0, "2024-10-18"), pivot(182, "2025-04-18")]
-    before_daily_boundary = [pivot(0, "2024-10-18"), pivot(181, "2025-04-17")]
-    assert _minimum_anchor_span_evidence("w_bottom", at_daily_boundary,
-        pd.date_range("2024-10-18", "2025-04-18", freq="D"), "1d")["passed"] is True
-    assert _minimum_anchor_span_evidence("w_bottom", before_daily_boundary,
-        pd.date_range("2024-10-18", "2025-04-17", freq="D"), "1d")["passed"] is False
-
-    weekly = [pivot(0, "2024-01-31"), pivot(366, "2025-01-31")]
-    assert _minimum_anchor_span_evidence("inverse_head_shoulders", weekly,
-        pd.date_range("2024-01-31", "2025-01-31", freq="D"), "1w")["passed"] is True
+    for family in ("w_bottom", "inverse_head_shoulders", "bull_flag"):
+        exempt = _minimum_anchor_span_evidence(family, [pivot(0, "2024-10-18"),
+                                                        pivot(40, "2024-11-27")],
+                                               pd.date_range("2024-10-18", "2024-11-27", freq="D"), "1d")
+        assert exempt["applies"] is False and exempt["passed"] is True
 
     triangle = [pivot(0, "2024-10-18"), pivot(12, "2024-10-30", "high"),
                 pivot(20, "2024-11-07"), pivot(30, "2024-11-17", "high"),
@@ -223,6 +209,9 @@ def test_minimum_anchor_span_uses_structure_anchors_and_calendar_boundaries_only
         pd.date_range("2024-10-18", "2024-11-27", freq="D"), "1d")
     assert triangle_span["passed"] is False
     assert triangle_span["anchor_role"] == "first_to_last_required_triangle_anchor"
+    assert triangle_span["first_anchor_date"] == "2024-10-18"
+    assert triangle_span["last_anchor_date"] == "2024-11-27"
+    assert triangle_span["minimum_anchor_date"] == "2025-04-18"
 
 
 def test_s1_exempts_flags_accepts_real_long_structures_and_ignores_future_observations():
@@ -232,8 +221,8 @@ def test_s1_exempts_flags_accepts_real_long_structures_and_ignores_future_observ
     first = Pivot(0, "2024-01-01", 10.0, "low", 1, "2024-01-02", "fixture")
     last = Pivot(182, "2024-07-01", 10.0, "low", 183, "2024-07-02", "fixture")
     exact_dates = pd.date_range("2024-01-01", "2024-07-01", freq="D")
-    long_w = _minimum_anchor_span_evidence("w_bottom", [first, last], exact_dates, "1d")
-    assert long_w["passed"] is True
+    long_triangle = _minimum_anchor_span_evidence("triangle_bottom", [first, last], exact_dates, "1d")
+    assert long_triangle["passed"] is True
 
     flag = _minimum_anchor_span_evidence("bull_flag", [first, last], exact_dates, "1d")
     assert flag["applies"] is False
@@ -243,8 +232,8 @@ def test_s1_exempts_flags_accepts_real_long_structures_and_ignores_future_observ
     short_last = Pivot(40, "2024-11-27", 10.0, "low", 41, "2024-11-28", "fixture")
     prefix_dates = pd.date_range("2024-10-18", "2024-11-27", freq="D")
     future_dates = prefix_dates.append(pd.date_range("2024-11-28", "2025-10-18", freq="D"))
-    prefix = _minimum_anchor_span_evidence("w_bottom", [short_first, short_last], prefix_dates, "1d")
-    extended = _minimum_anchor_span_evidence("w_bottom", [short_first, short_last], future_dates, "1d")
+    prefix = _minimum_anchor_span_evidence("triangle_bottom", [short_first, short_last], prefix_dates, "1d")
+    extended = _minimum_anchor_span_evidence("triangle_bottom", [short_first, short_last], future_dates, "1d")
     assert prefix == extended
     assert extended["passed"] is False
 
@@ -274,51 +263,3 @@ def test_000955_normal_rebound_structure_is_kept_with_strict_experiment():
         strict[0][1]["neckline_selection"]["selected_candidate_id"]
     assert "internal_rebound_coverage" not in baseline[0][1]["neckline_selection"]
     assert strict[0][1]["neckline_selection"]["internal_rebound_coverage"]["passed"] is True
-
-
-def test_w_bottom_strict_coverage_checks_all_bars_between_the_two_bottoms():
-    bars = _synthetic_w_bars()
-    with recognition_experiment(None):
-        baseline = detect_main_bottoms(bars.copy(), code="fixture", kind="stock", timeframe="1d")
-    config = RecognitionExperimentConfig("g1-w-internal-rebound",
-                                         require_internal_rebound_coverage=True)
-    with recognition_experiment(config):
-        strict = detect_main_bottoms(bars.copy(), code="fixture", kind="stock", timeframe="1d")
-    baseline_w = next(pattern for pattern in baseline if pattern.pattern_type == "w_bottom"
-                      and next(item["value"] for item in pattern.evidence
-                               if item["code"] == "main_structure")["role"] == "main")
-    strict_w = next(pattern for pattern in strict if pattern.pattern_type == "w_bottom"
-                    and next(item["value"] for item in pattern.evidence
-                             if item["code"] == "main_structure")["role"] == "main")
-    baseline_selection = next(item["value"] for item in baseline_w.evidence
-                              if item["code"] == "neckline_selection")
-    strict_selection = next(item["value"] for item in strict_w.evidence
-                            if item["code"] == "neckline_selection")
-
-    assert "internal_rebound_coverage" not in baseline_selection
-    report = strict_selection["internal_rebound_coverage"]
-    assert report["passed"] is True
-    assert len(report["segments"]) == 1
-    assert report["segments"][0]["start_index"] == strict_w.key_points["pivot_1_index"]
-    assert report["segments"][0]["end_index"] == strict_w.key_points["pivot_2_index"]
-
-
-def test_s1_keeps_a_genuinely_long_w_structure_and_records_anchor_dates():
-    bars = _synthetic_w_bars()
-    cutoff = bars[bars.date <= "2024-11-22"].copy()
-    config = RecognitionExperimentConfig(
-        "s1-g1-w-long", require_internal_rebound_coverage=True,
-        require_minimum_anchor_span=True)
-
-    with recognition_experiment(config):
-        found = detect_main_bottoms(cutoff, code="fixture", kind="stock", timeframe="1d")
-
-    selected = next(pattern for pattern in found if pattern.pattern_type == "w_bottom"
-                    and next(item["value"] for item in pattern.evidence
-                             if item["code"] == "main_structure")["role"] == "main")
-    structure = next(item["value"] for item in selected.evidence if item["code"] == "main_structure")
-    span = structure["minimum_anchor_span"]
-    assert span["passed"] is True
-    assert span["first_anchor_date"] == selected.key_points["first_trough_date"]
-    assert span["last_anchor_date"] == selected.key_points["latest_anchor_date"]
-    assert pd.Timestamp(span["minimum_anchor_date"]) <= pd.Timestamp(span["last_anchor_date"])

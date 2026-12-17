@@ -15,7 +15,7 @@ import signal
 import subprocess
 import sys
 import time
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
@@ -201,6 +201,32 @@ def shared_directory(checkout, name, shared_children):
                 f"release checkout does not share expected data: {target}")
 
 
+def bootstrap_worktree(repo, checkout):
+    script = repo / "scripts" / "bootstrap_worktree.sh"
+    if not script.is_file():
+        return
+    subprocess.run(
+        ["sh", str(script), str(checkout)],
+        cwd=repo,
+        env={**os.environ, "CAISEN_SOURCE_REPO": str(repo)},
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+
+def build_frontend(checkout):
+    package = checkout / "frontend" / "package.json"
+    if not package.is_file():
+        return
+    node_modules = checkout / "frontend" / "node_modules"
+    require(node_modules.exists() or node_modules.is_symlink(),
+            "frontend dependencies are unavailable; link frontend/node_modules via scripts/bootstrap_worktree.sh")
+    command(["npm", "--prefix", str(checkout / "frontend"), "run", "build"], cwd=checkout)
+    require((checkout / "frontend" / "dist" / "index.html").is_file(),
+            "frontend build did not produce frontend/dist/index.html")
+
+
 def prepare_worktree(repo, release_root, commit):
     checkout = release_root / "checkouts" / commit
     checkout.parent.mkdir(parents=True, exist_ok=True)
@@ -230,6 +256,8 @@ def prepare_worktree(repo, release_root, commit):
                                  cwd=checkout, check=False).returncode
         require(ignored == 0, "cannot share an untracked calendar outside the checkout's ignore rules")
         shared_directory(checkout, "caisen/data", [live_calendar])
+    bootstrap_worktree(repo, checkout)
+    build_frontend(checkout)
     require(git_identity(checkout) == (commit, False), "shared local data made release checkout dirty")
     return checkout
 
@@ -263,6 +291,15 @@ def request_json(endpoint, data=None):
         payload = json.load(response)
     require(isinstance(payload, dict), f"expected a JSON object from {endpoint}")
     return payload
+
+
+def request_text(endpoint):
+    with urlopen(Request(ORIGIN + endpoint), timeout=6) as response:
+        status = getattr(response, "status", None)
+        if status is None:
+            status = response.getcode()
+        body = response.read().decode("utf-8", errors="replace")
+    return int(status), body
 
 
 class LocalService:
@@ -341,6 +378,36 @@ class LocalService:
             return payload
         raise ReleaseError("service startup exceeded the health-check timeout")
 
+    def frontend(self, service):
+        del service
+        try:
+            status, html = request_text("/")
+        except HTTPError as error:
+            detail = error.read().decode("utf-8", errors="replace")
+            raise ReleaseError(
+                f"frontend build unavailable at /: HTTP {error.code}: {detail}"
+            ) from error
+        except (URLError, TimeoutError, ValueError) as error:
+            raise ReleaseError(f"frontend build unavailable at /: {error}") from error
+        require(status == 200, f"frontend index returned HTTP {status}")
+        require(
+            '<div id="root">' in html or "<div id='root'>" in html,
+            "frontend index does not contain the application root",
+        )
+        match = re.search(r'src="(/assets/[^"]+\.js)"', html)
+        require(match is not None, "frontend index does not reference a built script asset")
+        asset = match.group(1)
+        try:
+            asset_status, _body = request_text(asset)
+        except HTTPError as error:
+            raise ReleaseError(
+                f"frontend asset unavailable at {asset}: HTTP {error.code}"
+            ) from error
+        except (URLError, TimeoutError, ValueError) as error:
+            raise ReleaseError(f"frontend asset unavailable at {asset}: {error}") from error
+        require(asset_status == 200, f"frontend asset {asset} returned HTTP {asset_status}")
+        return {"index_status": status, "asset": asset}
+
     def small_scan(self, service):
         response = request_json("/api/v1/scans", {"kinds": ["stock"], "timeframes": ["1d"], "limit": 1})
         job_id = response.get("job_id")
@@ -369,6 +436,7 @@ def switch_service(controller, running, previous, candidate, active_path, receip
             previous_stopped = True
         started = controller.start(candidate)
         receipt["candidate_health"] = controller.health(started)
+        receipt["frontend_smoke"] = controller.frontend(started)
         receipt["small_scan"] = controller.small_scan(started)
         write_json(active_path, started)
     except (OSError, ValueError, subprocess.SubprocessError, ReleaseError, KeyboardInterrupt) as error:
@@ -508,7 +576,16 @@ def main(argv=None):
         else:
             receipt.update(status="passed", stage="complete")
         write_json(receipt_path, receipt)
-        print(json.dumps(receipt, ensure_ascii=False))
+        summary = {
+            "status": receipt["status"],
+            "commit": receipt.get("commit"),
+            "service_pid": (receipt.get("service") or {}).get("pid"),
+            "scan_job_id": receipt.get("scan_job_id"),
+            "receipt": str(receipt_path),
+        }
+        if receipt.get("error"):
+            summary["error"] = receipt["error"]
+        print(json.dumps(summary, ensure_ascii=False))
         return 0 if receipt["status"] == "passed" else 1
 
 

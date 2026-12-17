@@ -734,7 +734,7 @@ class DailyRecognitionSession:
         cached = candidate.get("maturity_date")
         if cached:
             return cached
-        if candidate.get("family") not in {"w_bottom", "inverse_head_shoulders", "triangle_bottom"}:
+        if candidate.get("family") != "triangle_bottom":
             return None
         first_low = min((pivot for pivot in candidate["sequence"] if pivot.kind == "low"),
                         key=lambda pivot: pivot.index)
@@ -1102,7 +1102,7 @@ class DailyRecognitionSession:
         return out
 
     def _finalize_confirmed_bull_flag(self, pattern, date, known_date, out):
-        """Apply nested main-bottom suppression and register a confirmed bull_flag instance."""
+        """Register a confirmed bull_flag instance as an independent pattern."""
         if getattr(self.recognition_config, "dynamic_flag_exit", False):
             breakout = next(item["value"] for item in pattern.evidence
                             if item.get("code") == "flag_breakout")
@@ -1114,46 +1114,16 @@ class DailyRecognitionSession:
                     "confirmation_close": self.close_values[-1],
                     "tick_size": self.tick_size,
                 }
-        parent = self._main_parent_for_flag(pattern, date)
         flag_lifecycle = next(item["value"] for item in pattern.evidence
                               if item.get("code") == "flag_lifecycle")
-        if parent is not None:
-            pattern.parent_id = parent.pattern_id
-            flag_lifecycle["entry_eligible_at_confirmation"] = False
-            flag_lifecycle["selection_at_confirmation"] = {
-                "date": date, "selected": False, "parent_pattern_id": parent.pattern_id,
-                "rule": "active_main_structure_nested_suppression_v1"}
-            pattern.evidence.append({"code": "execution_suppression", "value": {
-                "suppressed": True, "reason": "nested_in_main_bottom",
-                "parent_id": parent.pattern_id, "suppressed_at": date}})
-        else:
-            flag_lifecycle["selection_at_confirmation"] = {
-                "date": date, "selected": True, "parent_pattern_id": None,
-                "rule": "active_main_structure_nested_suppression_v1"}
+        flag_lifecycle["selection_at_confirmation"] = {
+            "date": date, "selected": True,
+            "rule": "independent_pattern_selection_v1"}
         lifecycle = self._attach_session_lifecycle(
             pattern, discovered_at=known_date or date)
         self.flag_instances[pattern.pattern_id] = deepcopy(pattern)
-        if parent is None and lifecycle.get("entry_eligible"):
+        if lifecycle.get("entry_eligible"):
             out.append(self._signal(pattern, date))
-
-    def _main_parent_for_flag(self, flag, action_date):
-        """Find an active main structure that suppresses this flag as of its confirmation."""
-        pool = [candidate.get("pattern") for candidate in self.active.values()
-                if candidate.get("pattern") is not None]
-        if self.pure_neckline_tracker is not None:
-            pool.extend(self.pure_neckline_tracker.confirmed_patterns)
-        rank = {"2atr_5pct": 0, "3atr_8pct": 1, "5atr_12pct": 2, "pure_neckline": 2}
-        pool = sorted((pattern for pattern in pool
-                       if pattern.state in {"forming", "confirmed"}
-                       and pattern.pattern_type in {"w_bottom", "inverse_head_shoulders",
-                                                    "triangle_bottom", "pure_neckline_bottom"}),
-                      key=lambda pattern: (rank.get(
-                          str((pattern.key_points or {}).get("pivot_scale") or ""), -1),
-                          pattern.pattern_id), reverse=True)
-        for parent in pool:
-            if flag.pattern_id in self._nested_ids([parent, flag], action_date):
-                return parent
-        return None
 
     def _attach_session_lifecycle(self, pattern, discovered_at=None):
         """Bind one observed Pattern object to its stable in-session instance history."""
@@ -1486,10 +1456,9 @@ class DailyRecognitionSession:
             recent = [p for p in pivots if p.index >= start_index]
             if not recent:
                 continue
-            allowed_families = {"triangle_bottom"} if self.pure_neckline_mode else None
+            allowed_families = {"triangle_bottom"}
             if self.scan_pattern_types is not None:
-                allowed_families = self.scan_pattern_types if allowed_families is None else (
-                    allowed_families & self.scan_pattern_types)
+                allowed_families = allowed_families & self.scan_pattern_types
                 if not allowed_families:
                     continue
             for family, seq in resolve_legacy_hook("caisen.pattern_engine.session", "_structure_candidates", _structure_candidates)(recent, self.timeframe, self.atr_values, self.tick_size,
@@ -1550,50 +1519,6 @@ class DailyRecognitionSession:
                         return True
             return False
 
-        if family == "w_bottom":
-            if len(low_points) < 2:
-                return False
-            first, last = low_points[0], low_points[-1]
-            middle_highs = [p for points in self.scale_pivots.values() for p in points
-                            if p.kind == "high" and first.index < p.index < last.index]
-            middle_highs.extend(p for p in pressure if first.index < p.index < last.index)
-            if not middle_highs:
-                return False
-            middle = max(middle_highs, key=lambda p: p.price)
-            middle_tolerance = max(minimum_ticks, tolerance_atr * float(
-                self.atr_values[middle.index])
-                if middle.index < len(self.atr_values)
-                and np.isfinite(self.atr_values[middle.index]) else 0.0)
-            minimum_level = float(middle.price) - middle_tolerance
-            maximum_level = float(middle.price) * (1.0 + float(test_rules.get(
-                "w_bottom_rim_association_ceiling_relative", 0.2)))
-            # The cached pressure slice already uses the same observation-anchored
-            # 5y/10y geometry window as the batch selector.
-            eligible = [p for p in pressure if float(p.price) <= maximum_level]
-            eligible = [p for p in eligible if float(p.price) >= minimum_level]
-            after = [p for p in eligible if p.index > first.index]
-            prior = [p for p in eligible if p.index <= first.index]
-            after_pair = (len(after) >= required_groups and compatible_pair(after))
-            prior_and_after = (len(prior) + len(after) >= required_groups
-                               and bool(prior) and bool(after)
-                               and compatible_pair(prior, after))
-            return after_pair or prior_and_after
-
-        if family == "inverse_head_shoulders":
-            if len(low_points) < 3:
-                return False
-            left, head, right = low_points[0], low_points[1], low_points[-1]
-            ihs_rules = MAIN_RULES.get("inverse_head_shoulders_neckline", {})
-            left_tests = [p for p in pressure if left.index < p.index < head.index]
-            right_tests = [p for p in pressure if head.index < p.index < right.index]
-            require_both = bool(ihs_rules.get("require_independent_test_on_each_reaction_leg", True))
-            if require_both:
-                return (len(left_tests) + len(right_tests) >= required_groups
-                            and bool(left_tests and right_tests)
-                            and compatible_pair(left_tests, right_tests))
-            after = [p for p in pressure if p.index > left.index]
-            return len(after) >= required_groups and compatible_pair(after)
-
         if family == "triangle_bottom":
             high_points = sorted((p for p in sequence if p.kind == "high"), key=lambda p: p.index)
             if len(low_points) < 2 or len(high_points) < 2:
@@ -1627,30 +1552,10 @@ class DailyRecognitionSession:
         min((p for p in sequence if p.kind == "low"), key=lambda p: p.index)
         index = int(pressure_pivot.index)
         family = candidate["family"]
-        cached = candidate.get("pattern")
         low_points = sorted((p for p in sequence if p.kind == "low"), key=lambda p: p.index)
         test_rules = MAIN_RULES.get("neckline_tests", {})
-        gap_key = ("minimum_separation_weekly_bars" if self.timeframe == "1w"
-                   else "minimum_separation_daily_sessions")
-        minimum_gap = int(test_rules.get(gap_key, 2 if self.timeframe == "1w" else 10))
         minimum_ticks = float(test_rules.get("minimum_tolerance_ticks", 2)) * self.tick_size
         tolerance_atr = float(test_rules.get("tolerance_atr", 0.5))
-        has_independent_gap_partner = any(
-            pivot.index != index and abs(pivot.index - index) >= minimum_gap
-            for pivot in self.pressure["pivots"])
-        if (cached is not None and cached.state == "forming"
-                and family in {"w_bottom", "inverse_head_shoulders"}):
-            w_interior = (family == "w_bottom" and len(low_points) >= 2
-                          and low_points[0].index < index < low_points[-1].index)
-            if not w_interior and not has_independent_gap_partner and cached.neckline:
-                known_atr = (self.atr_values[pressure_pivot.confirmed_at]
-                             if pressure_pivot.confirmed_at < len(self.atr_values) else np.nan)
-                touch_tolerance = max(
-                    float(test_rules.get("minimum_tolerance_ticks", 2)) * self.tick_size,
-                    float(test_rules.get("tolerance_atr", 0.5)) * float(known_atr)
-                    if np.isfinite(known_atr) else 0.0)
-                if float(pressure_pivot.price) <= _at(cached.neckline, index) + touch_tolerance:
-                    return False
         if family == "triangle_bottom":
             high_points = sorted((p for p in sequence if p.kind == "high"), key=lambda p: p.index)
             if (len(low_points) < 2 or len(high_points) < 2
@@ -1667,95 +1572,6 @@ class DailyRecognitionSession:
             tolerance = max(minimum_ticks, tolerance_atr * float(known_atr)
                             if np.isfinite(known_atr) else 0.0)
             return abs(float(pressure_pivot.price) - _at(upper, index)) <= tolerance
-        search_years = int(MAIN_RULES.get("timeframes", {}).get(self.timeframe, {}).get(
-            "structure_window_calendar_years", 5 if self.timeframe == "1d" else 10))
-        earliest_str = (_subtract_calendar_years_str(self.date_strings[-1], search_years)
-                        if self.date_strings else "0001-01-01")
-        search_start_index = bisect_left(self.date_strings, earliest_str)
-        if family == "w_bottom":
-            if pressure_pivot.date < earliest_str:
-                return False
-            low_points = sorted((p for p in sequence if p.kind == "low"), key=lambda p: p.index)
-            middle_highs = [p for pivots in self.scale_pivots.values() for p in pivots
-                            if p.kind == "high" and low_points[0].index < p.index < low_points[-1].index]
-            middle_highs.extend(p for p in self.pressure["pivots"]
-                                if low_points[0].index < p.index < low_points[-1].index)
-            if not middle_highs:
-                # The new interior touch may be the first known W rim.
-                return True
-            middle = max(middle_highs, key=lambda p: p.price)
-            known_atr = (self.atr_values[middle.index]
-                         if middle.index < len(self.atr_values) else np.nan)
-            middle_tolerance = max(minimum_ticks,
-                                   tolerance_atr * float(known_atr)
-                                   if np.isfinite(known_atr) else 0.0)
-            minimum_level = float(middle.price) - middle_tolerance
-            maximum_level = float(middle.price) * (
-                1.0 + float(test_rules.get(
-                    "w_bottom_rim_association_ceiling_relative", 0.2)))
-            price = float(pressure_pivot.price)
-            if not minimum_level <= price <= maximum_level:
-                return False
-            if (cached is not None and cached.state == "forming" and cached.neckline
-                    and has_independent_gap_partner):
-                known_atr = (self.atr_values[pressure_pivot.confirmed_at]
-                             if pressure_pivot.confirmed_at < len(self.atr_values) else np.nan)
-                touch_tolerance = max(minimum_ticks,
-                                      tolerance_atr * float(known_atr)
-                                      if np.isfinite(known_atr) else 0.0)
-                if abs(price - _at(cached.neckline, index)) <= touch_tolerance:
-                    return True
-            max_rise = float(MAIN_RULES.get("neckline_slope", {}).get(
-                "maximum_cumulative_relative_rise", 0.05))
-            for anchor in self.pressure["pivots"]:
-                if anchor.index == index or abs(anchor.index - index) < minimum_gap:
-                    continue
-                if (anchor.date < earliest_str
-                        or not minimum_level <= float(anchor.price) <= maximum_level):
-                    continue
-                left, right = ((anchor, pressure_pivot) if anchor.index < index
-                               else (pressure_pivot, anchor))
-                relative_rise = (float(right.price) - float(left.price)) / float(left.price)
-                if relative_rise <= max_rise and max(anchor.index, index) > low_points[0].index:
-                    return True
-            return False
-        if family == "inverse_head_shoulders":
-            possible_anchors = [p for p in self.pressure["pivots"]
-                                if p.index >= search_start_index and p.index != index]
-            if (cached is not None and cached.state == "forming" and cached.neckline
-                    and has_independent_gap_partner):
-                known_atr = (self.atr_values[pressure_pivot.confirmed_at]
-                             if pressure_pivot.confirmed_at < len(self.atr_values) else np.nan)
-                touch_tolerance = max(minimum_ticks,
-                                      tolerance_atr * float(known_atr)
-                                      if np.isfinite(known_atr) else 0.0)
-                if abs(float(pressure_pivot.price) - _at(cached.neckline, index)) <= touch_tolerance:
-                    return True
-            max_rise = float(MAIN_RULES.get("neckline_slope", {}).get(
-                "maximum_cumulative_relative_rise", 0.05))
-            for anchor in possible_anchors:
-                if abs(anchor.index - index) < minimum_gap:
-                    continue
-                left, right = ((anchor, pressure_pivot) if anchor.index < index
-                               else (pressure_pivot, anchor))
-                relative_rise = (float(right.price) - float(left.price)) / float(left.price)
-                if relative_rise <= max_rise:
-                    return True
-            if not possible_anchors:
-                return cached is None or float(pressure_pivot.price) > (
-                    _at(cached.neckline, index) + max(minimum_ticks,
-                        tolerance_atr * float(self.atr_values[pressure_pivot.confirmed_at])
-                        if pressure_pivot.confirmed_at < len(self.atr_values)
-                        and np.isfinite(self.atr_values[pressure_pivot.confirmed_at]) else 0.0))
-            # No prior pressure pivot can form an allowed line through this
-            # new high. Slightly rising lines are flattened to horizontal, so
-            # this point also cannot add a touch to an older qualified line.
-            return False
-        if family == "triangle_bottom":
-            last_anchor_idx = max(p.index for p in candidate["sequence"])
-            if not candidate.get("needs_initial_eval") and pressure_pivot.index > last_anchor_idx:
-                return False
-            return True
         return True
 
     def _evaluate(self, pressure_pivot=None):
@@ -1794,7 +1610,7 @@ class DailyRecognitionSession:
             if key != dominant_candidate.get(geometry):
                 continue
             family = candidate["family"]
-            if family in {"w_bottom", "inverse_head_shoulders", "triangle_bottom"}:
+            if family == "triangle_bottom":
                 if current_date < (self._candidate_maturity_date(candidate) or "9999-12-31"):
                     continue
             cached = candidate.get("pattern")
@@ -1981,12 +1797,12 @@ class DailyRecognitionSession:
                 "date": current_date, "selected": selected_instance,
                 "primary_pattern_id": selected.pattern_id,
                 "primary_instance_id": primary_instance_id,
-                "reason": "latest_confirmation_then_pattern_family_then_coarsest_ihs_scale_then_structure_duration_then_pressure_evidence"})
+                "reason": "latest_confirmation_then_pattern_family_then_structure_duration_then_pressure_evidence"})
         self._persist_main_selection(selected, {
             "date": current_date, "selected": True,
             "primary_pattern_id": selected.pattern_id,
             "primary_instance_id": primary_instance_id,
-            "reason": "latest_confirmation_then_pattern_family_then_coarsest_ihs_scale_then_structure_duration_then_pressure_evidence"})
+            "reason": "latest_confirmation_then_pattern_family_then_structure_duration_then_pressure_evidence"})
         snapshots = [self._selected_snapshot(pattern, current_date,
                                              selected=(self._attach_session_lifecycle(pattern)["instance_id"]
                                                        == primary_instance_id),
@@ -2133,12 +1949,12 @@ class DailyRecognitionSession:
                 "date": current_date, "selected": selected_instance,
                 "primary_pattern_id": selected.pattern_id,
                 "primary_instance_id": primary_instance_id,
-                "reason": "latest_confirmation_then_pattern_family_then_coarsest_ihs_scale_then_structure_duration_then_pressure_evidence"})
+                "reason": "latest_confirmation_then_pattern_family_then_structure_duration_then_pressure_evidence"})
         self._persist_main_selection(selected, {
             "date": current_date, "selected": True,
             "primary_pattern_id": selected.pattern_id,
             "primary_instance_id": primary_instance_id,
-            "reason": "latest_confirmation_then_pattern_family_then_coarsest_ihs_scale_then_structure_duration_then_pressure_evidence"})
+            "reason": "latest_confirmation_then_pattern_family_then_structure_duration_then_pressure_evidence"})
         snapshots = [self._selected_snapshot(pattern, current_date,
                                              selected=(self._attach_session_lifecycle(pattern)["instance_id"]
                                                        == primary_instance_id),
@@ -2157,7 +1973,7 @@ class DailyRecognitionSession:
             "date": decided_at, "selected": bool(selected),
             "primary_pattern_id": primary_id or pattern.pattern_id,
             "primary_instance_id": primary_instance_id or lifecycle.get("instance_id"),
-            "reason": "latest_confirmation_then_pattern_family_then_coarsest_ihs_scale_then_structure_duration_then_pressure_evidence"})
+            "reason": "latest_confirmation_then_pattern_family_then_structure_duration_then_pressure_evidence"})
         return snapshot
 
     def _remember(self, signals):
@@ -2175,7 +1991,7 @@ class DailyRecognitionSession:
         for pattern in patterns:
             detail = {item["code"]: item["value"] for item in pattern.evidence}
             tag = {"pattern_id": pattern.pattern_id, "pattern_type": pattern.pattern_type}
-            for key in ("neckline_selection", "main_structure", "execution_suppression"):
+            for key in ("neckline_selection", "main_structure"):
                 if key in detail:
                     tag[key] = deepcopy(detail[key])
             if pattern.flags:
@@ -2197,9 +2013,7 @@ class DailyRecognitionSession:
     @staticmethod
     def _main_rank(pattern):
         family_order = {
-            "w_bottom": 3,
             "pure_neckline_bottom": 3,
-            "inverse_head_shoulders": 2,
             "triangle_bottom": 1,
             "support_spring": 0,
             "bull_flag": -1,
@@ -2216,132 +2030,11 @@ class DailyRecognitionSession:
             "support_spring_2ATR": 0,
         }
         scale = rank.get(pattern.key_points.get("pivot_scale"), -1)
-        right_date = pattern.key_points.get("pivot_3_date", "") if pattern.pattern_type == "inverse_head_shoulders" else ""
-        left_date = pattern.key_points.get("pivot_1_date", "") if pattern.pattern_type == "inverse_head_shoulders" else ""
-        duration = (pd.Timestamp(pattern.last_observed_date) - pd.Timestamp(pattern.formed_at)).days
         return (pattern.confirmation_date or "", family_order.get(pattern.pattern_type, -1),
-                scale if pattern.pattern_type == "inverse_head_shoulders" else -1,
-                right_date, left_date, duration if pattern.pattern_type == "inverse_head_shoulders" else 0,
                 len(tests), span, pattern.formed_at, scale, pattern.pattern_id)
 
-    @staticmethod
-    def _structure_anchor_signature(pattern):
-        points = pattern.key_points or {}
-        signature = []
-        for number in range(1, 10):
-            date = points.get(f"pivot_{number}_date")
-            kind = points.get(f"pivot_{number}_kind")
-            if date and kind:
-                signature.append((str(date), str(kind)))
-        return (pattern.pattern_type, tuple(signature)) if signature else None
-
-    @staticmethod
-    def _price_contains_structure(parent, child, parent_structure, child_structure):
-        """Require a proposed parent bottom to contain the child's price envelope."""
-        parent_floor = parent_structure.get("support_lower")
-        child_floor = child_structure.get("support_lower")
-        parent_line, child_line = parent.neckline, child.neckline
-        _parent_points, child_points = parent.key_points or {}, child.key_points or {}
-        child_start = child_points.get("first_trough_index", child_points.get("pivot_1_index"))
-        child_end = child_points.get("latest_anchor_index", child_points.get("pivot_2_index"))
-        if (parent_floor is None or child_floor is None or parent_line is None or child_line is None
-                or child_start is None or child_end is None):
-            return False
-        if float(parent_floor) > float(child_floor):
-            return False
-        parent_slope = float(parent_line.get("slope", 0.0))
-        parent_intercept = float(parent_line.get("intercept", 0.0))
-        child_slope = float(child_line.get("slope", 0.0))
-        child_intercept = float(child_line.get("intercept", 0.0))
-        for index in (int(child_start), int(child_end)):
-            if parent_slope * index + parent_intercept < child_slope * index + child_intercept:
-                return False
-        return True
-
-    @staticmethod
-    def _nested_ids(patterns, action_date):
-        rank = {"2atr_5pct": 0, "3atr_8pct": 1, "5atr_12pct": 2, "pure_neckline": 2}
-        main_families = {"w_bottom", "inverse_head_shoulders", "triangle_bottom", "pure_neckline_bottom"}
-        as_of = pd.Timestamp(action_date)
-        nested = set()
-        # Terminal parents must release their nested-structure suppression.
-        active = [p for p in patterns if p.state in {"forming", "confirmed"}]
-        for child in active:
-            if child.pattern_type in {"support_spring", "triangle_top"}:
-                continue
-            child_points = child.key_points
-            child_dates: list[Any] = [pd.Timestamp(value) for key, value in child_points.items()
-                                      if key.startswith("pivot_") and key.endswith("_date") and value]
-            if not child_dates:
-                continue
-            child_detail = {item["code"]: item["value"] for item in child.evidence}
-            child_structure = child_detail.get("main_structure", {})
-            if child.pattern_type == "bull_flag":
-                flag_geometry = child_detail.get("flag_geometry", {}) or {}
-                anchors = flag_geometry.get("anchors", []) or []
-                child_structure = {**child_structure,
-                                   "first_trough_date": (anchors[0].get("date") if anchors else
-                                                          child_points.get("pivot_1_date")),
-                                   "structure_end_date": (anchors[-1].get("date") if anchors else
-                                                           child_points.get("pivot_5_date")),
-                                   "support_lower": child.invalidation}
-            child_start: Any = pd.Timestamp(child_structure.get("first_trough_date") or min(child_dates))
-            child_end: Any = pd.Timestamp(child_structure.get("structure_end_date") or max(child_dates))
-            child_end = min(child_end, as_of)
-            for parent in active:
-                if (parent.pattern_type not in main_families
-                        or parent.pattern_id == child.pattern_id):
-                    continue
-                if (parent.pattern_type in main_families
-                        and child.pattern_type in main_families):
-                    parent_signature = DailyRecognitionSession._structure_anchor_signature(parent)
-                    child_signature = DailyRecognitionSession._structure_anchor_signature(child)
-                    # The same confirmed pivots at another ATR scale are one
-                    # structure with multiple measurements, not a parent and
-                    # an internal child competing for a buy event.
-                    suppression_rules = MAIN_RULES.get("main_structure_suppression", {})
-                    if (suppression_rules.get("merge_identical_anchors_across_scales", True)
-                            and parent_signature is not None
-                            and parent_signature == child_signature):
-                        continue
-                points = parent.key_points
-                if parent.pattern_type == "inverse_head_shoulders":
-                    same_head_right = (
-                        points.get("pivot_2_date") == child_points.get("pivot_2_date")
-                        and points.get("pivot_3_date") == child_points.get("pivot_3_date"))
-                    if same_head_right:
-                        continue
-                parent_detail = {item["code"]: item["value"] for item in parent.evidence}
-                parent_structure = parent_detail.get("main_structure", {})
-                parent_pivot_dates: list[Any] = [pd.Timestamp(value) for key, value in points.items()
-                                                 if key.startswith("pivot_") and key.endswith("_date") and value]
-                parent_start: Any = pd.Timestamp(parent_structure.get("first_trough_date") or
-                    (min(parent_pivot_dates) if parent_pivot_dates else parent.formed_at))
-                parent_end: Any = pd.Timestamp(parent_structure.get("structure_end_date") or
-                    (max(parent_pivot_dates) if parent_pivot_dates
-                     else parent.last_observed_date or parent_start))
-                parent_end = min(parent_end, as_of)
-                strictly_inside = parent_start <= child_start and child_end <= parent_end and (
-                    parent_start < child_start or child_end < parent_end)
-                selection = parent_detail.get("neckline_selection", {})
-                known_at: Any = pd.Timestamp(selection.get("structure_known_at", parent_start))
-                if (strictly_inside
-                        and rank.get(parent_structure.get("pivot_scale", points.get("pivot_scale")), -1)
-                        >= rank.get(child_points.get("pivot_scale"), -1)
-                        and known_at <= as_of
-                        and (child.pattern_type not in main_families
-                             or not MAIN_RULES.get("main_structure_suppression", {}).get(
-                                 "require_parent_price_envelope_containment", True)
-                             or DailyRecognitionSession._price_contains_structure(
-                                 parent, child, parent_structure, child_structure))):
-                    nested.add(child.pattern_id)
-                    break
-        return nested
-
     def _independent_candidates(self, pool, candidates, action_date):
-        nested = self._nested_ids(pool + candidates, action_date)
-        unique = {p.pattern_id: p for p in candidates if p.pattern_id not in nested
-                  and p.pattern_id not in self.emitted_ids}
+        unique = {p.pattern_id: p for p in candidates if p.pattern_id not in self.emitted_ids}
         by_type = {}
         for pattern in unique.values():
             current = by_type.get(pattern.pattern_type)
@@ -2358,13 +2051,8 @@ class DailyRecognitionSession:
             for raw in item.get("patterns", [item["pattern"]]):
                 existing_patterns.append(Pattern(**raw) if isinstance(raw, dict) else raw)
         combined = existing_patterns + fresh
-        pool = [c.get("pattern") for c in self.active.values() if c.get("pattern") is not None]
-        if self.pure_neckline_tracker is not None:
-            pool.extend(self.pure_neckline_tracker.confirmed_patterns)
-        nested = self._nested_ids(pool + combined, current_date)
-        surviving = [p for p in combined if p.pattern_id not in nested] or combined
         by_type = {}
-        for pattern in surviving:
+        for pattern in combined:
             current = by_type.get(pattern.pattern_type)
             if current is None or self._main_rank(pattern) > self._main_rank(current):
                 by_type[pattern.pattern_type] = pattern
@@ -2472,7 +2160,7 @@ class DailyRecognitionSession:
         current_date = self.date_strings[-1]
         maturity_due = self.include_main_structures and any(
             candidate.get("needs_initial_eval")
-            and candidate.get("family") in {"w_bottom", "inverse_head_shoulders", "triangle_bottom"}
+            and candidate.get("family") == "triangle_bottom"
             and current_date >= (self._candidate_maturity_date(candidate) or "9999-12-31")
             for candidate in self.active.values())
         if self.include_main_structures and (refreshed or pressure_pivot is not None or maturity_due):

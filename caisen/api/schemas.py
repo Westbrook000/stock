@@ -4,11 +4,25 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from caisen.scan_summary import strip_legacy_suppression_metadata
+
+
+def _drop_legacy_suppression_metadata(data: Any) -> Any:
+    """Silently ignore removed nested-suppression fields in historical payloads."""
+    return strip_legacy_suppression_metadata(data)
 
 
 class _ExtensibleModel(BaseModel):
     model_config = ConfigDict(extra="allow")
+
+
+class _PatternContractModel(_ExtensibleModel):
+    @model_validator(mode="before")
+    @classmethod
+    def _ignore_legacy_suppression_fields(cls, data: Any) -> Any:
+        return _drop_legacy_suppression_metadata(data)
 
 
 DecisionAction = Literal[
@@ -80,7 +94,7 @@ class ScanListResponse(_ExtensibleModel):
     page_size: int
 
 
-class ScanPatternSummary(_ExtensibleModel):
+class ScanPatternSummary(_PatternContractModel):
     pattern_id: Optional[str] = None
     pattern_type: str
     direction: Optional[str] = None
@@ -88,10 +102,8 @@ class ScanPatternSummary(_ExtensibleModel):
     state: Optional[str] = None
     formed_at: Optional[str] = None
     confirmation_date: Optional[str] = None
-    parent_id: Optional[str] = None
     is_main_structure: Optional[bool] = None
     selected_main: Optional[bool] = None
-    execution_suppressed: Optional[bool] = None
     evidence: List[Dict[str, Any]] = []
     thumbnail: Optional[Dict[str, Any]] = None
 
@@ -194,7 +206,7 @@ class TradePlan(_ExtensibleModel):
     measured_target_price: Optional[float] = None
 
 
-class AnalysisPattern(_ExtensibleModel):
+class AnalysisPattern(_PatternContractModel):
     pattern_id: str
     code: str
     kind: str
@@ -213,7 +225,6 @@ class AnalysisPattern(_ExtensibleModel):
     volume_verified: bool = False
     rule_version: str = "caisen-v17"
     data_version: str = "unknown"
-    parent_id: Optional[str] = None
     flags: List[str] = []
     execution_rules_verified: bool = False
     last_observed_date: Optional[str] = None

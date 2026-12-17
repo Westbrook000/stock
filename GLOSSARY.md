@@ -108,6 +108,10 @@ _Avoid_: single-position account trade, multi-tag merged trade, shared-cash posi
 A backtest accounting model in which every **Independent Pattern Trade** is sized against a constant notional baseline without cash contention or compounding from prior trades.
 _Avoid_: all-in compounding account, shared capital pool
 
+**Main Structure**:
+A large-scale bottom reversal skeleton — strictly limited to Pure Neckline Bottom (`pure_neckline_bottom`) and Converging Triangle Bottom (`triangle_bottom`) — that receives display and thumbnail priority in market views without suppressing enclosed independent patterns.
+_Avoid_: parent bottom, suppressing structure, w_bottom/inverse_head_shoulders main bottom
+
 ## Proposed terminology
 
 **下飘旗形 (Bull Flag)**:

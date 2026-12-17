@@ -127,24 +127,17 @@ def _evidence_value(pattern: Any, code: str) -> Any:
     return None
 
 
-def _execution_suppressed(pattern: Any) -> bool:
-    value = _evidence_value(pattern, "execution_suppression") or {}
-    return bool(value.get("suppressed"))
-
-
 def _pattern_audit_tag(pattern: Any) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
     result: dict[str, Any] = {
         "pattern_id": pattern.pattern_id,
         "pattern_type": pattern.pattern_type,
         "label": PATTERN_LABELS.get(pattern.pattern_type, pattern.pattern_type),
-        "parent_id": getattr(pattern, "parent_id", None),
         "state": getattr(pattern, "state", None),
         "confirmation_date": getattr(pattern, "confirmation_date", None),
         "main_structure": _evidence_value(pattern, "main_structure"),
         "main_selection": _evidence_value(pattern, "main_selection"),
         "neckline_breakout": _evidence_value(pattern, "neckline_breakout"),
         "weak_crossings": _evidence_value(pattern, "weak_crossings"),
-        "execution_suppression": _evidence_value(pattern, "execution_suppression"),
     }
     selection = _evidence_value(pattern, "neckline_selection")
     if selection:
@@ -180,23 +173,17 @@ def _pattern_audit_tag(pattern: Any) -> dict[str, Any]:  # pyright: ignore[repor
 
 
 def _eligible_main_patterns(patterns: Sequence[Any], observed_date: str) -> list[Any]:  # pyright: ignore[reportUnusedFunction]
-    """Only selected, signal-eligible main parents with a current price break buy."""
+    """Every signal-eligible main structure breaking out on the observation date."""
     eligible: list[Any] = []
     for pattern in patterns:
         if pattern.pattern_type not in MAIN_BOTTOM_TYPES or pattern.direction != "bullish":
             continue
-        if getattr(pattern, "parent_id", None) or _execution_suppressed(pattern):
-            continue
         structure = _evidence_value(pattern, "main_structure") or {}
-        selection = _evidence_value(pattern, "main_selection") or {}
         breakout = _evidence_value(pattern, "neckline_breakout") or {}
         if (
             not structure
             or structure.get("role") != "main"
             or structure.get("signal_eligible") is not True
-            or selection.get("selected") is not True
-            or selection.get("decided_at") != observed_date
-            or selection.get("primary_pattern_id") != pattern.pattern_id
             or pattern.state != "confirmed"
             or pattern.confirmation_date != observed_date
             or breakout.get("date") != observed_date
@@ -305,11 +292,6 @@ def _tag_admission_reason(
     breakout = _pattern_evidence(pattern, evidence_code) or {}
     if breakout.get("date") != signal_date:
         return None, "missing_signal_day_breakout_evidence"
-    suppression = _pattern_evidence(pattern, "execution_suppression") or {}
-    if suppression.get("suppressed"):
-        return None, "execution_suppressed"
-    if pattern.get("parent_id"):
-        return None, "nested_child_not_admitted"
     if signal_date not in date_to_index:
         return None, "signal_date_missing_from_bars"
     if not entry_date or entry_date not in date_to_index:
@@ -674,9 +656,8 @@ def _result_payload(
     if strategy_version == STRATEGY_VERSION:
         assumptions.update(
             {
-                "bottom_signal_source": "causal_selected_main_parent",
+                "bottom_signal_source": "causal_independent_patterns",
                 "bottom_signal_gates": [
-                    "selected_main_parent",
                     "six_calendar_month_structure_gate",
                     "close_above_frozen_neckline_by_max_two_ticks_or_previous_atr14",
                 ],

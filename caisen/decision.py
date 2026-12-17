@@ -30,8 +30,7 @@ def _bull_flag_progress(pattern):
     """Return prior-high confirmation progress code for an active confirmed bull_flag."""
     if (_value(pattern, "pattern_type") != "bull_flag"
             or _value(pattern, "direction") != "bullish"
-            or _value(pattern, "state") != "confirmed"
-            or _execution_suppressed(pattern)):
+            or _value(pattern, "state") != "confirmed"):
         return None
     breakout = _evidence_value(pattern, "flag_breakout")
     if isinstance(breakout, dict):
@@ -56,11 +55,6 @@ def _append_flag_progress_reasons(reasons, target_locked, prior_high_cleared):
     if prior_high_cleared:
         reasons.append("bull_flag_prior_high_cleared")
     return list(dict.fromkeys(reasons))
-
-
-def _execution_suppressed(pattern):
-    value = _evidence_value(pattern, "execution_suppression")
-    return isinstance(value, dict) and value.get("suppressed") is True
 
 
 def _to_dict(pattern):
@@ -137,7 +131,6 @@ def _watch_candidates(patterns_by_timeframe, prices, qualities, bars, contexts):
             family = _value(pattern, "pattern_type")
             if (family not in BUY_CANDIDATE_PATTERN_TYPES or _value(pattern, "state") != "forming"
                     or _value(pattern, "confirmation_date") or _value(pattern, "direction") != "bullish"
-                    or _value(pattern, "parent_id") or _execution_suppressed(pattern)
                     or "ambiguous_structure" in (_value(pattern, "flags") or [])):
                 continue
             lifecycle = _evidence_value(pattern, "joint_lifecycle") or {}
@@ -259,7 +252,6 @@ def synthesize_decision(code, kind, patterns_by_timeframe, prices_by_timeframe,
         _value(pattern, "pattern_type") in BUY_CANDIDATE_PATTERN_TYPES
         and _value(pattern, "direction") == "bullish"
         and _value(pattern, "state") == "forming"
-        and not _execution_suppressed(pattern)
         for pattern in active_patterns
     )
     flag_progress = {_bull_flag_progress(pattern) for pattern in active_patterns}
@@ -267,13 +259,6 @@ def synthesize_decision(code, kind, patterns_by_timeframe, prices_by_timeframe,
     bull_flag_prior_high_cleared = "bull_flag_prior_high_cleared" in flag_progress
 
     plans = []
-    selected_main_ids = {
-        str(_value(pattern, "pattern_id")) for pattern in patterns
-        if isinstance(_evidence_value(pattern, "main_structure"), dict)
-        and _evidence_value(pattern, "main_structure").get("role") == "main"
-        and isinstance(_evidence_value(pattern, "main_selection"), dict)
-        and _evidence_value(pattern, "main_selection").get("selected") is True
-    }
     for tf in timeframes:
         price = prices_by_timeframe.get(tf)
         if price is None:
@@ -287,10 +272,6 @@ def synthesize_decision(code, kind, patterns_by_timeframe, prices_by_timeframe,
             if allowed_ids[tf] is not None and str(_value(pattern, "pattern_id")) not in allowed_ids[tf]:
                 continue
             if "ambiguous_structure" in (_value(pattern, "flags", []) or []):
-                continue
-            parent_id = _value(pattern, "parent_id")
-            if (_execution_suppressed(pattern)
-                    or parent_id and str(parent_id) in selected_main_ids):
                 continue
             plan = build_trade_plan(
                 pattern, float(price), cash=cash, bars=bars_by_timeframe.get(tf),

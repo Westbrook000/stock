@@ -92,24 +92,6 @@ def flag_fixture(spec, base, terminal_close):
 
 class PatternTests(unittest.TestCase):
 
-    def test_current_snapshot_keeps_latest_event_per_rule(self):
-        frame = mature_swing_frame([12, 8, 11, 8.2, 12.5])
-        failure = pd.DataFrame({
-            "date": [frame.date.iloc[-1] + pd.offsets.BDay(1)], "open": [7.0],
-            "high": [7.1], "low": [6.9], "close": [7.0], "volume": [1_000_000.0],
-        })
-        frame = pd.concat([frame, failure], ignore_index=True)
-        patterns = detect_patterns(frame, code="000001", kind="stock", timeframe="1d")
-        snapshot = current_pattern_snapshot(patterns)
-        by_type = {}
-        for pattern in snapshot:
-            by_type.setdefault(pattern.pattern_type, []).append(pattern)
-        self.assertTrue(all(len(items) == 1 for items in by_type.values()))
-        self.assertTrue(snapshot)
-        self.assertTrue(any(pattern.state == "invalidated" for pattern in snapshot))
-        self.assertTrue(all(pattern.source_rule_version == "caisen-rules-v7" for pattern in snapshot))
-        self.assertTrue(all(pattern.last_observed_date == str(frame.date.iloc[-1].date()) for pattern in snapshot))
-
     def test_current_snapshot_keeps_latest_invalidated_event_for_history(self):
         older = Pattern("old", "fixture", "stock", "1d", "w_bottom", "bullish", "confirmed",
                         "2026-01-01", 5, key_points={"pivot_1_index": 5})
@@ -134,24 +116,6 @@ class PatternTests(unittest.TestCase):
 
         self.assertEqual([pattern.pattern_id for pattern in snapshot], [confirmed.pattern_id])
         self.assertEqual(snapshot[0].state, "confirmed")
-
-    def test_first_measured_target_marks_terminal_state_without_erasing_shape(self):
-        frame = mature_swing_frame([12, 8, 11, 8.2, 12.5])
-        initial = detect_patterns(frame, code="fixture", kind="stock", timeframe="1d")
-        measured = next(pattern for pattern in initial
-                        if pattern.pattern_type == "w_bottom" and pattern.state == "confirmed")
-        future_close = max(measured.targets[0] * 1.1, 30.0)
-        append = pd.DataFrame({
-            "date": pd.bdate_range(frame.date.iloc[-1] + pd.Timedelta(days=1), periods=3),
-            "open": [future_close] * 3, "high": [future_close + .1] * 3,
-            "low": [future_close - .1] * 3, "close": [future_close] * 3,
-            "volume": [1_000_000.0] * 3,
-        })
-        extended = pd.concat([frame, append], ignore_index=True)
-        later = detect_patterns(extended, code="fixture", kind="stock", timeframe="1d")
-        same_event = next(pattern for pattern in later if pattern.pattern_id == measured.pattern_id)
-
-        self.assertEqual(same_event.state, "target_reached")
 
     def test_reclaim_pattern_stops_current_state_after_target_touch(self):
         from caisen.pattern_engine.patterns import _add_reclaim_event
@@ -415,40 +379,6 @@ class PatternTests(unittest.TestCase):
         self.assertEqual(next(item["value"] for item in found[0].evidence
                               if item["code"] == "confirmation_index"), 10)
 
-    def test_w_bottom_recognizes_unequal_lows_and_frozen_neckline(self):
-        frame = mature_swing_frame([12, 8.2, 11, 7.8, 12.5])
-        patterns = detect_patterns(frame, code="000001", kind="stock", timeframe="1d")
-        bottoms = [p for p in patterns if p.pattern_type == "w_bottom"]
-        self.assertTrue(bottoms)
-        pattern = next(p for p in bottoms if p.key_points.get("second_low", 0) < p.key_points.get("first_low", 0))
-        self.assertLess(pattern.key_points["second_low"], pattern.key_points["first_low"])
-        self.assertIsNotNone(pattern.neckline)
-        self.assertEqual(pattern.rule_version, "caisen-v17")
-
-    def test_w_bottom_exposes_geometry_diagnostics_without_changing_candidate_state(self):
-        frame = mature_swing_frame([12, 8, 11, 8.2, 12.5])
-        patterns = detect_patterns(frame, code="000001", kind="stock", timeframe="1d")
-        pattern = next(p for p in patterns if p.pattern_type == "w_bottom" and p.state == "confirmed"
-                       and next(item["value"] for item in p.evidence if item["code"] == "pivot_topology")
-                       == ["low", "high", "low"])
-        geometry = next(item["value"] for item in pattern.evidence if item["code"] == "w_geometry_metrics")
-        self.assertEqual(geometry["first_leg_bars"], 5)
-        self.assertEqual(geometry["second_leg_bars"], 5)
-        self.assertEqual(geometry["leg_duration_ratio"], 1.0)
-        self.assertEqual(geometry["trough_gap_pct"], 2.55)
-
-    def test_w_bottom_with_highly_unbalanced_legs_is_not_a_book_pattern_candidate(self):
-        from caisen.pattern_engine.patterns import detect_patterns
-
-        frame = swing_frame([10, 8, 12, 8.5, 10], spacing=10)
-        dates = pd.to_datetime(frame.date)
-        pivots = [Pivot(5, str(dates.iloc[5].date()), 8.0, "low", 7, str(dates.iloc[7].date())),
-                  Pivot(10, str(dates.iloc[10].date()), 12.0, "high", 12, str(dates.iloc[12].date())),
-                  Pivot(35, str(dates.iloc[35].date()), 8.5, "low", 37, str(dates.iloc[37].date()))]
-        with patch("caisen.pattern_engine.patterns.detect_pivots", return_value=pivots):
-            patterns = detect_patterns(frame, code="fixture", kind="stock", timeframe="1d")
-        self.assertFalse(any(pattern.pattern_type == "w_bottom" for pattern in patterns))
-
     def test_m_top_with_highly_unbalanced_legs_is_not_a_book_pattern_candidate(self):
         frame = swing_frame([8, 12, 7, 11.5, 10], spacing=10)
         dates = pd.to_datetime(frame.date)
@@ -478,13 +408,6 @@ class PatternTests(unittest.TestCase):
         with patch("caisen.pattern_engine.patterns.detect_pivots", return_value=pivots):
             patterns = detect_patterns(frame, code="fixture", kind="stock", timeframe="1d")
         self.assertFalse(any(pattern.pattern_type == "head_shoulders" for pattern in patterns))
-
-    def test_inverse_head_shoulders_recognizes_five_pivot_topology(self):
-        frame, pivots = pivot_fixture([(5, "low", 8), (10, "high", 10.5), (15, "low", 6),
-                                       (20, "high", 10.5), (25, "low", 8.1)])
-        with patch("caisen.pattern_engine.patterns.detect_pivots", return_value=pivots):
-            patterns = detect_patterns(frame, code="fixture", kind="stock", timeframe="1d")
-        self.assertTrue(any(pattern.pattern_type == "inverse_head_shoulders" for pattern in patterns))
 
     def test_converging_triangles_recognize_both_directions(self):
         bottom_frame, bottom_pivots = pivot_fixture([(5, "low", 8), (10, "high", 12), (15, "low", 9),
@@ -543,24 +466,6 @@ class PatternTests(unittest.TestCase):
         patterns = detect_patterns(end, code="000001", kind="stock", timeframe="1d")
         self.assertTrue(all(p.confirmed_at < len(end) for p in patterns))
 
-    def test_confirmed_pattern_identity_and_confirmation_are_stable_after_future_bars(self):
-        frame = mature_swing_frame([12, 8, 11, 8.2, 12.5])
-        earlier = detect_patterns(frame, code="000001", kind="stock", timeframe="1d")
-        confirmed = {p.pattern_id: p for p in earlier if p.state == "confirmed"}
-        self.assertTrue(confirmed)
-        future = frame.iloc[[-1]].loc[frame.index[-1]:].copy()
-        append = pd.concat([future] * 15, ignore_index=True)
-        append["date"] = pd.bdate_range(frame.date.iloc[-1] + pd.Timedelta(days=1), periods=len(append))
-        extended = pd.concat([frame, append], ignore_index=True)
-        later = {p.pattern_id: p for p in detect_patterns(extended, code="000001", kind="stock", timeframe="1d")}
-        for pattern_id, old in confirmed.items():
-            self.assertIn(pattern_id, later)
-            new = later[pattern_id]
-            self.assertEqual(new.formed_at, old.formed_at)
-            self.assertEqual(new.confirmed_at, old.confirmed_at)
-            self.assertEqual(new.key_points, old.key_points)
-            self.assertEqual(new.neckline, old.neckline)
-
     def test_pattern_geometry_never_crosses_an_unverified_data_break(self):
         frame = mature_swing_frame([12, 8, 11, 8.2, 12.5])
         frame["segment_id"] = 0
@@ -570,19 +475,6 @@ class PatternTests(unittest.TestCase):
             indices = [value for key, value in pattern.key_points.items() if key.startswith("pivot_") and key.endswith("_index")]
             if indices:
                 self.assertEqual(frame.segment_id.iloc[indices].nunique(), 1)
-
-    def test_pattern_is_not_actionable_after_a_later_data_break(self):
-        frame = mature_swing_frame([12, 8, 11, 8.2, 12.5])
-        original = detect_patterns(frame, code="000001", kind="stock", timeframe="1d")
-        expected = next(p for p in original if p.pattern_type == "w_bottom" and p.state == "confirmed")
-        append = pd.concat([frame.iloc[[-1]]] * 4, ignore_index=True)
-        append["date"] = pd.bdate_range(frame.date.iloc[-1] + pd.Timedelta(days=1), periods=len(append))
-        extended = pd.concat([frame, append], ignore_index=True)
-        extended["segment_id"] = [0] * len(frame) + [1] * len(append)
-        later = {p.pattern_id: p for p in detect_patterns(extended, code="000001", kind="stock", timeframe="1d")}
-        self.assertEqual(later[expected.pattern_id].state, "invalidated")
-        prefix_again = {p.pattern_id: p for p in detect_patterns(frame, code="000001", kind="stock", timeframe="1d")}
-        self.assertEqual(prefix_again[expected.pattern_id].state, "confirmed")
 
     def test_open_week_never_contributes_a_confirmed_weekly_pattern(self):
         frame = swing_frame([12, 8, 11, 8.2, 12.5], spacing=5)
@@ -665,13 +557,6 @@ class PatternTests(unittest.TestCase):
             patterns = _detect_flags(frame, "fixture", "stock", "1d")
 
         self.assertFalse(any(pattern.pattern_type == "bull_flag" for pattern in patterns))
-
-    def test_w_topology_does_not_automatically_create_a_spring_label(self):
-        frame = mature_swing_frame([12, 8, 11, 8.2, 12.5])
-        patterns = detect_patterns(frame, code="fixture", kind="stock", timeframe="1d")
-        self.assertTrue(any(pattern.pattern_type == "w_bottom" for pattern in patterns))
-        spring_events = [pattern for pattern in patterns if pattern.pattern_type == "spring"]
-        self.assertFalse(spring_events)
 
     def test_two_bottoms_with_break_and_reclaim_do_not_create_spring_without_a_box(self):
         close = [8.0, 10.0, 8.2, 7.8, 8.4, 8.6, 8.5, 8.4]

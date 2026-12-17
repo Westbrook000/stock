@@ -55,7 +55,7 @@ describe('DetailPage', () => {
       code: '000001',
       kind: 'stock',
       timeframe: '1w',
-      pattern_type: 'w_bottom',
+      pattern_type: 'pure_neckline_bottom',
       direction: 'bullish',
       state: 'target_reached',
       formed_at: bars[5].date,
@@ -132,7 +132,7 @@ describe('DetailPage', () => {
       ).toBe(true);
     });
     await waitFor(() => {
-      expect(screen.getByText(/当前图示：W底，目标已达/)).toBeInTheDocument();
+      expect(screen.getByText(/当前图示：纯颈线大底，目标已达/)).toBeInTheDocument();
     });
 
     // Click 回到最新 to clear selection

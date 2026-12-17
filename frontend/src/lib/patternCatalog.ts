@@ -8,11 +8,9 @@ export const UNIFIED_FLAG_EXPERIMENTS = [
 ] as const;
 
 export const PATTERN_NAMES: Record<string, string> = {
-  w_bottom: 'W底',
   spring: '破底翻',
   support_spring: '水平破底翻',
   bull_flag: '下飘旗形上涨中继',
-  inverse_head_shoulders: '头肩底',
   triangle_bottom: '收敛三角形底部',
   pure_neckline_bottom: '纯颈线大底',
   m_top: 'M头',
@@ -55,7 +53,6 @@ export const REASON_LABELS: Record<string, string> = {
   historical_confirmation: '该形态不是本周期首次确认，仅展示历史测幅目标',
   missing_measured_target: '形态没有有效的冻结测幅目标',
   measured_target_not_above_reference_entry: '参考收盘价已不低于测幅目标',
-  main_structure_not_selected_primary: '该形态不是当日选出的主形态',
   no_confirmed_actionable_pattern: '当前没有通过确认的买入候选',
   no_current_pattern: '当前周期没有识别到有效形态',
   confirmed_bearish_structure_sell_warning_if_held: '已确认顶部或空头结构；如有持仓，请复核退出计划',
@@ -96,8 +93,13 @@ export interface PatternDisplayInput {
   evidence?: Array<{ code?: string; value?: unknown }>;
 }
 
+export const MAIN_STRUCTURE_TYPES = ['pure_neckline_bottom', 'triangle_bottom'] as const;
+
 export function isMainBottom(pattern?: PatternDisplayInput | null): boolean {
-  return (pattern?.evidence ?? []).some(
+  if (!pattern || !MAIN_STRUCTURE_TYPES.includes(pattern.pattern_type as (typeof MAIN_STRUCTURE_TYPES)[number])) {
+    return false;
+  }
+  return (pattern.evidence ?? []).some(
     (item) =>
       item.code === 'main_structure' &&
       item.value &&

@@ -43,7 +43,6 @@ from .fixed_runner import (
     _default_split_date,
     _eligible_main_patterns,
     _evidence_value,
-    _execution_suppressed,
     _experiment_spec,
     _iso,
     _link_main_bottom_children,

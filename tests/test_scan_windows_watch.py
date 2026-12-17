@@ -7,7 +7,7 @@ from caisen.pattern_engine.session import DailyRecognitionSession
 from caisen.schemas import Pattern, Pivot
 
 
-def forming(family="w_bottom", timeframe="1d"):
+def forming(family="triangle_bottom", timeframe="1d"):
     return Pattern(pattern_id="case", code="test", kind="stock", timeframe=timeframe,
                    pattern_type=family, direction="bullish", state="forming",
                    formed_at="2020-01-03", confirmed_at=None, neckline={"slope":0., "intercept":10.},

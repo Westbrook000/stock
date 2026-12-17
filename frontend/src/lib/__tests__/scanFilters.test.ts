@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { filterScanRows, type FilterableScanRow } from '../scanFilters';
 
 const rows: Array<FilterableScanRow & { code: string }> = [
-  { code: '000001', action: 'CONSIDER_BUY', patterns: [{ pattern_type: 'w_bottom', state: 'confirmed' }] },
+  { code: '000001', action: 'CONSIDER_BUY', patterns: [{ pattern_type: 'pure_neckline_bottom', state: 'confirmed' }] },
   { code: '000002', action: 'WAIT', patterns: [{ pattern_type: 'triangle_bottom', state: 'forming' }] },
   { code: '000003', action: 'CONSIDER_BUY', patterns: [{ pattern_type: 'triangle_bottom', state: 'confirmed' }] },
   { code: '000004', action: 'CONSIDER_BUY', patterns: [{ pattern_type: 'triangle_bottom', state: 'target_reached' }] },

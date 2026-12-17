@@ -112,9 +112,7 @@ export interface PatternGeometryResult {
 const POINT_LABELS: Record<string, string[]> = {
   bull_flag: ['推动起点', '前高', '整理低点1', '整理高点', '整理低点2'],
   bear_flag: ['推动起点', '前低', '整理高点1', '整理低点', '整理高点2'],
-  w_bottom: ['左底', '颈线拐点', '右底'],
   m_top: ['左顶', '颈线拐点', '右顶'],
-  inverse_head_shoulders: ['左肩', '颈线左点', '头部', '颈线右点', '右肩'],
   head_shoulders: ['左肩', '颈线左点', '头部', '颈线右点', '右肩'],
 };
 
@@ -124,8 +122,6 @@ const BULL_FLAG_V2_LABELS: Record<number, string[]> = {
 };
 
 const MAIN_POINT_LABELS: Record<string, string[]> = {
-  w_bottom: ['左底', '右底'],
-  inverse_head_shoulders: ['左肩', '头部', '右肩'],
   triangle_bottom: ['左底', '上折点1', '中底', '上折点2', '右底'],
 };
 

@@ -16,14 +16,14 @@ def _bars():
 def _signal(signal_date="2025-01-02", entry_date="2025-01-03", *, breakout=True):
     evidence = ([{"code": "neckline_breakout", "value": {
         "date": signal_date, "frozen_neckline": 10.0}}] if breakout else [])
-    pattern = {"pattern_id": "p1", "pattern_type": "w_bottom", "direction": "bullish",
+    pattern = {"pattern_id": "p1", "pattern_type": "pure_neckline_bottom", "direction": "bullish",
                "state": "confirmed", "confirmation_date": signal_date,
-               "parent_id": None, "neckline": {"slope": 1.0, "intercept": 8.0},
+               "neckline": {"slope": 1.0, "intercept": 8.0},
                "evidence": evidence}
     return {"signal_date": signal_date, "entry_date": entry_date,
-            "pattern_ids": ["p1"], "pattern_types": ["w_bottom"],
-            "pattern_labels": ["W底"],
-            "pattern_tags": [{"pattern_id": "p1", "pattern_type": "w_bottom"}],
+            "pattern_ids": ["p1"], "pattern_types": ["pure_neckline_bottom"],
+            "pattern_labels": ["纯颈线大底"],
+            "pattern_tags": [{"pattern_id": "p1", "pattern_type": "pure_neckline_bottom"}],
             "patterns": [pattern], "pattern": pattern}
 
 
@@ -56,30 +56,29 @@ def test_open_admission_rejects_missing_emitted_breakout_evidence():
 
     assert accepted == []
     assert decisions[0]["rejected_tags"] == [{
-        "pattern_id": "p1", "pattern_type": "w_bottom",
+        "pattern_id": "p1", "pattern_type": "pure_neckline_bottom",
         "reason": "missing_signal_day_breakout_evidence"}]
 
 
 def test_multitag_gate_admits_only_qualifying_emitted_tags():
     bars = _bars()
     signal = _signal()
-    suppressed = {"pattern_id": "p2", "pattern_type": "triangle_bottom", "direction": "bullish",
-                  "state": "confirmed", "confirmation_date": "2025-01-02", "parent_id": None,
-                  "neckline": {"slope": 0.0, "intercept": 10.0},
+    residual = {"pattern_id": "p2", "pattern_type": "triangle_bottom", "direction": "bullish",
+                  "state": "confirmed", "confirmation_date": "2025-01-02",
+                  "neckline": {"slope": 0.0, "intercept": 11.0},
                   "evidence": [{"code": "neckline_breakout", "value": {
-                      "date": "2025-01-02", "frozen_neckline": 10.0}},
+                      "date": "2025-01-02", "frozen_neckline": 11.0}},
                                {"code": "execution_suppression", "value": {"suppressed": True}}]}
     signal["pattern_ids"].append("p2")
     signal["pattern_types"].append("triangle_bottom")
     signal["pattern_tags"].append({"pattern_id": "p2", "pattern_type": "triangle_bottom"})
-    signal["patterns"].append(suppressed)
+    signal["patterns"].append(residual)
 
     accepted, decisions = fb._open_admission_gate(bars, [signal])
 
-    assert accepted[0]["pattern_ids"] == ["p1"]
-    assert accepted[0]["pattern_types"] == ["w_bottom"]
-    assert decisions[0]["rejected_tags"] == [{
-        "pattern_id": "p2", "pattern_type": "triangle_bottom", "reason": "execution_suppressed"}]
+    assert accepted[0]["pattern_ids"] == ["p1", "p2"]
+    assert accepted[0]["pattern_types"] == ["pure_neckline_bottom", "triangle_bottom"]
+    assert decisions[0]["rejected_tags"] == []
 
 
 def test_experiment_replay_keeps_warmup_and_starts_fresh_period_accounts(monkeypatch):

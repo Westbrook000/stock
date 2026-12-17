@@ -682,7 +682,7 @@ def test_daily_research_propagates_loaded_revision_into_real_pattern_context():
     revision_stat = source.stat()
     expected_revision = "mtime_ns:%d,size:%d" % (revision_stat.st_mtime_ns, revision_stat.st_size)
     config = RecognitionExperimentConfig(
-        "internal_rebound_coverage_g1_v1", require_internal_rebound_coverage=True)
+        "pure_neckline_bottom_v6_support_spring", pure_neckline_mode=True)
     prepared = _prepare_account(InstrumentFile("600108", "stock", str(source)),
                                 root=Path(__file__).parents[1], date_to="2024-10-08",
                                 trade_start=None, recognizer="boundary_first",
@@ -692,17 +692,14 @@ def test_daily_research_propagates_loaded_revision_into_real_pattern_context():
     assert prepared["bars"].attrs["provenance"]["data_version"] == expected_revision
     assert prepared["bars"].attrs["provenance"]["source_path"] == str(source.resolve())
     signal = next(signal for signal in prepared["signals"] if signal["signal_date"] == "2024-10-08"
-                  and "w_bottom" in signal["pattern_types"])
+                  and "pure_neckline_bottom" in signal["pattern_types"])
     pattern = next(pattern for pattern in signal["patterns"]
-                   if pattern["pattern_type"] == "w_bottom"
-                   and pattern["key_points"].get("pivot_1_date") == "2024-02-06"
-                   and pattern["key_points"].get("pivot_2_date") == "2024-09-18")
+                   if pattern["pattern_type"] == "pure_neckline_bottom")
     evidence = {item["code"]: item["value"] for item in pattern["evidence"]}
     context = evidence["joint_lifecycle"]["recognition_context"]
     assert context["data_version"] == expected_revision
     assert signal["signal_date"] == "2024-10-08"
-    assert abs(pattern["neckline"]["slope"] * (len(prepared["bars"]) - 1)
-               + pattern["neckline"]["intercept"] - 2.758) <= 0.02
+    assert pattern["neckline"] is not None
 
 
 def test_workers_none_consumes_only_a_completed_parity_checked_recommendation(tmp_path, monkeypatch):

@@ -16,10 +16,10 @@ def test_dual_touch_is_disclosed_and_final_equity_reconciles():
         dict(date='2024-01-03',open=10,high=10,low=10,close=10,volume=1000),
         dict(date='2024-01-04',open=10,high=13,low=9,close=11,volume=1000),
     ])
-    pattern = {'pattern_id':'p','pattern_type':'w_bottom','direction':'bullish','confirmed_at':0,
+    pattern = {'pattern_id':'p','pattern_type':'pure_neckline_bottom','direction':'bullish','confirmed_at':0,
                'evidence':[{'code':'targets','value':{'prices':[12.2],'available':True}}]}
     signal = {'signal_date':'2024-01-02','entry_date':'2024-01-03','pattern_ids':['p'],
-              'pattern_types':['w_bottom'],'pattern':pattern,'patterns':[pattern]}
+              'pattern_types':['pure_neckline_bottom'],'pattern':pattern,'patterns':[pattern]}
     result=simulate_fixed_trades(bars,[signal])
     trade=result['trades'][0]
     assert trade['exit_reason']=='stop_loss'
@@ -41,11 +41,12 @@ def test_retired_strategies_and_weekly_backtests_cannot_execute():
 
 def test_only_fixed_execution_plan_uses_actual_entry_not_old_structure_or_target():
     from caisen.plans import build_trade_plan
-    candidate=dict(pattern_id='p',pattern_type='w_bottom',direction='bullish',state='confirmed',
+    candidate=dict(pattern_id='p',pattern_type='pure_neckline_bottom',direction='bullish',state='confirmed',
                    confirmation_date='2024-01-03',invalidation=2,targets=[10.01],
                    volume_verified=False,neckline={'slope':0,'intercept':11},
                    key_points={'pivot_1':8,'pivot_1_kind':'low','pivot_1_index':0,
-                               'pivot_2':10,'pivot_2_kind':'low','pivot_2_index':1},evidence=[])
+                               'pivot_2':10,'pivot_2_kind':'low','pivot_2_index':1,
+                               'base_low':9},evidence=[])
     bars=pd.DataFrame([('2024-01-01',8,8.1,7.9,8,100),
                        ('2024-01-02',10,10.1,9.9,10,100),
                        ('2024-01-03',10,10.2,9.9,10,100)],

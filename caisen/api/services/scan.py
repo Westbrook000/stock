@@ -30,6 +30,7 @@ from caisen.scan_summary import (  # pyright: ignore[reportUnknownVariableType]
     pattern_thumbnail as _raw_pattern_thumbnail,
     representative_patterns as _raw_representative_patterns,
     scan_summary as _raw_scan_summary,
+    strip_legacy_suppression_metadata,
 )
 from caisen.storage import beijing_now_iso
 from caisen.store import (  # pyright: ignore[reportUnknownVariableType]
@@ -274,12 +275,6 @@ def _analyze_scan_instrument(
                     False,
                 )
             )
-            suppressed = any(
-                item.get("code") == "execution_suppression"
-                and isinstance(item.get("value"), dict)
-                and item["value"].get("suppressed") is True
-                for item in p.evidence
-            )
             pattern_rows.append(
                 {
                     "pattern_id": p.pattern_id,
@@ -290,10 +285,8 @@ def _analyze_scan_instrument(
                     "formed_at": p.formed_at,
                     "confirmation_date": p.confirmation_date,
                     "evidence": p.evidence,
-                    "parent_id": p.parent_id,
                     "is_main_structure": is_main,
                     "selected_main": selected_main,
-                    "execution_suppressed": suppressed,
                 }
             )
         row: Dict[str, Any] = {
@@ -623,6 +616,12 @@ def list_scans_service(page: int = 1) -> Dict[str, Any]:
     return {"items": items, "total": total, "page": page, "page_size": 50}
 
 
+def _strip_legacy_pattern_fields(item: Dict[str, Any]) -> Dict[str, Any]:
+    """Silently ignore suppressed parent/child fields left in historical scan rows."""
+    cleaned = strip_legacy_suppression_metadata(dict(item))
+    return cast(Dict[str, Any], cleaned)
+
+
 def scan_results_service(
     scan_id: str,
     q: Optional[str] = None,
@@ -662,7 +661,7 @@ def scan_results_service(
     except ValueError as exc:
         raise HTTPException(400, str(exc))
     return {
-        "items": items,
+        "items": [_strip_legacy_pattern_fields(item) for item in items],
         "total": total,
         "page": page,
         "page_size": 50,

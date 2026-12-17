@@ -328,8 +328,6 @@ export interface components {
              * @default unknown
              */
             data_version: string;
-            /** Parent Id */
-            parent_id?: string | null;
             /**
              * Flags
              * @default []
@@ -1016,14 +1014,10 @@ export interface components {
             formed_at?: string | null;
             /** Confirmation Date */
             confirmation_date?: string | null;
-            /** Parent Id */
-            parent_id?: string | null;
             /** Is Main Structure */
             is_main_structure?: boolean | null;
             /** Selected Main */
             selected_main?: boolean | null;
-            /** Execution Suppressed */
-            execution_suppressed?: boolean | null;
             /**
              * Evidence
              * @default []

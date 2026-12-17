@@ -27,7 +27,7 @@ def _signal_with_pattern(pattern, signal_date="2024-01-01", entry_date="2024-01-
 
 
 def _signal_with_target(pattern_id="p1", target=12.2, signal_date="2024-01-01", entry_date="2024-01-02"):
-    pattern = {"pattern_id": pattern_id, "pattern_type": "w_bottom", "direction": "bullish",
+    pattern = {"pattern_id": pattern_id, "pattern_type": "triangle_bottom", "direction": "bullish",
                "confirmed_at": 0,
                "evidence": [{"code": "targets", "value": {"prices": [target], "available": True}}]}
     return _signal_with_pattern(pattern, signal_date, entry_date)
@@ -39,7 +39,7 @@ def test_measured_target_uses_the_exact_signal_pattern_geometry():
         ("2024-01-02", 10, 10.2, 9.9, 10, 1000),
         ("2024-01-03", 13.5, 14, 13, 13.8, 1000),
     ])
-    pattern = {"pattern_id": "p1", "pattern_type": "w_bottom", "direction": "bullish",
+    pattern = {"pattern_id": "p1", "pattern_type": "triangle_bottom", "direction": "bullish",
                "confirmed_at": 0, "key_points": {},
                "evidence": [{"code": "targets", "value": {"prices": [13.5], "available": True}}]}
     result = simulate_fixed_trades(frame, [_signal_with_pattern(pattern)])
@@ -125,7 +125,7 @@ def test_signal_without_a_recoverable_measured_target_is_rejected():
         ("2024-01-02", 10, 10.2, 9.9, 10, 1000),
         ("2024-01-03", 10, 10.2, 9.9, 10, 1000),
     ])
-    pattern = {"pattern_id": "p1", "pattern_type": "w_bottom", "direction": "bullish",
+    pattern = {"pattern_id": "p1", "pattern_type": "triangle_bottom", "direction": "bullish",
                "confirmed_at": 0, "key_points": {}, "evidence": []}
     result = simulate_fixed_trades(frame, [_signal_with_pattern(pattern)])
     assert result["trades"] == []
@@ -138,9 +138,9 @@ def test_primary_signal_target_is_not_borrowed_from_a_sibling_shape():
         ("2024-01-02", 10, 10.2, 9.9, 10, 1000),
         ("2024-01-03", 10, 10.2, 9.9, 10, 1000),
     ])
-    primary = {"pattern_id": "primary", "pattern_type": "w_bottom", "direction": "bullish",
+    primary = {"pattern_id": "primary", "pattern_type": "triangle_bottom", "direction": "bullish",
                "confirmed_at": 0, "key_points": {}, "evidence": []}
-    sibling = {"pattern_id": "sibling", "pattern_type": "inverse_head_shoulders",
+    sibling = {"pattern_id": "sibling", "pattern_type": "pure_neckline_bottom",
                "direction": "bullish", "confirmed_at": 0,
                "evidence": [{"code": "targets", "value": {"prices": [15], "available": True}}]}
     signal = {**_signal_with_pattern(primary), "pattern_ids": ["primary", "sibling"],
@@ -160,10 +160,11 @@ def test_main_target_reconstruction_is_identical_for_full_and_sliced_bars():
         ("2024-01-04", 14, 14.5, 13.8, 14, 1000),
         ("2024-01-05", 16, 16.7, 15.8, 16.5, 1000),
     ])
-    pattern = {"pattern_id": "w-main", "pattern_type": "w_bottom", "direction": "bullish",
+    pattern = {"pattern_id": "w-main", "pattern_type": "pure_neckline_bottom", "direction": "bullish",
                "confirmed_at": 2, "key_points": {
                    "pivot_1": 10, "pivot_1_kind": "low", "pivot_1_index": 0,
                    "pivot_2": 11, "pivot_2_kind": "low", "pivot_2_index": 2,
+                   "base_low": 10.5,
                }, "neckline": {"slope": 0, "intercept": 13},
                "evidence": [{"code": "neckline_breakout", "value": {
                    "date": "2024-01-03", "index": 2, "close": 14,
@@ -269,42 +270,38 @@ def test_strategy_version_is_explicit():
     assert fixed_backtest_module.SUPPORTED_STRATEGY_VERSIONS == {STRATEGY_VERSION}
 
 
-def test_main_bottom_signals_require_selected_eligible_parent_and_same_day_breakout():
-    def event(pattern_id, *, selected=True, eligible=True, parent_id=None,
-              confirmation_date="2024-02-01", breakout_date="2024-02-01",
-              decided_at="2024-02-01"):
+def test_eligible_main_patterns_require_signal_eligibility_and_same_day_breakout():
+    def event(pattern_id, *, selected=True, eligible=True,
+              confirmation_date="2024-02-01", breakout_date="2024-02-01"):
         return SimpleNamespace(
             pattern_id=pattern_id,
-            pattern_type="w_bottom",
+            pattern_type="triangle_bottom",
             direction="bullish",
             state="confirmed",
             confirmation_date=confirmation_date,
-            parent_id=parent_id,
             evidence=[
                 {"code": "main_structure", "value": {
                     "role": "main",
                     "signal_eligible": eligible,
-                    "family": "w_bottom",
+                    "family": "triangle_bottom",
                 }},
                 {"code": "main_selection", "value": {
                     "selected": selected,
-                    "decided_at": decided_at,
-                    "primary_pattern_id": pattern_id if selected else "main-1",
+                    "primary_pattern_id": "main-1",
                 }},
                 {"code": "neckline_breakout", "value": {"date": breakout_date}},
             ],
         )
 
     selected_parent = event("main-1")
-    suppressed_child = event("child-1", selected=False, eligible=False, parent_id="main-1")
+    co_confirmed = event("main-2", selected=False)
     weak_crossing = event("weak-1", eligible=False, confirmation_date=None, breakout_date=None)
     stale_breakout = event("stale-1", breakout_date="2024-01-31")
-    stale_selection = event("stale-selection", decided_at="2024-01-31")
 
     result = fixed_backtest_module._eligible_main_patterns(
-        [selected_parent, suppressed_child, weak_crossing, stale_breakout, stale_selection], "2024-02-01")
+        [selected_parent, co_confirmed, weak_crossing, stale_breakout], "2024-02-01")
 
-    assert [pattern.pattern_id for pattern in result] == ["main-1"]
+    assert [pattern.pattern_id for pattern in result] == ["main-1", "main-2"]
 
 
 def test_new_strategy_never_calls_legacy_detector_for_bull_flag_fallback(monkeypatch):
@@ -349,16 +346,22 @@ def test_v1_159136_archived_reports_remain_readable_after_retirement():
 
 
 
-def test_execution_suppression_blocks_nested_bull_flag():
-    nested_flag = patterns_module.Pattern(
-        pattern_id="flag-child", code="AAA", kind="stock", timeframe="1d",
-        pattern_type="bull_flag", direction="bullish", state="confirmed", formed_at="2024-01-01",
-        confirmed_at=10, confirmation_date="2024-02-01",
-        evidence=[{"code": "execution_suppression", "value": {
-            "suppressed": True, "reason": "nested_in_main_bottom", "parent_id": "main-1"}}],
-    )
-
-    assert fixed_backtest_module._execution_suppressed(nested_flag)
+def test_residual_execution_suppression_does_not_block_independent_trade():
+    frame = bars([
+        ("2024-01-01", 10, 10, 10, 10, 1000),
+        ("2024-01-02", 10, 10.2, 9.9, 10, 1000),
+        ("2024-01-03", 13.5, 14, 13, 13.8, 1000),
+    ])
+    pattern = {"pattern_id": "child", "pattern_type": "pure_neckline_bottom", "direction": "bullish",
+               "confirmed_at": 0,
+               "evidence": [
+                   {"code": "targets", "value": {"prices": [13.5], "available": True}},
+                   {"code": "execution_suppression", "value": {
+                       "suppressed": True, "reason": "nested_in_main_bottom", "parent_id": "main-1"}},
+               ]}
+    result = simulate_fixed_trades(frame, [_signal_with_pattern(pattern)])
+    assert result["trades"][0]["pattern_ids"] == ["child"]
+    assert result["trades"][0]["exit_reason"] == "take_profit"
 
 
 def test_incremental_signal_reaches_backtrader_only_at_next_open(monkeypatch):

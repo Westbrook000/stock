@@ -62,6 +62,44 @@ def test_scan_storage_only_keeps_visible_patterns() -> None:
         assert "evidence" not in pats and "pattern_id" not in pats
 
 
+def test_scan_summary_strips_residual_suppression_fields_and_keeps_main_priority() -> None:
+    from caisen.scan_summary import scan_summary
+
+    summary = scan_summary({
+        "summary_version": 2,
+        "code": "000001",
+        "kind": "stock",
+        "action": "WAIT",
+        "patterns": [
+            {
+                "pattern_id": "child",
+                "pattern_type": "bull_flag",
+                "timeframe": "1d",
+                "state": "forming",
+                "parent_id": "main",
+                "execution_suppressed": True,
+                "evidence": [
+                    {"code": "execution_suppression", "value": {"suppressed": True}},
+                    {"code": "main_children", "value": []},
+                    {"code": "targets", "value": {"available": True, "prices": [12.0]}},
+                ],
+            },
+        ],
+    })
+    pattern = summary["patterns"][0]
+    assert "parent_id" not in pattern
+    assert "execution_suppressed" not in pattern
+    assert [item["code"] for item in pattern["evidence"]] == ["targets"]
+    assert list(representative_patterns({"patterns": [
+        {"pattern_type": "bull_flag", "timeframe": "1d", "state": "confirmed",
+         "confirmation_date": "2026-12-01", "parent_id": "old"},
+        {"pattern_type": "triangle_bottom", "timeframe": "1d", "state": "forming",
+         "is_main_structure": True, "formed_at": "2026-11-01",
+         "execution_suppressed": True},
+    ]})) == [{"pattern_type": "triangle_bottom", "timeframe": "1d", "state": "forming",
+              "formed_at": "2026-11-01"}]
+
+
 def test_scan_summary_keeps_compact_breakout_lifecycle_for_each_shape_and_period() -> None:
     daily_flag = {
         "pattern_id": "flag-d",

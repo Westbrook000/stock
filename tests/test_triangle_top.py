@@ -565,69 +565,6 @@ def test_triangle_top_main_sleeve_integration_plans_api_watch_and_backtest():
     assert bear_bt["trades"] == []
 
 
-def test_triangle_top_exempt_from_pure_neckline_bottom_nested_suppression():
-    from caisen.pattern_engine.session import DailyRecognitionSession
-    from caisen.schemas import Pattern
-
-    parent = Pattern(
-        pattern_id="parent-pure",
-        code="000001",
-        kind="stock",
-        timeframe="1d",
-        pattern_type="pure_neckline_bottom",
-        direction="bullish",
-        state="confirmed",
-        formed_at="2024-06-01",
-        confirmed_at=200,
-        confirmation_date="2025-03-10",
-        key_points={
-            "pivot_1_index": 10,
-            "pivot_1_date": "2024-06-01",
-            "pivot_2_index": 180,
-            "pivot_2_date": "2025-03-05",
-            "pivot_scale": "pure_neckline",
-        },
-        neckline={"slope": 0.0, "intercept": 15.0},
-        evidence=[
-            {
-                "code": "main_structure",
-                "value": {
-                    "role": "main",
-                    "first_trough_date": "2024-06-01",
-                    "structure_end_date": "2025-03-10",
-                    "support_lower": 8.0,
-                    "pivot_scale": "pure_neckline",
-                },
-            },
-            {"code": "neckline_selection", "value": {"structure_known_at": "2025-03-05"}},
-        ],
-    )
-    child_tri = Pattern(
-        pattern_id="child-tri",
-        code="000001",
-        kind="stock",
-        timeframe="1d",
-        pattern_type="triangle_top",
-        direction="bullish",
-        state="confirmed",
-        formed_at="2025-02-13",
-        confirmed_at=195,
-        confirmation_date="2025-03-07",
-        key_points={
-            "pivot_1_index": 150,
-            "pivot_1_date": "2025-02-13",
-            "pivot_2_index": 165,
-            "pivot_2_date": "2025-03-04",
-            "pivot_scale": "triangle_top_v8",
-        },
-        neckline={"slope": -0.04, "intercept": 18.0},
-        invalidation=10.8,
-        evidence=[],
-    )
-    nested = DailyRecognitionSession._nested_ids([parent, child_tri], "2025-03-10")
-    assert "child-tri" not in nested
-
-
 def test_triangle_top_preserves_strict_prefix_causality_and_2500_bar_speed():
     from caisen.pattern_engine.session import recognize_daily_history
 

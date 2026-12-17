@@ -1,13 +1,19 @@
 import hashlib
 import io
 import json
+import os
 import subprocess
+from email.message import Message
+from pathlib import Path
 from types import SimpleNamespace
+from urllib.error import HTTPError
 
 import pytest
 
 
 from scripts import release_market_scan as release
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 SHA = "a" * 40
@@ -151,6 +157,9 @@ def test_failed_scan_restores_previous_service(tmp_path, monkeypatch, malformed)
             operations.append(("health", service["commit"]))
             return {"pid": service["pid"]}
 
+        def frontend(self, service):
+            return {"index_status": 200, "asset": "/assets/app.js"}
+
         def small_scan(self, service):
             if malformed:
                 return release.request_json("/api/v1/scans")
@@ -246,6 +255,196 @@ def test_release_worktree_shares_runtime_data_without_touching_dev_edits(tmp_pat
     assert not (newer_checkout / "caisen" / "data" / calendar.name).is_symlink()
     assert (checkout / "state" / "daily_backtests").resolve() == repo / "state" / "daily_backtests"
     assert (repo / "source.py").read_text() == "print('still editing')\n"
+
+
+def test_release_worktree_uses_bootstrap_and_builds_frontend_without_dirtying_checkout(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".gitignore").write_text((REPO_ROOT / ".gitignore").read_text(encoding="utf-8"), encoding="utf-8")
+    (repo / "scripts").mkdir()
+    (repo / "scripts" / "bootstrap_worktree.sh").write_bytes(
+        (REPO_ROOT / "scripts" / "bootstrap_worktree.sh").read_bytes())
+    (repo / "frontend").mkdir()
+    (repo / "frontend" / "package.json").write_text('{"scripts": {"build": "fake"}}\n', encoding="utf-8")
+    (repo / "caisen").mkdir()
+    (repo / "caisen" / "placeholder.py").write_text("VALUE = 1\n", encoding="utf-8")
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=repo, text=True).strip()
+
+    git("init", "-q")
+    git("add", ".")
+    git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+        "commit", "-qm", "initial")
+    commit = git("rev-parse", "HEAD")
+
+    (repo / ".venv" / "bin").mkdir(parents=True)
+    (repo / "frontend" / "node_modules").mkdir()
+    (repo / "caisen" / "_accel_native.so").write_bytes(b"native")
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    npm_log = tmp_path / "npm.log"
+    npm = fake_bin / "npm"
+    npm.write_text(
+        "#!/bin/sh\nset -eu\n"
+        "echo \"$@\" >> \"$FAKE_NPM_LOG\"\n"
+        "prefix=\"\"\n"
+        "while [ $# -gt 0 ]; do\n"
+        "  case \"$1\" in --prefix) prefix=\"$2\"; shift 2 ;; *) shift ;; esac\n"
+        "done\n"
+        "mkdir -p \"$prefix/dist/assets\"\n"
+        "printf '<div id=\"root\"></div><script type=\"module\" src=\"/assets/app.js\"></script>' > \"$prefix/dist/index.html\"\n"
+        "printf 'console.log(1)' > \"$prefix/dist/assets/app.js\"\n",
+        encoding="utf-8",
+    )
+    npm.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake_bin}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_NPM_LOG", str(npm_log))
+
+    reports = repo / "state" / "releases"
+    checkout = release.prepare_worktree(repo, reports, commit)
+
+    assert release.git_identity(checkout) == (commit, False)
+    assert (checkout / "frontend" / "node_modules").is_symlink()
+    assert (checkout / "frontend" / "node_modules").resolve() == (repo / "frontend" / "node_modules").resolve()
+    assert (checkout / ".venv").is_symlink()
+    assert (checkout / ".venv").resolve() == (repo / ".venv").resolve()
+    assert (checkout / "caisen" / "_accel_native.so").is_symlink()
+    assert npm_log.read_text(encoding="utf-8").strip() == f"--prefix {checkout / 'frontend'} run build"
+    assert (checkout / "frontend" / "dist" / "index.html").is_file()
+    assert (checkout / "frontend" / "dist" / "assets" / "app.js").is_file()
+
+
+class _HttpResponse:
+    def __init__(self, status: int, body: bytes):
+        self.status = status
+        self._body = body
+
+    def read(self) -> bytes:
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
+
+def test_local_service_frontend_smoke_requires_built_spa_and_accessible_asset(tmp_path, monkeypatch):
+    controller = release.LocalService(tmp_path, 5, {})
+    requests = []
+
+    def built(request, timeout=6):
+        del timeout
+        url = request.full_url if hasattr(request, "full_url") else str(request)
+        requests.append(url)
+        if url.endswith("/"):
+            return _HttpResponse(
+                200,
+                b'<div id="root"></div><script type="module" src="/assets/app.js"></script>',
+            )
+        if url.endswith("/assets/app.js"):
+            return _HttpResponse(200, b"console.log(1)")
+        raise AssertionError(url)
+
+    monkeypatch.setattr(release, "urlopen", built)
+    smoke = controller.frontend({})
+
+    assert smoke == {"index_status": 200, "asset": "/assets/app.js"}
+    assert requests == [release.ORIGIN + "/", release.ORIGIN + "/assets/app.js"]
+
+    def missing(request, timeout=6):
+        del timeout
+        url = request.full_url if hasattr(request, "full_url") else str(request)
+        raise HTTPError(url, 503, "Service Unavailable", Message(), io.BytesIO(
+            b'{"detail":"Frontend build not found; run \'npm --prefix frontend run build\'."}'))
+
+    monkeypatch.setattr(release, "urlopen", missing)
+    with pytest.raises(release.ReleaseError, match="frontend"):
+        controller.frontend({})
+
+    def invalid_html(request, timeout=6):
+        del timeout
+        return _HttpResponse(200, b"<html><body>not a built SPA</body></html>")
+
+    monkeypatch.setattr(release, "urlopen", invalid_html)
+    with pytest.raises(release.ReleaseError, match="frontend"):
+        controller.frontend({})
+
+
+def test_failed_frontend_smoke_restores_previous_service(tmp_path):
+    old = {"commit": "c" * 40, "pid": 101}
+    candidate = {"commit": SHA}
+    operations = []
+
+    class Controller:
+        def stop(self, service):
+            operations.append(("stop", service["commit"]))
+
+        def start(self, service, *, recovery=False):
+            operations.append(("start", service["commit"]))
+            return {**service, "pid": 103 if recovery else 102}
+
+        def health(self, service):
+            operations.append(("health", service["commit"]))
+            return {"pid": service["pid"]}
+
+        def frontend(self, service):
+            operations.append(("frontend", service["commit"]))
+            raise release.ReleaseError("frontend build missing")
+
+        def small_scan(self, service):
+            operations.append(("small_scan", service["commit"]))
+            return {}
+
+    receipt = {}
+    state = tmp_path / "active.json"
+    with pytest.raises(release.ReleaseError, match="frontend build missing"):
+        release.switch_service(Controller(), old, old, candidate, state, receipt)
+    assert operations == [
+        ("stop", old["commit"]), ("start", SHA), ("health", SHA), ("frontend", SHA),
+        ("stop", SHA), ("start", old["commit"]), ("health", old["commit"]),
+    ]
+    assert receipt["recovery"]["status"] == "restored"
+    assert json.loads(state.read_text())["pid"] == 103
+
+
+def test_release_cli_prints_concise_summary_and_keeps_full_receipt(tmp_path, monkeypatch, capsys):
+    def fake_perform(args, release_root, artifact_dir, receipt):
+        del args, release_root, artifact_dir
+        receipt.update(
+            commit=SHA,
+            stage="complete",
+            strategy={"experiment_id": "unified", "cache_key": ["unified", True]},
+            service={"pid": 4321, "checkout": "/very/long/checkout/path"},
+            scan_job_id="a" * 32,
+            scan_job={"status": "completed", "versions": {"recognition_config": ["unified", True]}},
+        )
+
+    monkeypatch.setattr(release, "perform_release", fake_perform)
+    code = release.main([
+        "--ref", "HEAD",
+        "--snapshot-root", str(tmp_path),
+        "--state-dir", str(tmp_path / "releases"),
+    ])
+
+    assert code == 0
+    output_lines = capsys.readouterr().out.strip().splitlines()
+    assert len(output_lines) == 1
+    summary = json.loads(output_lines[0])
+    receipt_path = Path(summary["receipt"])
+    assert receipt_path.is_file()
+    assert summary == {
+        "status": "passed",
+        "commit": SHA,
+        "service_pid": 4321,
+        "scan_job_id": "a" * 32,
+        "receipt": str(receipt_path),
+    }
+    full_receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    assert full_receipt["status"] == "passed"
+    assert full_receipt["service"]["checkout"] == "/very/long/checkout/path"
+    assert full_receipt["scan_job"]["versions"]["recognition_config"] == ["unified", True]
 
 
 def test_overlong_reused_result_never_queries_or_restarts_service(tmp_path, monkeypatch):

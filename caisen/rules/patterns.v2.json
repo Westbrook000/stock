@@ -623,11 +623,6 @@
     "source_rule_version": "caisen-main-bottoms-v17-relative-neckline-height-100",
     "neckline_selection_rule_version": "joint_structure_boundary_v4_relative_height",
     "main_pattern_rule_version": "caisen-v27-relative-neckline-height",
-    "main_structure_suppression": {
-      "version": "price_envelope_containment_v1",
-      "merge_identical_anchors_across_scales": true,
-      "require_parent_price_envelope_containment": true
-    },
     "neckline_selection_order": [
       "independent_test_count_desc",
       "test_span_desc",

@@ -367,7 +367,7 @@ def test_early_breakout_from_old_line_does_not_expire_a_new_boundary_version():
     assert all(event["kind"] != "rejected_too_early" for event in lifecycle["events"])
 
 
-def test_parent_suppressed_flag_keeps_historical_confirmation_eligibility():
+def test_residual_suppression_evidence_is_ignored_for_flag_confirmation_eligibility():
     from caisen.schemas import Pattern
     from caisen.pattern_engine.structure_boundary import attach_joint_lifecycle
 
@@ -381,27 +381,24 @@ def test_parent_suppressed_flag_keeps_historical_confirmation_eligibility():
                   {"code": "flag_lifecycle", "value": {
                     "entry_eligible_at_confirmation": True,
                     "entry_eligibility_at_confirmation_status": "known"}},
+                  {"code": "execution_suppression", "value": {"suppressed": True,
+                    "parent_id": "main-parent", "suppressed_at": "1994-03-20"}},
                   {"code": "recognition_context", "value": {"recognition_experiment": None,
                     "engine_version": "caisen-joint-pattern-session-v7"}}],
     )
 
-    first = attach_joint_lifecycle(flag)
-    flag.parent_id = "main-parent"
-    flag.evidence.append({"code": "execution_suppression", "value": {"suppressed": True,
-                         "parent_id": "main-parent", "suppressed_at": "1994-03-20"}})
     lifecycle = attach_joint_lifecycle(flag)
 
-    assert first["entry_eligible_at_confirmation"] is True
     assert lifecycle["entry_eligible_at_confirmation"] is True
-    assert lifecycle["entry_eligible"] is False
+    assert lifecycle["entry_eligible"] is True
 
 
-def test_flag_suppressed_at_confirmation_records_historical_ineligibility():
+def test_historical_suppressed_flag_without_residual_evidence_still_confirms_independently():
     from caisen.schemas import Pattern
     from caisen.pattern_engine.structure_boundary import attach_joint_lifecycle
 
     flag = Pattern(
-        "suppressed-flag", "600684", "stock", "1d", "bull_flag", "bullish", "confirmed",
+        "historically-suppressed-flag", "600684", "stock", "1d", "bull_flag", "bullish", "confirmed",
         "1994-01-03", 20, confirmation_date="1994-03-14",
         rule_version="caisen-joint-pattern-session-v6",
         evidence=[{"code": "flag_geometry", "value": {"known_at": "1994-03-11"}},
@@ -410,19 +407,14 @@ def test_flag_suppressed_at_confirmation_records_historical_ineligibility():
                   {"code": "flag_lifecycle", "value": {
                     "entry_eligible_at_confirmation": True,
                     "entry_eligibility_at_confirmation_status": "known"}},
-                  {"code": "execution_suppression", "value": {"suppressed": True,
-                    "parent_id": "main-parent", "suppressed_at": "1994-03-14"}},
                   {"code": "recognition_context", "value": {"recognition_experiment": None,
                     "engine_version": "caisen-joint-pattern-session-v6"}}],
-        parent_id="main-parent",
     )
 
-    first = attach_joint_lifecycle(flag)
     lifecycle = attach_joint_lifecycle(flag)
 
-    assert first["entry_eligible_at_confirmation"] is False
-    assert lifecycle["entry_eligible_at_confirmation"] is False
-    assert lifecycle["entry_eligible"] is False
+    assert lifecycle["entry_eligible_at_confirmation"] is True
+    assert lifecycle["entry_eligible"] is True
 
 
 def test_invalidated_flag_preserves_recorded_confirmation_eligibility():
@@ -680,7 +672,7 @@ def test_flag_confirmation_selection_and_history_are_immutable_across_later_evid
     selected.evidence.append({"code": "execution_suppression", "value": {
         "suppressed": True, "suppressed_at": "1994-03-14"}})
     second = session._attach_session_lifecycle(selected)
-    assert second["entry_eligible"] is False
+    assert second["entry_eligible"] is True
     assert second["entry_eligible_at_confirmation"] is True
     assert second["selection_at_confirmation"]["selected"] is True
 
@@ -694,14 +686,14 @@ def test_flag_confirmation_selection_and_history_are_immutable_across_later_evid
     rejected.key_points["pivot_1_date"] = "1994-01-04"
     rejected.key_points["pivot_1"] = 10.1
     rejected_first = session._attach_session_lifecycle(rejected, discovered_at="1994-03-11")
-    assert rejected_first["entry_eligible"] is False
+    assert rejected_first["entry_eligible"] is True
     assert rejected_first["entry_eligible_at_confirmation"] is False
     rejected_flag_lifecycle = next(item["value"] for item in rejected.evidence
                                    if item["code"] == "flag_lifecycle")
     rejected_flag_lifecycle["entry_eligible_at_confirmation"] = True
     rejected_flag_lifecycle["selection_at_confirmation"]["selected"] = True
     rejected_second = session._attach_session_lifecycle(rejected)
-    assert rejected_second["entry_eligible"] is False
+    assert rejected_second["entry_eligible"] is True
     assert rejected_second["entry_eligible_at_confirmation"] is False
     assert rejected_second["selection_at_confirmation"]["selected"] is False
     rejected.state = "invalidated"

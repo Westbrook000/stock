@@ -62,7 +62,6 @@ function isSelectedMain(pattern: PatternLike): boolean {
 
 function toPatternLike(pattern: AnalysisPattern, overridePlan?: TradePlanLike | null): PatternLike & {
   trade_plan?: TradePlanLike | null;
-  parent_id?: string | null;
   rule_version?: string;
   source_rule_version?: string;
   data_version?: string;
@@ -71,7 +70,6 @@ function toPatternLike(pattern: AnalysisPattern, overridePlan?: TradePlanLike | 
   return {
     ...(pattern as unknown as PatternLike),
     trade_plan: overridePlan ?? (pattern.trade_plan as unknown as TradePlanLike | null),
-    parent_id: pattern.parent_id,
     rule_version: pattern.rule_version,
     source_rule_version: pattern.source_rule_version,
     data_version: pattern.data_version,
@@ -185,7 +183,7 @@ export function DetailPage() {
       current.find((p) => p.pattern_id === planPatternId) ||
       current.find((p) => data.decision?.action === 'WATCH' && watchIds.has(p.pattern_id)) ||
       current.find(isSelectedMain) ||
-      current.find((p) => !p.parent_id) ||
+      current.find(isMainBottom) ||
       current[0] ||
       null
     );
@@ -425,15 +423,6 @@ export function DetailPage() {
     setRangePreset(nextCount >= allBars.length ? 'all' : nearest ? String(nearest) : 'custom');
   };
 
-  // Group active patterns into main parents, children, and others
-  const mainParents = activePatterns.filter(isSelectedMain);
-  const mainParentIds = new Set(mainParents.map((p) => String(p.pattern_id)));
-  const mainChildren = activePatterns.filter((p) => mainParentIds.has(String(p.parent_id)));
-  const groupedIds = new Set([
-    ...mainParentIds,
-    ...mainChildren.map((p) => String(p.pattern_id)),
-  ]);
-  const otherActive = activePatterns.filter((p) => !groupedIds.has(String(p.pattern_id)));
   const completedSelected = completedPatterns.some(
     (p) => p.pattern_id === selectedPattern?.pattern_id,
   );
@@ -698,34 +687,7 @@ export function DetailPage() {
           <DecisionCard decision={data.decision} />
 
           <div className="space-y-3">
-            {mainParents.map((p) => (
-              <PatternCard
-                key={p.pattern_id || `${p.pattern_type}-${p.formed_at}`}
-                pattern={p}
-                selected={p.pattern_id === selectedPattern?.pattern_id}
-                onSelect={() => handleShowPattern(p)}
-              />
-            ))}
-
-            {mainChildren.length > 0 && (
-              <details className="rounded-xl border border-slate-200 bg-white p-4">
-                <summary className="cursor-pointer text-sm font-semibold text-slate-800">
-                  已纳入主结构的子形态（{mainChildren.length}）
-                </summary>
-                <div className="mt-3 space-y-3">
-                  {mainChildren.map((p) => (
-                    <PatternCard
-                      key={p.pattern_id || `${p.pattern_type}-${p.formed_at}`}
-                      pattern={p}
-                      selected={p.pattern_id === selectedPattern?.pattern_id}
-                      onSelect={() => handleShowPattern(p)}
-                    />
-                  ))}
-                </div>
-              </details>
-            )}
-
-            {otherActive.map((p) => (
+            {activePatterns.map((p) => (
               <PatternCard
                 key={p.pattern_id || `${p.pattern_type}-${p.formed_at}`}
                 pattern={p}
@@ -848,9 +810,6 @@ function PatternCard({
   const overlaps = ((pattern.evidence ?? []).find(
     (item) => item.code === 'competing_topology_labels',
   )?.value ?? []) as string[];
-  const suppression = (pattern.evidence ?? []).find(
-    (item) => item.code === 'execution_suppression',
-  )?.value as { suppressed?: boolean } | undefined;
   const endSummary = patternEndSummary(pattern);
   const visibleEvidence = (pattern.evidence ?? []).filter((item) => !isInternalEvidence(item));
   const planLines = formatTradePlanLines(pattern.trade_plan);
@@ -881,11 +840,6 @@ function PatternCard({
           <div className="text-xs text-slate-500">
             形成 {pattern.formed_at || '—'} · {confirmationLabel} {confirmed}
           </div>
-          {suppression?.suppressed && (
-            <div className="text-xs text-slate-500">
-              该结构已包含在上层主形态中，不单独生成买入计划。
-            </div>
-          )}
           {pattern.flags?.includes('ambiguous_structure') && (
             <div className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900">
               <strong>候选形态有重叠，暂不生成买卖计划</strong>

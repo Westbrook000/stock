@@ -4,7 +4,7 @@ import pytest
 from caisen.pattern_engine.session import DailyRecognitionSession
 from caisen.indicators import atr
 from caisen.pattern_engine.main_bottoms import _date_text
-from caisen.schemas import Pattern, Pivot
+from caisen.schemas import Pivot
 
 
 def test_pressure_candidates_wait_for_two_atr_reversal_in_batch_and_stream():
@@ -112,33 +112,6 @@ def test_pattern_evaluations_share_precomputed_neckline_context(monkeypatch):
     assert len(set(observed)) == 1
 
 
-def test_invalid_inverse_head_shoulders_is_rejected_before_neckline_search(monkeypatch):
-    import caisen.pattern_engine.main_bottoms as main_bottoms
-
-    dates = pd.bdate_range("2024-01-02", periods=20)
-    bars = pd.DataFrame({"date": dates, "open": 10.0, "high": 10.2,
-                         "low": 9.8, "close": 10.0, "volume": 1000})
-    points = [Pivot(index, str(dates[index].date()), price, kind, confirmed,
-                    str(dates[confirmed].date()), "5ATR|12%")
-              for index, price, kind, confirmed in (
-                  (0, 10.0, "low", 1), (1, 11.0, "high", 2),
-                  (2, 8.0, "low", 3), (3, 11.0, "high", 4),
-                  (19, 10.0, "low", 19))]
-    called = []
-
-    def fail_if_called(*_args, **_kwargs):
-        called.append(True)
-        raise AssertionError("invalid shoulder geometry should short-circuit first")
-
-    monkeypatch.setattr(main_bottoms, "_independent_neckline_tests", fail_if_called)
-    result = main_bottoms._make_main_pattern(
-        bars, "GEOMETRY", "stock", "1d", "inverse_head_shoulders", points,
-        points, np.full(len(bars), 0.5), 0.01, "5atr_12pct", "5y")
-
-    assert result is None
-    assert called == []
-
-
 def test_identical_confirmed_structure_evaluates_only_at_coarsest_scale(monkeypatch):
     import caisen.pattern_engine.session as incremental
     from caisen.schemas import Pivot
@@ -160,17 +133,17 @@ def test_identical_confirmed_structure_evaluates_only_at_coarsest_scale(monkeypa
     session.scale_pivots['2atr_5pct'] = [sequence[1]]
     session.active = {}
     for scale in ('2atr_5pct', '3atr_8pct', '5atr_12pct'):
-        key = ('w_bottom', scale, tuple((p.index, p.kind) for p in sequence))
-        session.active[key] = {'family': 'w_bottom', 'scale': scale,
+        key = ('triangle_bottom', scale, tuple((p.index, p.kind) for p in sequence))
+        session.active[key] = {'family': 'triangle_bottom', 'scale': scale,
                                'sequence': sequence, 'pattern': None,
-                               'needs_initial_eval': False}
+                               'needs_initial_eval': True}
     monkeypatch.setattr(session, '_has_pressure_test_pair', lambda _candidate: True)
     evaluated_scales = []
     monkeypatch.setattr(incremental, '_make_main_pattern',
                         lambda _frame, _code, _kind, _tf, _family, _seq, _pivots, _atr, _tick,
                         scale, *_args, **_kwargs: evaluated_scales.append(scale))
 
-    session._evaluate(pressure)
+    session._evaluate()
 
     assert evaluated_scales == ['5atr_12pct']
 
@@ -184,8 +157,8 @@ def test_main_bottom_candidate_waits_six_months_before_first_full_evaluation(mon
                     (0, '2024-01-02', 8., 'low', 1, '2024-01-03'),
                     (1, '2024-02-02', 10., 'high', 2, '2024-02-05'),
                     (2, '2024-03-04', 8.1, 'low', 3, '2024-03-05'))]
-    session.active[('w_bottom', '3atr_8pct', tuple((p.index, p.kind) for p in sequence))] = {
-        'family': 'w_bottom', 'scale': '3atr_8pct', 'sequence': sequence,
+    session.active[('triangle_bottom', '3atr_8pct', tuple((p.index, p.kind) for p in sequence))] = {
+        'family': 'triangle_bottom', 'scale': '3atr_8pct', 'sequence': sequence,
         'structure_known_at': 3, 'pattern': None, 'needs_initial_eval': True,
     }
     monkeypatch.setattr(session, '_append_scale_pivots', lambda _index: [])
@@ -318,8 +291,6 @@ def test_incremental_boundary_pairs_match_uncached_prefix_search():
 @pytest.mark.parametrize(
     "family,sequence_indices,irrelevant_index",
     [
-        ("w_bottom", (1300, 1350, 1400), 10),
-        ("inverse_head_shoulders", (1300, 1350, 1400), 10),
         ("triangle_bottom", (1300, 1325, 1350, 1375, 1400), 1500),
     ],
 )
@@ -356,77 +327,6 @@ def test_pressure_touch_outside_pattern_search_domain_does_not_rebuild(
     assert calls == []
 
 
-def test_pressure_touch_outside_w_bottom_neckline_level_band_does_not_rebuild():
-    dates = pd.bdate_range('2020-01-02', periods=2200)
-    session = DailyRecognitionSession('W-CAP', 'stock', tick_size=.01)
-    session.bars = [dict(date=day, open=10., high=10.2, low=9.8, close=10., volume=1000)
-                    for day in dates]
-    session.atr_values = [.5] * len(dates)
-    sequence = [Pivot(index, str(dates[index].date()), price, kind, index + 1,
-                      str(dates[index + 1].date()), '3ATR|8%')
-                for index, price, kind in ((1000, 8., 'low'), (1100, 10., 'high'), (1200, 8.1, 'low'))]
-    session.scale_pivots['3atr_8pct'] = [sequence[1]]
-    session.pressure['pivots'] = [Pivot(1300, str(dates[1300].date()), 10.1, 'high', 1302,
-                                        str(dates[1302].date()), 'neckline_test_2ATR')]
-    candidate = {'family': 'w_bottom', 'sequence': sequence}
-    too_high = Pivot(1400, str(dates[1400].date()), 12.1, 'high', 1402,
-                     str(dates[1402].date()), 'neckline_test_2ATR')
-
-    too_low = Pivot(1400, str(dates[1400].date()), 9.0, 'high', 1402,
-                    str(dates[1402].date()), 'neckline_test_2ATR')
-    too_steep = Pivot(1400, str(dates[1400].date()), 10.9, 'high', 1402,
-                      str(dates[1402].date()), 'neckline_test_2ATR')
-    acceptable = Pivot(1400, str(dates[1400].date()), 10.4, 'high', 1402,
-                       str(dates[1402].date()), 'neckline_test_2ATR')
-
-    assert not session._pressure_pivot_can_change_candidate(candidate, too_high)
-    assert not session._pressure_pivot_can_change_candidate(candidate, too_low)
-    assert not session._pressure_pivot_can_change_candidate(candidate, too_steep)
-    assert session._pressure_pivot_can_change_candidate(candidate, acceptable)
-
-
-def test_interior_w_touch_below_rim_band_does_not_rebuild():
-    dates = pd.bdate_range("2020-01-02", periods=1600)
-    session = DailyRecognitionSession("W-INTERIOR-CAP", "stock", tick_size=0.01)
-    session.bars = [dict(date=day, open=10.0, high=10.2, low=9.8, close=10.0, volume=1000)
-                    for day in dates]
-    session.atr_values = [0.5] * len(dates)
-    sequence = [Pivot(index, str(dates[index].date()), price, kind, index + 1,
-                      str(dates[index + 1].date()), "3ATR|8%")
-                for index, price, kind in ((1000, 8.0, "low"), (1100, 10.0, "high"),
-                                           (1200, 8.1, "low"))]
-    interior = Pivot(1150, str(dates[1150].date()), 8.5, "high", 1152,
-                     str(dates[1152].date()), "neckline_test_2ATR")
-    session.scale_pivots["3atr_8pct"] = [sequence[1]]
-    session.pressure["pivots"] = [interior]
-
-    assert not session._pressure_pivot_can_change_candidate(
-        {"family": "w_bottom", "sequence": sequence}, interior)
-
-
-def test_ihs_pressure_touch_cannot_create_neckline_after_excessive_rise():
-    dates = pd.bdate_range('2020-01-02', periods=1600)
-    session = DailyRecognitionSession('IHS-SLOPE', 'stock')
-    sequence = [Pivot(index, str(dates[index].date()), price, kind, index + 1,
-                      str(dates[index + 1].date()), '3ATR|8%')
-                for index, price, kind in ((1000, 8., 'low'), (1100, 6., 'low'), (1200, 8.1, 'low'))]
-    session.pressure['pivots'] = [Pivot(1250, str(dates[1250].date()), 10., 'high', 1252,
-                                        str(dates[1252].date()), 'neckline_test_2ATR')]
-    candidate = {'family': 'inverse_head_shoulders', 'sequence': sequence}
-    excessive = Pivot(1300, str(dates[1300].date()), 10.6, 'high', 1302,
-                      str(dates[1302].date()), 'neckline_test_2ATR')
-    acceptable = Pivot(1300, str(dates[1300].date()), 10.4, 'high', 1302,
-                       str(dates[1302].date()), 'neckline_test_2ATR')
-
-    assert not session._pressure_pivot_can_change_candidate(candidate, excessive)
-    assert session._pressure_pivot_can_change_candidate(candidate, acceptable)
-    too_close = Pivot(1300, str(dates[1300].date()), 10.01, 'high', 1302,
-                      str(dates[1302].date()), 'neckline_test_2ATR')
-    session.pressure['pivots'] = [Pivot(1295, str(dates[1295].date()), 10., 'high', 1297,
-                                        str(dates[1297].date()), 'neckline_test_2ATR')]
-    assert not session._pressure_pivot_can_change_candidate(candidate, too_close)
-
-
 def test_triangle_rechecks_only_pressure_touches_near_its_fixed_upper_boundary():
     dates = pd.bdate_range('2020-01-02', periods=700)
     session = DailyRecognitionSession('TRIANGLE-TOUCH', 'stock', tick_size=.01)
@@ -446,39 +346,9 @@ def test_triangle_rechecks_only_pressure_touches_near_its_fixed_upper_boundary()
     assert session._pressure_pivot_can_change_candidate(candidate, on_boundary)
 
 
-def test_non_independent_pressure_touch_skips_cached_bottom_unless_it_crosses_line():
-    from caisen.schemas import Pivot
-
-    dates = pd.bdate_range('2020-01-02', periods=1100)
-    session = DailyRecognitionSession('TOUCH-GROUP', 'stock')
-    session.bars = [dict(date=day, open=10., high=10.2, low=9.8, close=10., volume=1000)
-                    for day in dates]
-    session.atr_values = [.2] * len(dates)
-    sequence = [Pivot(index, str(dates[index].date()), price, 'low', index + 1,
-                      str(dates[index + 1].date()), '3ATR|8%')
-                for index, price in ((100, 8.), (200, 6.), (300, 8.1))]
-    cached = Pattern(pattern_id='cached-touch', code='TOUCH-GROUP', kind='stock',
-                     timeframe='1d', pattern_type='inverse_head_shoulders',
-                     direction='bullish', state='forming', formed_at=str(dates[100].date()),
-                     confirmed_at=None, key_points={}, neckline={'slope': 0., 'intercept': 10.},
-                     invalidation=7., evidence=[], last_observed_date=str(dates[900].date()))
-    candidate = {'family': 'inverse_head_shoulders', 'sequence': sequence, 'pattern': cached}
-    close_touch = Pivot(1004, str(dates[1004].date()), 10.05, 'high', 1005,
-                        str(dates[1005].date()), 'neckline_test_2ATR')
-    crossing = Pivot(1004, str(dates[1004].date()), 10.3, 'high', 1005,
-                     str(dates[1005].date()), 'neckline_test_2ATR')
-
-    assert not session._pressure_pivot_can_change_candidate(candidate, close_touch)
-    assert session._pressure_pivot_can_change_candidate(candidate, crossing)
-
-
 @pytest.mark.parametrize(
     "family,sequence_points,test_points",
     [
-        ("w_bottom", [(50, 4., "low"), (100, 6., "high"), (200, 4.1, "low")],
-         [(80, 6.), (160, 6.)]),
-        ("inverse_head_shoulders", [(20, 5., "low"), (80, 4., "low"), (140, 5.1, "low")],
-         [(50, 7.), (110, 7.)]),
         ("triangle_bottom", [(50, 4., "low"), (90, 7., "high"), (130, 4.3, "low"),
                              (170, 6.8, "high"), (210, 4.6, "low")],
          [(110, 6.95), (150, 6.85)]),
@@ -509,76 +379,6 @@ def test_pressure_pair_gate_accepts_independent_tests_matching_pattern_geometry(
     candidate = {"family": family, "sequence": sequence}
 
     assert session._has_pressure_test_pair(candidate)
-
-
-def test_ihs_pressure_pair_gate_requires_tests_on_both_reaction_legs():
-    dates = pd.bdate_range("2024-01-02", periods=240)
-    session = DailyRecognitionSession("IHS-LEGS", "stock")
-    session.atr_values = [.5] * len(dates)
-    sequence = [Pivot(index, str(dates[index].date()), price, "low", index + 1,
-                      str(dates[index + 1].date()), "3ATR|8%")
-                for index, price in ((20, 5.), (80, 4.), (140, 5.1))]
-    session.scale_pivots["3atr_8pct"] = list(sequence)
-    for item in sequence:
-        session._index_low_pivot(item)
-    session.pressure["pivots"] = [Pivot(index, str(dates[index].date()), 7., "high", index + 1,
-                                         str(dates[index + 1].date()), "neckline_test_2ATR")
-                                   for index in (50, 65)]
-
-    assert not session._has_pressure_test_pair(
-        {"family": "inverse_head_shoulders", "sequence": sequence})
-
-
-@pytest.mark.parametrize(
-    "family,sequence_points,test_points",
-    [
-        ("w_bottom", [(50, 4.0, "low"), (100, 6.0, "high"), (200, 4.1, "low")],
-         [(80, 6.0), (160, 6.7)]),
-        ("inverse_head_shoulders", [(20, 5.0, "low"), (80, 4.0, "low"), (140, 5.1, "low")],
-         [(50, 7.0), (110, 7.7)]),
-    ],
-)
-def test_pressure_pair_gate_rejects_test_groups_without_allowed_neckline_slope(
-        family, sequence_points, test_points):
-    dates = pd.bdate_range("2024-01-02", periods=240)
-    session = DailyRecognitionSession("PAIR-SLOPE", "stock")
-    session.bars = [dict(date=day, open=6.0, high=6.1, low=5.9, close=6.0, volume=1000)
-                    for day in dates]
-    session.atr_values = [0.5] * len(dates)
-
-    def pivot(index, price, kind, scale="3ATR|8%"):
-        return Pivot(index, str(dates[index].date()), price, kind, index + 1,
-                     str(dates[index + 1].date()), scale)
-
-    sequence = [pivot(index, price, kind) for index, price, kind in sequence_points]
-    session.scale_pivots["3atr_8pct"] = list(sequence)
-    for item in sequence:
-        session._index_low_pivot(item)
-    session.pressure["pivots"] = [pivot(index, price, "high", "neckline_test_2ATR")
-                                   for index, price in test_points]
-
-    assert not session._has_pressure_test_pair({"family": family, "sequence": sequence})
-
-
-def test_w_pressure_pair_gate_requires_an_atr_retreat_between_test_groups():
-    dates = pd.bdate_range("2024-01-02", periods=240)
-    session = DailyRecognitionSession("PAIR-RETREAT", "stock")
-    session.bars = [dict(date=day, open=6.0, high=6.1, low=5.9, close=6.0, volume=1000)
-                    for day in dates]
-    session.atr_values = [0.5] * len(dates)
-    sequence = [Pivot(index, str(dates[index].date()), price, kind, index + 1,
-                      str(dates[index + 1].date()), "3ATR|8%")
-                for index, price, kind in ((50, 4.0, "low"), (100, 6.0, "high"),
-                                           (200, 4.1, "low"))]
-    session.scale_pivots["3atr_8pct"] = list(sequence)
-    for item in sequence:
-        session._index_low_pivot(item)
-    session.pressure["pivots"] = [
-        Pivot(index, str(dates[index].date()), 6.0, "high", index + 1,
-              str(dates[index + 1].date()), "neckline_test_2ATR")
-        for index in (80, 160)]
-
-    assert not session._has_pressure_test_pair({"family": "w_bottom", "sequence": sequence})
 
 
 def test_confirmed_low_pivot_range_minimum_is_open_interval_and_updates_by_index():

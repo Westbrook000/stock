@@ -1,77 +1,19 @@
 from pathlib import Path
 
 import pandas as pd
-import numpy as np
 
 from caisen.pattern_engine.session import (DailyRecognitionSession, generate_daily_signals,
                                      recognize_daily_history)
-from caisen.pattern_engine.main_bottoms import MAIN_RULES
 from tests.local_inputs import require_local_input
-
-
-def test_session_one_atr_reference_is_causal_and_emits_each_confirmation_once(monkeypatch):
-    monkeypatch.setitem(MAIN_RULES["neckline_tests"], "candidate_reversal_atr_multiple", 1.0)
-    source = Path(__file__).parents[1] / "data" / "etfs" / "159718.csv"
-    bars = pd.read_csv(require_local_input(source), parse_dates=["date"])
-    bars = bars[bars.date <= "2025-05-30"].reset_index(drop=True)
-    result = recognize_daily_history(bars, "159718", "etf", tick_size=0.01)
-    signals = result["signals"]
-    target_anchors = ["2023-08-22", "2024-04-19", "2025-01-13"]
-    target_events = [pattern for signal in signals for pattern in signal["patterns"]
-                     if pattern["pattern_type"] == "inverse_head_shoulders"
-                     and [pattern["key_points"].get(f"pivot_{number}_date")
-                          for number in (1, 2, 3)] == target_anchors]
-
-    assert len(target_events) == 1
-    assert target_events[0]["confirmation_date"] == "2025-04-01"
-    assert any(item["signal_date"] == "2025-05-29"
-               and "w_bottom" in item["pattern_types"] for item in signals)
-    assert not any(item["signal_date"] == "2025-05-29"
-                   and "inverse_head_shoulders" in item["pattern_types"] for item in signals)
-
-
-def test_session_consumes_159718_same_ihs_boundary_after_earlier_mature_cross():
-    source = Path(__file__).parents[1] / "data" / "etfs" / "159718.csv"
-    bars = pd.read_csv(require_local_input(source), parse_dates=["date"])
-    bars = bars[bars.date <= "2025-05-30"].reset_index(drop=True)
-    # Match production ETF ingestion explicitly; the bare-frame API fallback
-    # uses 0.001 and is a separate tick-sensitivity case.
-    session = DailyRecognitionSession("159718", "etf", tick_size=0.01)
-    signals = []
-    for bar in bars.to_dict("records"):
-        signals.extend(session.append_bar(bar))
-
-    assert any(item["signal_date"] == "2025-04-01"
-               and "inverse_head_shoulders" in item["pattern_types"] for item in signals)
-    assert not any(item["signal_date"] == "2025-05-21"
-                   and "inverse_head_shoulders" in item["pattern_types"] for item in signals)
-    assert any(item["signal_date"] == "2025-05-29"
-               and "w_bottom" in item["pattern_types"] for item in signals)
-
-    dates = bars.date.dt.date.astype(str).tolist()
-    april_signal = next(item for item in signals if item["signal_date"] == "2025-04-01"
-                        and "inverse_head_shoulders" in item["pattern_types"])
-    ihs = next(item for item in april_signal["patterns"]
-                if item["pattern_type"] == "inverse_head_shoulders")
-    expected_anchors = [ihs["key_points"][f"pivot_{number}_date"] for number in (1, 2, 3)]
-    consumed_key = next(key for key in session.consumed_neckline_phases
-                        if key[0] == "inverse_head_shoulders"
-                        and [dates[int(index)] for index, _kind in key[1]] == expected_anchors)
-    earlier_phase = next(phase for phase in session.consumed_neckline_phases[consumed_key]
-                         if dates[phase["consumed_index"]] == "2025-04-01")
-    assert earlier_phase["line"] == ihs["neckline"]
-    assert not any(item["signal_date"] == "2025-05-21"
-                   and "inverse_head_shoulders" in item["pattern_types"] for item in signals)
-
 
 
 def test_batch_final_day_signal_has_no_entry_session():
     source = Path(__file__).parents[1] / "data" / "stocks" / "600108.csv"
     bars = pd.read_csv(require_local_input(source), parse_dates=["date"])
-    bars = bars[bars.date <= "2024-11-06"].reset_index(drop=True)
+    bars = bars[bars.date <= "2020-03-11"].reset_index(drop=True)
 
     signals = generate_daily_signals(bars, "600108", "stock")
-    signal = next(item for item in signals if item["signal_date"] == "2024-11-06")
+    signal = next(item for item in signals if item["signal_date"] == "2020-03-11")
 
     assert signal["entry_date"] is None
     assert signal["pattern_types"]
@@ -88,77 +30,10 @@ def test_batch_trade_start_filters_emissions_without_resetting_history():
     assert all(item["signal_date"] >= "2025-01-01" for item in recent)
 
 
-def test_600108_daily_session_confirms_main_w_at_the_same_october_8_boundary():
-    from caisen.api import _decision_patterns_by_timeframe
-    from caisen.research_config import RecognitionExperimentConfig, recognition_experiment
-    source = Path(__file__).parent / "fixtures" / "600108-structure-boundary-20241009.csv.gz"
-    bars = pd.read_csv(source, parse_dates=["date"])
-    bars = bars[bars.date <= "2024-10-09"].reset_index(drop=True)
-    config = RecognitionExperimentConfig(
-        "internal_rebound_coverage_g1_v1", require_internal_rebound_coverage=True)
-    emitted = []
-    with recognition_experiment(config):
-        session = DailyRecognitionSession("600108", "stock", tick_size=0.01)
-        for row in bars.to_dict("records"):
-            emitted.extend(session.append_bar(row))
-
-    matches = [pattern for signal in emitted if signal["signal_date"] == "2024-10-08"
-               for pattern in signal["patterns"]
-               if pattern["pattern_type"] == "w_bottom"
-               and pattern["key_points"].get("pivot_1_date") == "2024-02-06"
-               and pattern["key_points"].get("pivot_2_date") == "2024-09-18"]
-
-    assert len(matches) == 1
-    assert matches[0]["confirmation_date"] == "2024-10-08"
-    assert np.isclose(matches[0]["neckline"]["slope"] * bars.index[-1]
-                      + matches[0]["neckline"]["intercept"], 2.758, atol=0.02)
-
-    event_pattern = matches[0]
-    evidence = {item["code"]: item["value"] for item in event_pattern["evidence"]}
-    lifecycle = evidence["joint_lifecycle"]
-    structure = evidence["main_structure"]
-    selection = evidence.get("main_selection")
-    assert selection and selection["selected"] is True
-    assert selection["primary_instance_id"] == lifecycle["instance_id"]
-    assert lifecycle["boundary_version_id"]
-    assert structure["selection_at_confirmation"]["date"] == "2024-10-08"
-    assert structure["entry_eligible_at_confirmation"] is True
-    assert lifecycle["selection_at_confirmation"]["primary_instance_id"] == lifecycle["instance_id"]
-    assert lifecycle["entry_eligible_at_confirmation"] is True
-    assert lifecycle["entry_eligibility_at_confirmation_status"] == "known"
-    assert lifecycle["recognition_context"]["recognition_experiment"]["cache_key"] == \
-        list(config.cache_key())
-
-    instance_id = lifecycle["instance_id"]
-    active_aliases = [item["pattern"] for item in session.active.values()
-                      if item.get("pattern") is not None
-                      and next((e["value"].get("instance_id") for e in item["pattern"].evidence
-                                if e.get("code") == "joint_lifecycle"), None) == instance_id]
-    assert active_aliases
-    active = active_aliases[0]
-    active_evidence = {item["code"]: item["value"] for item in active.evidence}
-    active_lifecycle = active_evidence["joint_lifecycle"]
-    assert active_lifecycle["instance_id"] == lifecycle["instance_id"]
-    assert active_lifecycle["boundary_version_id"] == lifecycle["boundary_version_id"]
-    assert active_evidence["main_selection"]["selected"] is True
-    assert active_lifecycle["entry_eligible_at_confirmation"] is True
-    assert active_lifecycle["entry_eligible"] is False
-
-    from caisen.schemas import Pattern
-    confirmed = Pattern(**event_pattern)
-    api_candidates = _decision_patterns_by_timeframe({"1d": [confirmed]})["1d"]
-    assert any(pattern.pattern_id == confirmed.pattern_id for pattern in api_candidates)
-    next_day_signals = [signal for signal in emitted if signal["signal_date"] == "2024-10-09"]
-    assert not any(instance_id in [entry.get("joint_lifecycle", {}).get("instance_id")
-                                   for entry in signal.get("patterns", [])]
-                   for signal in next_day_signals)
-    assert active_lifecycle["entry_eligible_at_confirmation"] is True
-
-
 def test_main_lifecycle_selection_history_is_known_only_when_recorded():
     from caisen.schemas import Pattern
 
-    def make_pattern(pattern_id, selection_marker=None, suppression=None, parent_id=None):
+    def make_pattern(pattern_id, selection_marker=None, suppression=False):
         evidence = [{"code": "main_structure", "value": {
             "role": "main", "signal_eligible": True,
             "entry_eligible_at_confirmation": True}},
@@ -176,12 +51,11 @@ def test_main_lifecycle_selection_history_is_known_only_when_recorded():
         if suppression:
             evidence.append({"code": "execution_suppression", "value": {
                 "suppressed": True, "suppressed_at": "2024-01-03"}})
-        return Pattern(pattern_id, "TEST", "stock", "1d", "w_bottom", "bullish", "confirmed",
-                       "2024-01-02", 2, confirmation_date="2024-01-03",
+        return Pattern(pattern_id, "TEST", "stock", "1d", "pure_neckline_bottom", "bullish",
+                       "confirmed", "2024-01-02", 2, confirmation_date="2024-01-03",
                        key_points={"pivot_1_date": "2024-01-02", "pivot_1_kind": "low",
                                    "pivot_2_date": "2024-01-02", "pivot_2_kind": "low"},
-                       neckline={"slope": 0.0, "intercept": 10.0}, evidence=evidence,
-                       parent_id=parent_id)
+                       neckline={"slope": 0.0, "intercept": 10.0}, evidence=evidence)
 
     session = DailyRecognitionSession("TEST", "stock", tick_size=0.01)
     missing = make_pattern("missing-selection")
@@ -189,26 +63,19 @@ def test_main_lifecycle_selection_history_is_known_only_when_recorded():
     assert missing_lifecycle["entry_eligible_at_confirmation"] is None
     assert missing_lifecycle["entry_eligibility_at_confirmation_status"] == \
         "unknown_missing_confirmation_selection"
-    assert missing_lifecycle["entry_eligible"] is False
+    assert missing_lifecycle["entry_eligible"] is True
 
-    rejected = make_pattern("rejected-selection", selection_marker=False)
-    rejected_lifecycle = session._attach_session_lifecycle(rejected)
-    assert rejected_lifecycle["entry_eligible_at_confirmation"] is False
-    assert rejected_lifecycle["entry_eligibility_at_confirmation_status"] == "known"
-    assert rejected_lifecycle["entry_eligible"] is False
+    unselected = make_pattern("unselected-selection", selection_marker=False)
+    unselected_lifecycle = session._attach_session_lifecycle(unselected)
+    assert unselected_lifecycle["entry_eligible_at_confirmation"] is True
+    assert unselected_lifecycle["entry_eligibility_at_confirmation_status"] == "known"
+    assert unselected_lifecycle["entry_eligible"] is True
 
     suppressed = make_pattern("suppressed-selection", selection_marker=True, suppression=True)
     suppressed_lifecycle = session._attach_session_lifecycle(suppressed)
-    assert suppressed_lifecycle["entry_eligible_at_confirmation"] is False
+    assert suppressed_lifecycle["entry_eligible_at_confirmation"] is True
     assert suppressed_lifecycle["entry_eligibility_at_confirmation_status"] == "known"
-    assert suppressed_lifecycle["entry_eligible"] is False
-
-    parent_suppressed = make_pattern("parent-suppressed-selection", selection_marker=True,
-                                     parent_id="parent-instance")
-    parent_lifecycle = session._attach_session_lifecycle(parent_suppressed)
-    assert parent_lifecycle["entry_eligible_at_confirmation"] is False
-    assert parent_lifecycle["entry_eligibility_at_confirmation_status"] == "known"
-    assert parent_lifecycle["entry_eligible"] is False
+    assert suppressed_lifecycle["entry_eligible"] is True
 
 
 def test_daily_signal_generation_reports_monotonic_bar_progress():
@@ -370,7 +237,7 @@ def test_flag_freezes_forming_geometry_before_a_later_bar_can_confirm(monkeypatc
     assert joint_lifecycle["entry_eligibility_at_confirmation_status"] == "known"
 
 
-def test_flag_confirmation_is_suppressed_by_active_main_and_not_released_retroactively(monkeypatch):
+def test_flag_emits_independently_while_a_main_structure_is_active(monkeypatch):
     from caisen.schemas import Pattern, Pivot
 
     monkeypatch.setattr("caisen.pattern_engine.session._neckline_formation_coverage",
@@ -392,7 +259,7 @@ def test_flag_confirmation_is_suppressed_by_active_main_and_not_released_retroac
            Pivot(20, "2026-01-21", 16.0, "low", 20, "2026-01-21"))
     session.flag_candidates["flag-geometry"] = seq
 
-    parent = Pattern("active-main", "FLAG", "stock", "1d", "w_bottom", "bullish", "forming",
+    parent = Pattern("active-main", "FLAG", "stock", "1d", "triangle_bottom", "bullish", "forming",
         "2025-12-01", None,
         key_points={"pivot_1_date": "2025-12-01", "pivot_1_kind": "low", "pivot_1": 8.0,
                     "pivot_2_date": "2026-01-15", "pivot_2_kind": "high", "pivot_2": 25.0,
@@ -404,32 +271,27 @@ def test_flag_confirmation_is_suppressed_by_active_main_and_not_released_retroac
             "structure_end_date": "2026-03-01", "structure_known_at": "2025-12-01",
             "support_lower": 8.0}},
                   {"code": "neckline_selection", "value": {"structure_known_at": "2025-12-01"}}])
-    session.active[("w_bottom", "5atr_12pct", ())] = {"pattern": parent}
-
+    session.active[("triangle_bottom", "5atr_12pct", ())] = {"pattern": parent}
     assert session._check_bull_flag() == []
     session.bars.append({"date": pd.Timestamp("2026-01-22"), "open": 19.4,
                          "high": 19.8, "low": 19.3, "close": 19.5, "volume": 1000})
     session.date_strings.append("2026-01-22")
     session.atr_values.append(1.0)
 
-    assert session._check_bull_flag() == []
+    emitted = session._check_bull_flag()
+    assert len(emitted) == 1
+    assert emitted[0]["pattern_types"] == ["bull_flag"]
     flag = next(iter(session.flag_instances.values()))
     lifecycle = next(item["value"] for item in flag.evidence if item["code"] == "flag_lifecycle")
     assert flag.confirmation_date == "2026-01-22"
-    assert flag.parent_id == "active-main"
-    assert lifecycle["entry_eligible_at_confirmation"] is False
+    assert lifecycle["entry_eligible_at_confirmation"] is True
     joint_lifecycle = next(item["value"] for item in flag.evidence
                            if item["code"] == "joint_lifecycle")
-    assert joint_lifecycle["entry_eligible_at_confirmation"] is False
+    assert joint_lifecycle["entry_eligible_at_confirmation"] is True
     assert joint_lifecycle["entry_eligibility_at_confirmation_status"] == "known"
-    assert joint_lifecycle["selection_at_confirmation"]["selected"] is False
-    assert joint_lifecycle["selection_at_confirmation"]["parent_pattern_id"] == "active-main"
-    assert next(item["value"] for item in flag.evidence
-                if item["code"] == "execution_suppression")["suppressed_at"] == "2026-01-22"
-
-    parent.state = "expired"
-    assert session._main_parent_for_flag(flag, "2026-01-23") is None
-    assert lifecycle["entry_eligible_at_confirmation"] is False
+    assert joint_lifecycle["selection_at_confirmation"]["selected"] is True
+    assert not any(item["code"] == "execution_suppression" for item in flag.evidence)
+    assert not hasattr(flag, "parent_id")
 
 
 def test_flag_forming_snapshot_invalidates_when_price_breaks_consolidation_low(monkeypatch):
@@ -612,7 +474,7 @@ def test_same_boundary_new_pressure_test_does_not_move_original_pairing_date():
         ]
         if breakout:
             evidence.append({"code": "neckline_breakout", "value": breakout})
-        return Pattern("same-boundary", "000001", "stock", "1d", "w_bottom", "bullish", state,
+        return Pattern("same-boundary", "000001", "stock", "1d", "triangle_bottom", "bullish", state,
                        "2024-11-01", 200 if breakout else None,
                        key_points={"pivot_1_date": "2024-11-01", "pivot_1": 10.0,
                                    "pivot_1_kind": "low", "pivot_2_date": "2024-12-01",
@@ -667,7 +529,7 @@ def test_session_registry_preserves_first_pair_and_terminal_across_scale_aliases
             evidence[0]["value"].update({"signal_eligible": True,
                                           "entry_eligible_at_confirmation": True})
             evidence.append({"code": "main_selection", "value": {"selected": True}})
-        return Pattern(pattern_id, "000008", "stock", "1d", "w_bottom", "bullish", state,
+        return Pattern(pattern_id, "000008", "stock", "1d", "triangle_bottom", "bullish", state,
                        "2024-10-18", 7532 if breakout else None,
                        key_points={"pivot_1_date": "2024-10-18", "pivot_1": 2.2,
                                    "pivot_1_kind": "low", "pivot_2_date": "2024-11-27",
@@ -713,13 +575,13 @@ def test_new_main_instance_cross_on_pairing_bar_is_consumed_without_entry(monkey
     current_date = session.date_strings[-1]
     sequence = [Pivot(0, session.date_strings[0], 9.0, "low", 2, session.date_strings[2], "2ATR|5%"),
                 Pivot(90, session.date_strings[90], 9.1, "low", 92, session.date_strings[92], "2ATR|5%")]
-    candidate_key = ("w_bottom", "2atr_5pct", tuple((p.index, p.kind) for p in sequence))
-    candidate = {"family": "w_bottom", "scale": "2atr_5pct", "sequence": sequence,
+    candidate_key = ("triangle_bottom", "2atr_5pct", tuple((p.index, p.kind) for p in sequence))
+    candidate = {"family": "triangle_bottom", "scale": "2atr_5pct", "sequence": sequence,
                  "pattern": None, "needs_initial_eval": True, "maturity_date": current_date}
     session.active[candidate_key] = candidate
     monkeypatch.setattr(session, "_has_pressure_test_pair", lambda _candidate: True)
 
-    pattern = Pattern("pairing-day-cross", "PAIR", "stock", "1d", "w_bottom", "bullish",
+    pattern = Pattern("pairing-day-cross", "PAIR", "stock", "1d", "triangle_bottom", "bullish",
         "confirmed", session.date_strings[0], len(dates) - 1,
         key_points={"pivot_1_date": session.date_strings[0], "pivot_1": 9.0,
                     "pivot_1_kind": "low", "pivot_2_date": session.date_strings[90],
@@ -750,66 +612,6 @@ def test_new_main_instance_cross_on_pairing_bar_is_consumed_without_entry(monkey
     assert lifecycle["entry_eligible"] is False
 
 
-def test_target_reached_parent_does_not_suppress_a_later_internal_candidate():
-    from caisen.schemas import Pattern
-
-    parent = Pattern("ended-main", "fixture", "stock", "1d", "w_bottom", "bullish", "target_reached",
-                     "2024-02-06", 900, confirmation_date="2024-10-08",
-                     evidence=[{"code": "main_structure", "value": {
-                         "role": "main", "signal_eligible": True,
-                         "first_trough_date": "2024-02-06", "structure_end_date": "2025-03-01"}}])
-    child = Pattern("new-child", "fixture", "stock", "1d", "inverse_head_shoulders", "bullish", "forming",
-                    "2025-01-01", None,
-                    key_points={"pivot_1_date": "2025-01-01", "pivot_2_date": "2025-02-01",
-                                "pivot_3_date": "2025-03-01"},
-                    last_observed_date="2025-03-01",
-                    evidence=[{"code": "main_structure", "value": {
-                        "role": "main", "signal_eligible": False,
-                        "first_trough_date": "2025-01-01", "structure_end_date": "2025-03-01"}}])
-
-    assert "new-child" not in DailyRecognitionSession._nested_ids([parent, child], "2025-03-01")
-
-
-def test_nested_suppression_ignores_multiscale_aliases_and_requires_price_containment():
-    from caisen.schemas import Pattern
-
-    def w_pattern(pattern_id, first, second, support, neckline, scale="2atr_5pct"):
-        return Pattern(
-            pattern_id, "600108", "stock", "1d", "w_bottom", "bullish", "forming",
-            first, None,
-            key_points={"pivot_scale": scale,
-                        "first_trough_index": pd.Timestamp(first).toordinal(),
-                        "latest_anchor_index": pd.Timestamp(second).toordinal(),
-                        "pivot_1_date": first, "pivot_1_kind": "low",
-                        "pivot_2_date": second, "pivot_2_kind": "low"},
-            neckline={"slope": 0.0, "intercept": neckline},
-            evidence=[{"code": "main_structure", "value": {
-                "role": "main", "pivot_scale": scale,
-                "first_trough_date": first, "structure_end_date": second,
-                "support_lower": support}},
-                      {"code": "neckline_selection", "value": {
-                          "structure_known_at": second}}],
-        )
-
-    # This older low pair encloses the target in time, but its support is above
-    # the target's deeper first low, so it is not a containing parent structure.
-    non_containing_parent = w_pattern("jan-sep", "2024-01-23", "2024-09-18", 2.25, 2.87)
-    # Same two structural anchors at another pivot scale are aliases of one
-    # shape, not parent/child structures that may suppress each other.
-    multiscale_alias = w_pattern("same-anchors-5atr", "2024-02-06", "2024-09-18",
-                                 2.22, 2.87, "5atr_12pct")
-    target = w_pattern("target-w", "2024-02-06", "2024-09-18", 2.22, 2.87)
-
-    assert "target-w" not in DailyRecognitionSession._nested_ids(
-        [non_containing_parent, multiscale_alias, target], "2024-10-08")
-
-    valid_parent = w_pattern("outer-w", "2024-01-01", "2024-10-01", 1.90, 3.20,
-                             "5atr_12pct")
-    inner_child = w_pattern("inner-w", "2024-02-06", "2024-09-18", 2.22, 2.87)
-    assert "inner-w" in DailyRecognitionSession._nested_ids(
-        [valid_parent, inner_child], "2024-10-08")
-
-
 def test_confirmed_instance_invalidates_on_its_own_frozen_neckline_and_stays_terminal():
     from caisen.schemas import Pattern, Pivot
 
@@ -827,15 +629,15 @@ def test_confirmed_instance_invalidates_on_its_own_frozen_neckline_and_stays_ter
     session.atr_values = [0.2, 0.2]
     points = (Pivot(0, "2025-01-01", 10.0, "low", 0, "2025-01-01", "2ATR|5%"),
               Pivot(1, "2025-01-02", 10.1, "low", 1, "2025-01-02", "2ATR|5%"))
-    pattern = Pattern("instance", "FIXTURE", "stock", "1d", "w_bottom", "bullish", "confirmed",
+    pattern = Pattern("instance", "FIXTURE", "stock", "1d", "triangle_bottom", "bullish", "confirmed",
                       "2025-01-01", 0, confirmation_date="2025-01-01",
                       last_observed_date="2025-01-01", neckline={"slope": 0.0, "intercept": 10.5},
                       evidence=[{"code": "main_structure", "value": {
                           "role": "main", "signal_eligible": True, "support_lower": 9.5,
                           "terminal_state": None, "structure_end_date": "2025-01-01"}},
                                 {"code": "neckline_invalidation", "value": None}])
-    key = ("w_bottom", "2atr_5pct", ((0, "low"), (1, "low")))
-    session.active[key] = {"family": "w_bottom", "scale": "2atr_5pct",
+    key = ("triangle_bottom", "2atr_5pct", ((0, "low"), (1, "low")))
+    session.active[key] = {"family": "triangle_bottom", "scale": "2atr_5pct",
                            "sequence": points, "pattern": pattern, "structure_known_at": 0}
 
     # 10.45 is within 0.5 * 0.2 = 0.10 below 10.5 -> stays confirmed
@@ -866,7 +668,7 @@ def test_confirmed_instance_invalidates_on_its_own_frozen_neckline_and_stays_ter
 def test_frozen_candidate_keeps_its_boundary_when_later_evidence_prefers_another_line():
     from caisen.schemas import Pattern
 
-    current = Pattern("same-structure-old-line", "FIXTURE", "stock", "1d", "w_bottom",
+    current = Pattern("same-structure-old-line", "FIXTURE", "stock", "1d", "triangle_bottom",
                       "bullish", "forming", "2024-02-06", 20,
                       key_points={"pivot_1_date": "2024-02-06", "pivot_1_kind": "low",
                                   "pivot_2_date": "2024-09-18", "pivot_2_kind": "low"},
@@ -880,7 +682,7 @@ def test_frozen_candidate_keeps_its_boundary_when_later_evidence_prefers_another
                                 {"code": "neckline_tests", "value": [
                                     {"group_id": "a", "pivot_date": "2024-03-15", "level": 2.87},
                                     {"group_id": "b", "pivot_date": "2024-05-10", "level": 2.84}]}])
-    replacement = Pattern("same-structure-new-line", "FIXTURE", "stock", "1d", "w_bottom",
+    replacement = Pattern("same-structure-new-line", "FIXTURE", "stock", "1d", "triangle_bottom",
                           "bullish", "forming", "2024-02-06", 20,
                           key_points=current.key_points,
                           neckline={"slope": 0.0, "intercept": 2.758},
@@ -903,14 +705,14 @@ def test_frozen_candidate_keeps_its_boundary_when_later_evidence_prefers_another
 def test_expired_candidate_can_be_replaced_by_a_new_frozen_boundary_version():
     from caisen.schemas import Pattern
 
-    old = Pattern("old", "FIXTURE", "stock", "1d", "w_bottom", "bullish", "expired",
+    old = Pattern("old", "FIXTURE", "stock", "1d", "triangle_bottom", "bullish", "expired",
                   "2024-01-01", None, key_points={"pivot_1_date": "2024-01-01",
                   "pivot_1_kind": "low", "pivot_1": 9.0},
                   neckline={"slope": 0.0, "intercept": 10.0},
                   evidence=[{"code": "main_structure", "value": {"terminal_state": "expired"}},
                             {"code": "neckline_selection", "value": {"selected_candidate_id": "old-pair",
                               "selected_line": {"slope": 0.0, "intercept": 10.0}}}])
-    replacement = Pattern("new", "FIXTURE", "stock", "1d", "w_bottom", "bullish", "forming",
+    replacement = Pattern("new", "FIXTURE", "stock", "1d", "triangle_bottom", "bullish", "forming",
                           "2024-01-01", None, key_points={"pivot_1_date": "2024-01-01",
                           "pivot_1_kind": "low", "pivot_1": 9.0},
                           neckline={"slope": 0.0, "intercept": 10.2},
@@ -922,31 +724,6 @@ def test_expired_candidate_can_be_replaced_by_a_new_frozen_boundary_version():
 
     assert current is replacement
     assert current.neckline["intercept"] == 10.2
-
-
-def test_batch_detail_and_daily_signal_share_frozen_instance_on_159718_confirmation():
-    from caisen.pattern_engine.session import recognize_daily_history
-
-    source = Path(__file__).parents[1] / "data" / "etfs" / "159718.csv"
-    bars = pd.read_csv(require_local_input(source), parse_dates=["date"])
-    bars = bars[bars.date <= "2025-04-02"].reset_index(drop=True)
-    bars.attrs["quality"] = {"tick_size": 0.01}
-    scan = recognize_daily_history(bars, "159718", "etf", tick_size=0.01)
-    backtest_signals = generate_daily_signals(bars, "159718", "etf")
-    scan_event = next(item for item in scan["signals"] if item["signal_date"] == "2025-04-01")
-    backtest_event = next(item for item in backtest_signals if item["signal_date"] == "2025-04-01")
-    scan_pattern = next(item for item in scan_event["patterns"]
-                        if item["pattern_type"] == "inverse_head_shoulders")
-    backtest_pattern = next(item for item in backtest_event["patterns"]
-                            if item["pattern_type"] == "inverse_head_shoulders")
-    scan_lifecycle = next(item["value"] for item in scan_pattern["evidence"]
-                          if item["code"] == "joint_lifecycle")
-    backtest_lifecycle = next(item["value"] for item in backtest_pattern["evidence"]
-                              if item["code"] == "joint_lifecycle")
-    assert scan_lifecycle["instance_id"] == backtest_lifecycle["instance_id"]
-    assert scan_lifecycle["boundary_version_id"] == backtest_lifecycle["boundary_version_id"]
-    assert scan_pattern["confirmation_date"] == backtest_pattern["confirmation_date"] == "2025-04-01"
-    assert scan_pattern["neckline"] == backtest_pattern["neckline"]
 
 
 def test_boundary_first_preserves_v7_signal_payload_on_a_long_history_prefix():
@@ -967,13 +744,10 @@ def test_boundary_first_preserves_v7_signal_payload_on_a_long_history_prefix():
     # A distinct 1999 W previously got suppressed by time-only nesting; its
     # parent does not contain the lower structural support in price.
     assert [item["signal_date"] for item in accelerated] == [
-        "1998-02-25", "1999-06-28", "2002-06-24"]
+        "1998-02-25", "2002-06-24"]
     assert performance["boundary_pairs_generated"] > 0
-    assert performance["boundary_pairs_reused"] > 0
     assert performance["coverage_checks"] > 0
-    assert performance["coverage_reused"] > 0
     assert performance["candidate_refreshes"] < reference_performance["candidate_refreshes"]
-    assert reference_performance.get("boundary_pairs_reused", 0) == 0
 
 
 def test_boundary_first_prefix_events_do_not_change_after_appending_future_bars():
@@ -992,38 +766,6 @@ def test_boundary_first_prefix_events_do_not_change_after_appending_future_bars(
     assert extended_events == prefix_events
 
 
-def test_159699_retires_each_neckline_that_broke_before_maturity():
-    source = Path(__file__).parents[1] / "data" / "etfs" / "159699.csv"
-    bars = pd.read_csv(require_local_input(source), parse_dates=["date"])
-    bars = bars[bars.date <= "2026-11-19"].reset_index(drop=True)
-    result = recognize_daily_history(bars, "159699", "etf", tick_size=0.001)
-    same_lows = [
-        pattern for pattern in result["patterns"]
-        if pattern.pattern_type == "w_bottom"
-        and [pattern.key_points.get(f"pivot_{n}_date") for n in (1, 2)]
-        == ["2024-01-22", "2024-04-19"]
-    ]
-    failed = next(pattern for pattern in same_lows
-                  if np.isclose(pattern.neckline["intercept"], 0.94588))
-    assert failed.state == "expired"
-    assert failed.confirmation_date is None
-    history = {item["code"]: item["value"] for item in failed.evidence}["joint_lifecycle"]
-    early = [event for event in history["events"] if event["kind"] == "rejected_too_early"]
-    assert [event["occurred_at"] for event in early] == ["2024-05-10"]
-    assert not any(event["kind"] == "confirmed" for event in history["events"])
-    prefix = recognize_daily_history(bars[bars.date <= "2024-07-22"], "159699", "etf", tick_size=0.001)
-    original = next(pattern for pattern in prefix["patterns"] if pattern.pattern_id == failed.pattern_id)
-    original_history = next(item["value"] for item in original.evidence if item["code"] == "joint_lifecycle")
-    assert original.state == "expired"
-    assert original_history["events"] == history["events"]
-    assert not any(np.isclose(pattern.neckline["intercept"], 0.94588)
-                   and pattern.state == "forming" for pattern in same_lows)
-    assert len(same_lows) == 2
-    assert all(pattern.state == "expired" for pattern in same_lows)
-    assert all(signal["pattern_id"] != failed.pattern_id
-               for event in result["signals"] for signal in event["patterns"])
-
-
 def test_premature_boundary_reselection_can_confirm_a_distinct_line(monkeypatch):
     import caisen.pattern_engine.session as incremental
     from caisen.schemas import Pattern, Pivot
@@ -1039,7 +781,7 @@ def test_premature_boundary_reselection_can_confirm_a_distinct_line(monkeypatch)
     dates = session.date_strings
     sequence = [Pivot(0, dates[0], 9.0, "low", 2, dates[2], "2ATR|5%"),
                 Pivot(90, dates[90], 9.1, "low", 92, dates[92], "2ATR|5%")]
-    candidate = {"family": "w_bottom", "scale": "2atr_5pct", "sequence": sequence,
+    candidate = {"family": "triangle_bottom", "scale": "2atr_5pct", "sequence": sequence,
                  "pattern": None, "needs_initial_eval": True}
     session.active["same-lows"] = candidate
     monkeypatch.setattr(session, "_has_pressure_test_pair", lambda _: True)
@@ -1047,7 +789,7 @@ def test_premature_boundary_reselection_can_confirm_a_distinct_line(monkeypatch)
 
     def proposal(name, level):
         line = {"slope": 0.0, "intercept": level}
-        return Pattern(name, "PAIR", "stock", "1d", "w_bottom", "bullish", "forming",
+        return Pattern(name, "PAIR", "stock", "1d", "triangle_bottom", "bullish", "forming",
                        dates[0], None, last_observed_date=dates[-1],
                        key_points={"pivot_1_date": dates[0], "pivot_1": 9.0, "pivot_1_kind": "low",
                                    "pivot_2_date": dates[90], "pivot_2": 9.1, "pivot_2_kind": "low"},

@@ -307,7 +307,7 @@ def test_support_spring_named_experiment_enforces_low_position_and_180d_recency(
     assert _spring_signals(stale_bars, cfg) == []
 
 
-def test_support_spring_not_nested_suppressed_and_same_day_priority():
+def test_support_spring_keeps_same_day_priority_alongside_main_structures():
     from caisen.pattern_engine.session import DailyRecognitionSession
     from caisen.schemas import Pattern
 
@@ -353,10 +353,6 @@ def test_support_spring_not_nested_suppressed_and_same_day_priority():
     tri_p = _pat("triangle_bottom", "t1", "2atr_5pct")
     spring_p = _pat("support_spring", "s1", "support_spring_2ATR")
     flag_p = _pat("bull_flag", "f1", "flag")
-
-    # Never nested-suppressed by pure_neckline_bottom or triangle_bottom
-    nested = session._nested_ids([pure_p, tri_p, spring_p, flag_p], "2025-03-05")
-    assert "s1" not in nested
 
     # Strict same-day rank: pure_neckline_bottom > triangle_bottom > support_spring > bull_flag
     ranked = sorted([flag_p, spring_p, tri_p, pure_p], key=session._main_rank, reverse=True)

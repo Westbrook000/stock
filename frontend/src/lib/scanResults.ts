@@ -26,10 +26,8 @@ export interface ScanPatternLike {
   state?: string | null;
   formed_at?: string | null;
   confirmation_date?: string | null;
-  parent_id?: string | null;
   is_main_structure?: boolean | null;
   selected_main?: boolean | null;
-  execution_suppressed?: boolean | null;
   decision_pattern?: boolean | null;
   breakout_attempt?: BreakoutAttemptLike | null;
 }
@@ -117,10 +115,7 @@ export function historyPatterns<T extends ScanPatternLike>(
             const triggered = matches.find(
               (item) => item.pattern_id && relevant.includes(item.pattern_id),
             );
-            const primary = matches.filter(
-              (item) => !item.parent_id && !item.execution_suppressed,
-            );
-            const sorted = [...primary].sort((a, b) =>
+            const sorted = [...matches].sort((a, b) =>
               (b.confirmation_date || b.formed_at || '').localeCompare(
                 a.confirmation_date || a.formed_at || '',
               ),
@@ -149,9 +144,8 @@ export function historyPatterns<T extends ScanPatternLike>(
     const triggered = matches.find(
       (item) => item.pattern_id && relevant.includes(item.pattern_id),
     );
-    const primary = matches.filter((item) => !item.parent_id && !item.execution_suppressed);
-    const main = primary.filter((item) => item.selected_main || item.is_main_structure);
-    const pool = main.length ? main : primary;
+    const main = matches.filter((item) => item.selected_main || item.is_main_structure);
+    const pool = main.length ? main : matches;
     const latest = pool.reduce<T | null>((best, item) => {
       if (!best) return item;
       const itemDate = item.confirmation_date || item.formed_at || '';

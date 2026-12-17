@@ -50,7 +50,7 @@ describe('fixedBacktestReport', () => {
       },
       groups: [
         { dimension: 'kind', value: 'stock', trade_count: 1, win_rate: 1, net_pnl: 10, profit_factor: 1.2 },
-        { dimension: 'shape', value: 'w_bottom', trade_count: 1, win_rate: 1, net_pnl: 10, profit_factor: 1.2 },
+        { dimension: 'shape', value: 'pure_neckline_bottom', trade_count: 1, win_rate: 1, net_pnl: 10, profit_factor: 1.2 },
       ],
       patterns: [],
       results: [],
@@ -59,7 +59,7 @@ describe('fixedBacktestReport', () => {
           code: 'AAA',
           kind: 'etf',
           timeframe: '1d',
-          pattern_types: ['w_bottom'],
+          pattern_types: ['pure_neckline_bottom'],
           signal_date: '2024-01-01',
           entry_date: '2024-01-02',
           entry_price: 10,
@@ -75,9 +75,9 @@ describe('fixedBacktestReport', () => {
     expect(html).toMatch(/股票/);
     expect(html).toMatch(/ETF/);
     expect(html).toMatch(/日线/);
-    expect(html).toMatch(/W底/);
+    expect(html).toMatch(/纯颈线大底/);
     expect(html).toMatch(/止损/);
-    expect(html).not.toMatch(/stock|w_bottom|stop_loss|\b1d\b/);
+    expect(html).not.toMatch(/stock|pure_neckline_bottom|stop_loss|\b1d\b/);
   });
 
   it('explains measured target entry refusals and overshoot exits', () => {

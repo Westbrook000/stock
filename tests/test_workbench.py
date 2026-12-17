@@ -181,9 +181,7 @@ def test_pattern_card_shows_formation_span_and_first_confirmation():
     from pathlib import Path
     detail = (Path(__file__).parents[1] / "frontend" / "src" / "pages" / "DetailPage.tsx").read_text(encoding="utf-8")
 
-    assert "formatFormationSpan" in detail
-    assert "formatFirstConfirmation" in detail
-    assert "formatPatternTerminal" in detail
+    assert "formatPatternStatusLine" in detail
     assert "结构点确认" not in detail
 
 

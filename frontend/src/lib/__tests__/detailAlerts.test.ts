@@ -90,6 +90,40 @@ describe('detail alert tiers', () => {
     expect(JSON.stringify(alerts)).not.toMatch(/conflict|observed-Friday|显示 \d+ \/ \d+/);
   });
 
+  it('reads timeframe quality status from decision data when top-level quality has no status', () => {
+    const alerts = buildDetailAlerts({
+      isError: false,
+      data: {
+        timeframe: '1d',
+        data_quality: {},
+        decision: { data_quality: { '1d': 'unavailable', '1w': 'usable' } },
+      },
+    });
+    expect(alerts).toEqual([{ severity: 'red', message: '当前行情数据不可用' }]);
+  });
+
+  it('does not show transition progress for terminal historical patterns', () => {
+    const alerts = buildDetailAlerts({
+      isError: false,
+      data: {
+        timeframe: '1d',
+        data_quality: { quality_status: 'usable' },
+        decision: { data_warnings: [] },
+      },
+      selectedPattern: {
+        pattern_type: 'support_spring',
+        state: 'invalidated',
+        evidence: [
+          {
+            code: 'spring_breakdown',
+            value: { in_breakdown: true, reclaim_required_close: 7.42 },
+          },
+        ],
+      },
+    });
+    expect(alerts).toEqual([]);
+  });
+
   it('renders no alerts when nothing is wrong or transitional', () => {
     expect(
       buildDetailAlerts({

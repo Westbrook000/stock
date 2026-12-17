@@ -1,5 +1,6 @@
 import { dataWarningLabel, formatNumber } from './patternCatalog';
 import type { PatternLike } from './patternChart';
+import { isTerminalPattern } from './scanFilters';
 
 export type DetailAlertSeverity = 'red' | 'amber' | 'blue';
 
@@ -80,7 +81,7 @@ function collectDataWarnings(data: NonNullable<DetailAlertInput['data']>): strin
 }
 
 function selectedPatternProgress(pattern?: PatternLike | null): string[] {
-  if (!pattern) return [];
+  if (!pattern || isTerminalPattern(pattern)) return [];
   if (pattern.pattern_type === 'bull_flag') {
     const breakout = evidenceRecord(pattern, 'flag_breakout');
     if (!breakout) return [];
@@ -141,8 +142,19 @@ export function buildDetailAlerts(input: DetailAlertInput): DetailAlert[] {
   }
   const data = input.data;
   const quality = asRecord(data?.data_quality);
+  const timeframe = data?.timeframe === '1w' ? '1w' : '1d';
+  const decisionQuality = asRecord(data?.decision?.data_quality);
+  const decisionQualityValue = decisionQuality?.[timeframe];
+  const decisionQualityStatus =
+    typeof decisionQualityValue === 'string'
+      ? decisionQualityValue
+      : typeof asRecord(decisionQualityValue)?.quality_status === 'string'
+        ? (asRecord(decisionQualityValue)!.quality_status as string)
+        : undefined;
   const qualityStatus =
-    typeof quality?.quality_status === 'string' ? quality.quality_status : undefined;
+    typeof quality?.quality_status === 'string'
+      ? quality.quality_status
+      : decisionQualityStatus;
   if (qualityStatus === 'insufficient') {
     push('red', '当前行情数据不足，暂不用于正式判断');
   } else if (qualityStatus === 'unavailable') {

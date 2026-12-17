@@ -884,7 +884,7 @@ function DecisionCard({ decision }: { decision: AnalysisResponse['decision'] }) 
       </div>
       <div>
         日线/周线确认数：{String((decision.rank as { confirmed_timeframes?: number } | undefined)?.confirmed_timeframes ?? 0)}{' '}
-        · 排序依据：
+        · 方向冲突：{decision.timeframe_conflict ? '是' : '否'} · 排序依据：
         {plan
           ? `${target}，${plan.reward_risk == null ? '—' : `${formatNumber(plan.reward_risk)}R`}，风险 ${formatNumber((plan.planned_risk_pct || 0) * 100)}%`
           : '没有通过确认的计划'}

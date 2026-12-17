@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildDetailChartOption,
+  formatChartPatternSummary,
   patternGeometry,
   visibleBoundaryPoints,
   type ChartBar,
@@ -804,6 +805,23 @@ describe('detailChart option builder', () => {
     });
     const series = res.option.series as Array<Record<string, unknown>>;
     expect(series[0].markLine).toBeUndefined();
+  });
+
+  it('uses an explicit lifecycle override ahead of embedded lifecycle evidence', () => {
+    const summary = formatChartPatternSummary(
+      {
+        ...selected,
+        evidence: [
+          {
+            code: 'joint_lifecycle',
+            value: { canonical_confirmation_date: '2026-01-04' },
+          },
+        ],
+      },
+      { canonical_confirmation_date: '2026-01-09' },
+    );
+    expect(summary).toContain('首次确认 2026-01-09');
+    expect(summary).not.toContain('首次确认 2026-01-04');
   });
 
   it('no selected shape means no unlabeled overlapping overlays', () => {

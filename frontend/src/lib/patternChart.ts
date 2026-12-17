@@ -906,16 +906,15 @@ export function formatChartPatternSummary(
   lifecycleOverride?: JointLifecycleValue | null,
 ): string {
   if (!selectedPattern) return '当前图示：仅显示行情';
-  const pattern =
-    lifecycleOverride && !selectedPattern.evidence?.some((item) => item.code === 'joint_lifecycle')
-      ? {
-          ...selectedPattern,
-          evidence: [
-            ...(selectedPattern.evidence ?? []),
-            { code: 'joint_lifecycle', value: lifecycleOverride },
-          ],
-        }
-      : selectedPattern;
+  const pattern = lifecycleOverride
+    ? {
+        ...selectedPattern,
+        evidence: [
+          ...(selectedPattern.evidence ?? []).filter((item) => item.code !== 'joint_lifecycle'),
+          { code: 'joint_lifecycle', value: lifecycleOverride },
+        ],
+      }
+    : selectedPattern;
   return [`当前图示：${stateLabel(pattern)}`, formatPatternStatusLine(pattern, ' ｜ ')]
     .filter(Boolean)
     .join(' ｜ ');

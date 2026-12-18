@@ -68,6 +68,10 @@ _Avoid_: lower neckline, bottom neckline, box bottom
 The calendar-day span from a **Support Floor**'s first **Independent Touch** (earliest **Support Touch**) to the first bar that closes below the **Support Floor** to initiate a breakdown.
 _Avoid_: touch span, platform age, formation length
 
+**Formation Span**:
+The canonical interval from a pattern's first structural point through the date its boundary is frozen: `[pole.lo0_date, channel.frozen_date]` for **下飘旗形 (Bull Flag)**, `[first_trough_date, neckline_frozen_date]` for **Main Structure** (`pure_neckline_bottom` / `triangle_bottom`), and `[first_support_touch_date, breakdown_start_date]` for **Support Spring** (aligned with **Base Duration**). Its bar count spans the inclusive bars between both endpoints.
+_Avoid_: zoom range, display window, confirmation-to-target span
+
 **Support Spring**:
 An independent low-position bullish reversal structure in which price closes below an established **Support Floor** within a bounded **Base Duration** (`30–365` calendar days daily, `60–730` calendar days weekly) and bounded breakdown depth (`max(min_breakdown_depth * floor, 0.5 ATR14, 2 ticks)` to `12%`), then closes back above the **Support Floor** by `max(2 ticks, 0.75 * previous ATR14)` within the reclaim window (25 daily sessions or 5 weekly bars).
 _Avoid_: w_bottom_spring, box spring, false breakdown buy

@@ -284,6 +284,12 @@ export interface components {
             state: string;
             /** Formed At */
             formed_at: string;
+            /** Formation Start */
+            formation_start?: string | null;
+            /** Formation End */
+            formation_end?: string | null;
+            /** Formation Bars */
+            formation_bars?: number | null;
             /** Confirmed At */
             confirmed_at?: unknown;
             /**

@@ -1,6 +1,7 @@
 import type { EChartsOption } from 'echarts';
+import { viewportForWindow, viewportToDataZoom } from './chartViewport';
 import { formatNumber, stateLabel } from './patternCatalog';
-import { isTerminalPattern } from './scanFilters';
+import { formatPatternStatusLine } from './patternFormation';
 
 export interface ChartBar {
   date: string;
@@ -79,6 +80,9 @@ export interface PatternLike {
   direction?: string;
   state?: string;
   formed_at?: string;
+  formation_start?: string | null;
+  formation_end?: string | null;
+  formation_bars?: number | null;
   confirmation_date?: string | null;
   chart_offset?: number;
   invalidation?: number | null;
@@ -902,60 +906,16 @@ export function formatChartPatternSummary(
   lifecycleOverride?: JointLifecycleValue | null,
 ): string {
   if (!selectedPattern) return '当前图示：仅显示行情';
-  const evidence = selectedPattern.evidence ?? [];
-  const selection = asRecord(evidence.find((item) => item.code === 'neckline_selection')?.value);
-  const lifecycle =
-    lifecycleOverride ??
-    (asRecord(evidence.find((item) => item.code === 'joint_lifecycle')?.value) as
-      | JointLifecycleValue
-      | undefined);
-  const frozen =
-    lifecycle?.line_known_at ||
-    (selection?.line_frozen_at as string | undefined) ||
-    (selection?.freeze_date as string | undefined);
-  const events = (lifecycle?.events ?? []).filter(
-    (event) =>
-      Boolean(lifecycle?.instance_id) &&
-      Boolean(lifecycle?.boundary_version_id) &&
-      event.instance_id === lifecycle?.instance_id &&
-      event.boundary_version_id === lifecycle?.boundary_version_id,
-  );
-  const eventDate = (...kinds: string[]): string | undefined => {
-    const event = events.find((item) => kinds.includes(item.kind ?? ''));
-    return event?.occurred_at || event?.date;
-  };
-  const confirmed =
-    lifecycle?.canonical_confirmation_date ||
-    lifecycle?.confirmed_at ||
-    eventDate('confirmed') ||
-    selectedPattern.confirmation_date;
-  const terminalEvidence = evidence.find(
-    (item) =>
-      [
-        'structure_invalidation',
-        'neckline_invalidation',
-        'neckline_projection_invalidation',
-        'target_reached',
-        'followthrough_confirmed',
-      ].includes(item.code ?? '') && asRecord(item.value)?.date,
-  );
-  const ended =
-    lifecycle?.invalidated_at ||
-    lifecycle?.expired_at ||
-    lifecycle?.target_reached_at ||
-    eventDate('invalidated', 'expired', 'target_reached') ||
-    (selectedPattern.state === 'expired' ? eventDate('rejected_too_early') : undefined) ||
-    (isTerminalPattern(selectedPattern)
-      ? (asRecord(terminalEvidence?.value)?.date as string | undefined)
-      : undefined);
-
-  return [
-    `当前图示：${stateLabel(selectedPattern)}`,
-    `形成 ${selectedPattern.formed_at || '未记录'}`,
-    frozen ? `边界冻结 ${frozen}` : '',
-    `首次确认 ${confirmed || '尚未确认'}`,
-    ended ? `结束 ${ended}` : '',
-  ]
+  const pattern = lifecycleOverride
+    ? {
+        ...selectedPattern,
+        evidence: [
+          ...(selectedPattern.evidence ?? []).filter((item) => item.code !== 'joint_lifecycle'),
+          { code: 'joint_lifecycle', value: lifecycleOverride },
+        ],
+      }
+    : selectedPattern;
+  return [`当前图示：${stateLabel(pattern)}`, formatPatternStatusLine(pattern, ' ｜ ')]
     .filter(Boolean)
     .join(' ｜ ');
 }
@@ -976,19 +936,17 @@ export function buildDetailChartOption({
   geometryOverride,
 }: DetailChartBuildParams): {
   option: EChartsOption;
-  bars: ChartBar[];
   allBars: ChartBar[];
   first: number;
+  last: number;
   patternSummary: string;
 } {
   const allBars = data._bars ?? [];
-  const clampedCount = Math.max(1, Math.min(allBars.length, visibleCount));
-  const first =
-    chartCenter === null
-      ? Math.max(0, allBars.length - clampedCount)
-      : Math.max(0, Math.min(allBars.length - clampedCount, Math.floor(chartCenter - clampedCount / 2)));
-  const bars = allBars.slice(first, first + clampedCount);
-  const dates = bars.map((item) => item.date);
+  const viewport = viewportForWindow(allBars.length, visibleCount, chartCenter);
+  const first = viewport.start;
+  const last = viewport.end;
+  const zoomRange = viewportToDataZoom(viewport, allBars.length);
+  const dates = allBars.map((item) => item.date);
   const levels: Array<{ name: string; yAxis: number; label: unknown; lineStyle: unknown }> = [];
 
   const series: NonNullable<EChartsOption['series']> = [
@@ -997,7 +955,7 @@ export function buildDetailChartOption({
       name: 'K线',
       xAxisIndex: 0,
       yAxisIndex: 0,
-      data: bars.map((item) => [
+      data: allBars.map((item) => [
         item.open ?? item.close,
         item.close,
         item.low ?? item.close,
@@ -1009,10 +967,8 @@ export function buildDetailChartOption({
   let geometry: PatternGeometryResult | undefined;
   if (selectedPattern) {
     geometry = geometryOverride ?? patternGeometry(data, selectedPattern);
-    const visible = (p: ChartPoint) => p.index >= first && p.index < first + bars.length;
-
-    const anchorData = geometry.anchors.filter(visible).map((p, index) => ({
-      value: [p.index - first, p.price],
+    const anchorData = geometry.anchors.map((p, index) => ({
+      value: [p.index, p.price],
       name: `${p.name} · ${allBars[p.index]?.date ?? ''} · ${formatNumber(p.price)}`,
       label: { position: (index % 2 ? 'top' : 'bottom') as 'top' | 'bottom' },
     }));
@@ -1044,8 +1000,7 @@ export function buildDetailChartOption({
 
     for (const boundary of geometry.boundaries) {
       if (/^(备选压力线|失效压力段|主结构支撑)/.test(boundary.name)) continue;
-      const points = visibleBoundaryPoints(boundary.points, first, first + bars.length - 1);
-      if (!points.length) continue;
+      if (!boundary.points.length) continue;
       const label =
         boundary.name === '已验证压力区间'
           ? '颈线 · 压力区间'
@@ -1055,7 +1010,7 @@ export function buildDetailChartOption({
       series.push({
         type: 'line',
         name: label,
-        data: points.map((p) => [p.index - first, p.price]),
+        data: boundary.points.map((p) => [p.index, p.price]),
         showSymbol: false,
         lineStyle: {
           type: boundary.type || 'solid',
@@ -1067,14 +1022,14 @@ export function buildDetailChartOption({
     }
 
     const markers = geometry.markers.filter(
-      (p) => visible(p) && !/^(颈线测试|更早压力|弱穿越|过早突破)/.test(p.name),
+      (p) => !/^(颈线测试|更早压力|弱穿越|过早突破)/.test(p.name),
     );
     if (markers.length) {
       series.push({
         type: 'scatter',
         name: '形态事件',
         data: markers.map((p, index) => ({
-          value: [p.index - first, p.price],
+          value: [p.index, p.price],
           name: p.name.includes(allBars[p.index]?.date ?? '')
             ? p.name
             : `${p.name} · ${allBars[p.index]?.date ?? ''}`,
@@ -1118,7 +1073,7 @@ export function buildDetailChartOption({
     name: '成交量',
     xAxisIndex: 1,
     yAxisIndex: 1,
-    data: bars.map((item) => item.volume ?? 0),
+    data: allBars.map((item) => item.volume ?? 0),
     itemStyle: { color: '#91a8b8' },
   });
 
@@ -1168,9 +1123,9 @@ export function buildDetailChartOption({
       {
         type: 'inside',
         xAxisIndex: [0, 1],
-        start: 0,
-        end: 100,
-        zoomOnMouseWheel: true,
+        start: zoomRange.start,
+        end: zoomRange.end,
+        zoomOnMouseWheel: false,
         moveOnMouseMove: true,
         moveOnMouseWheel: false,
         preventDefaultMouseMove: true,
@@ -1178,8 +1133,8 @@ export function buildDetailChartOption({
       {
         type: 'slider',
         xAxisIndex: [0, 1],
-        start: 0,
-        end: 100,
+        start: zoomRange.start,
+        end: zoomRange.end,
         bottom: 2,
         height: 17,
         show: true,
@@ -1195,9 +1150,9 @@ export function buildDetailChartOption({
 
   return {
     option,
-    bars,
     allBars,
     first,
+    last,
     patternSummary: formatChartPatternSummary(selectedPattern, geometry?.lifecycle),
   };
 }

@@ -167,20 +167,22 @@ def test_workbench_html_contains_one_click_scan_and_detail_navigation():
     assert "getAnalysis" in (root / "pages" / "DetailPage.tsx").read_text(encoding="utf-8")
 
 
-def test_pattern_card_distinguishes_engine_and_source_rule_versions():
+def test_pattern_card_removes_engine_metadata_and_raw_debug_evidence():
     from pathlib import Path
     detail = (Path(__file__).parents[1] / "frontend" / "src" / "pages" / "DetailPage.tsx").read_text(encoding="utf-8")
 
-    assert "引擎 {pattern.rule_version || '—'}" in detail
-    assert "规则集 {pattern.source_rule_version || '—'}" in detail
+    assert "引擎 {pattern.rule_version" not in detail
+    assert "规则集 {pattern.source_rule_version" not in detail
+    assert "JSON.stringify" not in detail
+    assert "buildPatternEvidenceSections" in detail
 
 
-def test_pattern_card_distinguishes_pivot_confirmation_from_price_breakout():
+def test_pattern_card_shows_formation_span_and_first_confirmation():
     from pathlib import Path
     detail = (Path(__file__).parents[1] / "frontend" / "src" / "pages" / "DetailPage.tsx").read_text(encoding="utf-8")
 
-    assert "const confirmationLabel = pattern.confirmation_date ? '价格确认' : '结构点确认'" in detail
-    assert "{confirmationLabel} {confirmed}" in detail
+    assert "formatPatternStatusLine" in detail
+    assert "结构点确认" not in detail
 
 
 def test_detail_chart_returns_full_history_and_preview_weekly_bars(monkeypatch):
@@ -254,7 +256,9 @@ def test_detail_chart_exposes_range_controls_and_both_zoom_modes():
     assert "type: 'slider'" in chart
     assert "resize" in detail
     assert "buildDetailChartOption" in detail
-    assert "显示 ${chartModel.bars.length.toLocaleString()} / ${chartModel.allBars.length.toLocaleString()}" in detail
+    assert "显示 ${chartModel.bars.length.toLocaleString()} / ${chartModel.allBars.length.toLocaleString()}" not in detail
+    assert "zoomOnMouseWheel: false" in chart
+    assert "addEventListener('wheel'" in detail
     assert "{ left: 120, right: 130, top: 66, height: '55%' }" in chart
 
 
@@ -463,8 +467,8 @@ def test_main_bottom_detail_flattens_active_patterns_without_suppression_groupin
     assert "该结构已包含在上层主形态中" not in detail
     assert "mainParents" not in detail
     assert "mainChildren" not in detail
-    assert "量能仅作辅助" in detail
-    assert "不作买入门槛" in detail
+    assert "量能仅作辅助" not in detail
+    assert "不作买入门槛" not in detail
     assert "neckline_tests" in chart
     assert "neckline_breakout" in chart
 

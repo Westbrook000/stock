@@ -45,6 +45,90 @@ build_trade_plan = cast(Any, _raw_build_trade_plan)
 migration_status = cast(Any, _raw_migration_status)
 
 
+def _record(value: Any) -> Dict[str, Any]:
+    return cast(Dict[str, Any], value) if isinstance(value, dict) else {}
+
+
+def _evidence_record(evidence: List[Any], code: str) -> Dict[str, Any]:
+    for item in evidence:
+        record = _record(item)
+        if record.get("code") == code:
+            return _record(record.get("value"))
+    return {}
+
+
+def _date_text(value: Any) -> Optional[str]:
+    return value if isinstance(value, str) and value else None
+
+
+def _formation_span_fields(
+    payload: Dict[str, Any], bar_dates: List[str]
+) -> Dict[str, Any]:
+    """Resolve canonical Formation Span dates and inclusive bar count."""
+    pattern_type = str(payload.get("pattern_type") or "")
+    evidence = cast(List[Any], payload.get("evidence") or [])
+    key_points = _record(payload.get("key_points"))
+    start: Optional[str] = None
+    end: Optional[str] = None
+
+    if pattern_type == "bull_flag":
+        geometry = _evidence_record(evidence, "flag_geometry")
+        lifecycle = _evidence_record(evidence, "flag_lifecycle")
+        start = _date_text(geometry.get("pole_lo0_date")) or _date_text(payload.get("formed_at"))
+        end = (
+            _date_text(geometry.get("known_at"))
+            or _date_text(lifecycle.get("known_at"))
+            or _date_text(key_points.get("latest_anchor_date"))
+        )
+    elif pattern_type == "support_spring":
+        floor = _evidence_record(evidence, "support_floor")
+        touches = floor.get("touches")
+        first_touch: Dict[str, Any] = {}
+        if isinstance(touches, list):
+            for item in cast(List[Any], touches):
+                if isinstance(item, dict):
+                    first_touch = cast(Dict[str, Any], item)
+                    break
+        start = (
+            _date_text(first_touch.get("date"))
+            or _date_text(key_points.get("first_trough_date"))
+            or _date_text(payload.get("formed_at"))
+        )
+        spring = _evidence_record(evidence, "spring_reclaim") or _evidence_record(
+            evidence, "spring_breakdown"
+        )
+        end = _date_text(spring.get("breakdown_start_date"))
+    elif pattern_type in ("pure_neckline_bottom", "triangle_bottom"):
+        main = _evidence_record(evidence, "main_structure")
+        selection = _evidence_record(evidence, "neckline_selection")
+        coverage = _record(selection.get("coverage"))
+        start = (
+            _date_text(main.get("first_trough_date"))
+            or _date_text(selection.get("effective_start_date"))
+            or _date_text(key_points.get("first_trough_date"))
+            or _date_text(payload.get("formed_at"))
+        )
+        end = (
+            _date_text(main.get("frozen_at"))
+            or _date_text(selection.get("line_frozen_at"))
+            or _date_text(selection.get("freeze_date"))
+            or _date_text(coverage.get("end_date"))
+        )
+
+    positions = {date_text: index for index, date_text in enumerate(bar_dates)}
+    formation_bars: Optional[int] = None
+    if start is not None and end is not None:
+        start_index = positions.get(start)
+        end_index = positions.get(end)
+        if start_index is not None and end_index is not None and end_index >= start_index:
+            formation_bars = end_index - start_index + 1
+    return {
+        "formation_start": start,
+        "formation_end": end,
+        "formation_bars": formation_bars,
+    }
+
+
 def analyze_instrument_service(
     code: str,
     kind: str = "stock",
@@ -129,11 +213,16 @@ def analyze_instrument_service(
     }
     patterns = patterns_by_tf[timeframe]
     bars = bars_by_tf[timeframe]
+    bar_dates_by_tf: Dict[str, List[str]] = {
+        tf: [str(pd.Timestamp(value).date()) for value in frame["date"]]
+        for tf, frame in bars_by_tf.items()
+    }
     results: List[Dict[str, Any]] = []
     for pattern in patterns:
         payload = cast(Dict[str, Any], pattern.to_dict())
         payload["chart_offset"] = chart_offsets.get(pattern.pattern_id, 0)
         payload["display_label"] = pattern_display_label(pattern)
+        payload.update(_formation_span_fields(payload, bar_dates_by_tf.get(timeframe, [])))
         if (
             pattern.pattern_type in BUY_CANDIDATE_PATTERN_TYPES
             and pattern.direction == "bullish"
@@ -195,15 +284,17 @@ def analyze_instrument_service(
         },
         watch_patterns_by_timeframe=patterns_by_tf,
     )
-    decision["patterns"] = [
-        {
-            **cast(Dict[str, Any], pattern.to_dict()),
-            "display_label": pattern_display_label(pattern),
-            "chart_offset": chart_offsets.get(pattern.pattern_id, 0),
-        }
-        for tf in ("1d", "1w")
-        for pattern in patterns_by_tf.get(tf, [])
-    ]
+    decision_patterns: List[Dict[str, Any]] = []
+    for tf in ("1d", "1w"):
+        for pattern in patterns_by_tf.get(tf, []):
+            item = {
+                **cast(Dict[str, Any], pattern.to_dict()),
+                "display_label": pattern_display_label(pattern),
+                "chart_offset": chart_offsets.get(pattern.pattern_id, 0),
+            }
+            item.update(_formation_span_fields(item, bar_dates_by_tf.get(tf, [])))
+            decision_patterns.append(item)
+    decision["patterns"] = decision_patterns
     return {
         "code": code,
         "kind": kind,

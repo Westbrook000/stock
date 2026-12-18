@@ -29,7 +29,6 @@
 4. **回测账目与增量因果守卫**：[`tests/test_backtest_economic_ledger_audit.py`](../tests/test_backtest_economic_ledger_audit.py)、[`tests/test_daily_incremental_performance.py`](../tests/test_daily_incremental_performance.py) 与 [`tests/test_daily_incremental_guards.py`](../tests/test_daily_incremental_guards.py)。
 5. **`AGENTS.md` 瘦身与发布验收可执行化（PR #1）**：
    - [`AGENTS.md`](../AGENTS.md) 已精简为 17 行，删去长段手工告警，明确“能由 lint、测试、类型检查、CI 判定的要求写进可执行检查”，入口收敛至 [`scripts/check_tests.sh`](../scripts/check_tests.sh) 与 [`docs/agents/market-release.md`](agents/market-release.md)。
-   - [`CONSTRAINTS.md`](../CONSTRAINTS.md) 已清理过时的 `caisen-system/tests` 与静态 `132 passing` 计数，并补齐 `2026-12-14` 门禁迁移与 ADR 0006 例外记录。
    - [`caisen/runtime_identity.py`](../caisen/runtime_identity.py) + [`scripts/release_market_scan.py`](../scripts/release_market_scan.py) + [`tests/test_release_health.py`](../tests/test_release_health.py) 已实现 `/api/v1/health` 源码指纹校验、900 秒千标硬门禁与 `127.0.0.1:8301` 自动重启/恢复验证。
 
 ### 1.3 当前仍存在的自然语言/代码漂移实证
@@ -41,11 +40,11 @@
 2. **源码与 README 仍残留 `caisen-system` 历史路径**：
    - 配置文件实际位于根目录 `config/instruments.json`（[`caisen/research_snapshot.py`](../caisen/research_snapshot.py#L17)），但 [`caisen/market.py`](../caisen/market.py#L65) 第 65、266、337 行仍默认拼接 `caisen-system/config/instruments.json`；[`README.md`](../README.md#L73) 第 73 行亦保留 `# 在 caisen-system 目录查看当前 CLI 参数`。
 3. **ADR 0006 与遗留代码字段未完全清理**：
-   - [`CONSTRAINTS.md`](../CONSTRAINTS.md#L50) 与 [`docs/adr/0006-independent-per-pattern-backtest.md`](adr/0006-independent-per-pattern-backtest.md) 已切换为按 `pattern_id` 1:1 独立开仓，但 [`caisen/fixed_backtest.py`](../caisen/fixed_backtest.py#L408) 第 408 行仍保留 `position_already_open`（非独立模式路径），[`caisen/daily_research.py`](../caisen/daily_research.py#L893) 第 893 行仍统计 `multi_tag_trade_count`，[`caisen/static/fixed-backtest-report.js`](../caisen/static/fixed-backtest-report.js#L26) 第 26 行仍保留 `position_already_open` 文案映射（需明确是历史报告兼容还是可清理遗留）。
+   - [`docs/adr/0006-independent-per-pattern-backtest.md`](adr/0006-independent-per-pattern-backtest.md) 已切换为按 `pattern_id` 1:1 独立开仓，但 [`caisen/fixed_backtest.py`](../caisen/fixed_backtest.py#L408) 第 408 行仍保留 `position_already_open`（非独立模式路径），[`caisen/daily_research.py`](../caisen/daily_research.py#L893) 第 893 行仍统计 `multi_tag_trade_count`，[`caisen/static/fixed-backtest-report.js`](../caisen/static/fixed-backtest-report.js#L26) 第 26 行仍保留 `position_already_open` 文案映射（需明确是历史报告兼容还是可清理遗留）。
 4. **`GLOSSARY.md` 与默认统一旗形实验存在表述张力**：
    - [`GLOSSARY.md`](../GLOSSARY.md#L83-L89) 第 83–89 行仍将 `Prior Rally` / `Converging Triangle Top` 作为独立多头中继概念保留，而 [`docs/adr/0005-unify-bullish-continuation-patterns.md`](adr/0005-unify-bullish-continuation-patterns.md) 与 [`caisen/research_config.py`](../caisen/research_config.py#L884) 默认配置 `MARKET_RECOGNITION_EXPERIMENT = "unified_bull_flag_market"` 已将多头中继统一为 `bull_flag`（PR #3 刚在前端 `historyPatterns` 中过滤掉了 `triangle_top`）。
 5. **JS 语法检查未纳入 `scripts/check_tests.sh` 且覆盖不全**：
-   - [`scripts/check_tests.sh`](../scripts/check_tests.sh) 目前仅运行 `pytest` 与 `node --test tests/js/*.test.cjs`，未执行 `node --check`；[`CONSTRAINTS.md`](../CONSTRAINTS.md#L20) 与 [`README.md`](../README.md#L62) 仅对单文件手工 `node --check`，未覆盖 `caisen/static/` 下全部 7 个业务 JS 文件（`app.js`、`fixed-backtest-report.js`、`http-client.js`、`pattern-chart.js`、`refresh_report.js`、`scan-filters.js`、`scan-results.js`）。
+   - [`scripts/check_tests.sh`](../scripts/check_tests.sh) 目前仅运行 `pytest` 与 `node --test tests/js/*.test.cjs`，未执行 `node --check`；[`README.md`](../README.md#L62) 仅对单文件手工 `node --check`，未覆盖 `caisen/static/` 下全部 7 个业务 JS 文件（`app.js`、`fixed-backtest-report.js`、`http-client.js`、`pattern-chart.js`、`refresh_report.js`、`scan-filters.js`、`scan-results.js`）。
 
 ---
 
@@ -77,10 +76,10 @@
    - 启用规则集：`E`、`F`、`W`、`I`（import 排序）、`B`（flake8-bugbear，捕获可变默认参数、循环变量闭包绑定等）、`UP`（Python 3.9 现代化）、`SIM`（简化冗余条件）、`PLC0415`（禁止隐蔽的函数内 import；当前 [`caisen/api.py`](../caisen/api.py#L983) 与 [`caisen/daily_incremental.py`](../caisen/daily_incremental.py#L30,L54,L88,L102) 存在多处局部 import）。
 2. **自定义 AST / 结构守卫测试（`tests/test_architecture.py`，运行时间 < 0.2s）**：
    - **冻结基线隔离守卫**：[`caisen/v16_baseline/BASELINE.md`](../caisen/v16_baseline/BASELINE.md) 要求基线包只作对比参考。AST 检查 `caisen/`（排除 `caisen/v16_baseline/`）不得出现任何 `caisen.v16_baseline` 导入。
-   - **离线扫描/回测红线（`CONSTRAINTS.md:12`）**：AST 检查除 [`caisen/data_refresh.py`](../caisen/data_refresh.py) 外，任何 `caisen/` 模块不得导入 `akshare`、`urllib.request`、`requests`、`httpx`。
+   - **离线扫描/回测红线**：AST 检查除 [`caisen/data_refresh.py`](../caisen/data_refresh.py) 外，任何 `caisen/` 模块不得导入 `akshare`、`urllib.request`、`requests`、`httpx`。
    - **模块依赖分层 DAG**：禁止底层域模型（`schemas.py`、`indicators.py`、`pivots.py`、`rules/catalog.py`、`market.py`）反向导入 `api.py`、`store.py`、`daily_research.py`；禁止 `decision.py` / `plans.py` 访问 `store.py` 或 `api.py`。
    - **全局路由与签名退役守卫**：扩展 [`tests/test_retired_features.py`](../tests/test_retired_features.py#L26-L35)，对 `caisen/` 所有公开函数与 `@app.*` 路由做 AST 参数扫描，禁止新增函数出现 `asof` / `as_of` / `cutoff_replay` 类参数。
-   - **过时路径字面量清零**：禁止非归档目录（`caisen/`、`CONSTRAINTS.md`、`README.md`）出现 `"caisen-system"` 字面量（立刻拦截 [`caisen/market.py`](../caisen/market.py#L65,L266,L337) 与 [`README.md`](../README.md#L73) 残留）。
+   - **过时路径字面量清零**：禁止非归档目录（`caisen/`、`README.md`）出现 `"caisen-system"` 字面量（立刻拦截 [`caisen/market.py`](../caisen/market.py#L65,L266,L337) 与 [`README.md`](../README.md#L73) 残留）。
    - **严格 JSON 序列化检查**：[`tests/js/http-client.test.cjs`](../tests/js/http-client.test.cjs) 拒绝非标准 `NaN` JSON；目前仅 [`caisen/api.py`](../caisen/api.py#L139) `_persist_job` 显式传 `allow_nan=False`，应确保 FastAPI 响应也使用严格 `allow_nan=False` 的 JSON 序列化。
 
 ---
@@ -91,8 +90,8 @@
 |---|---|---|
 | **前后端状态/形态/实验名一致** | `GLOSSARY.md`、`README.md`、`caisen/static/*.js` | **跨语言契约测试（Python + Node）**：在测试中导出后端真源（`PRODUCTION_SCAN_PATTERN_TYPES`、`TERMINAL_PATTERN_STATES`、`_ACTION_ORDER`、`UNIFIED_BULL_FLAG_EXPERIMENTS`、`BOOK_PATTERNS`），通过 `node -e` 读取 `app.js` / `scan-filters.js` / `scan-results.js` / `fixed-backtest-report.js` 校验集合相等（直接消灭 `scan-filters.js:6` 漏掉 `'expired'` 的同类 Bug）；长期应由 `/api/v1/health` 单点下发清单。 |
 | **多处形态白名单同步** | `caisen/rules/patterns.v2.json`、`research_config.py:879`、`plans.py:10`、`migration.py:6`、`patterns.py:29` | **注册表一致性测试**：合并为单一权威定义或新增 `tests/test_pattern_registry_consistency.py`，断言各注册表与 `patterns.v2.json` 的集合不变量。 |
-| **前缀因果性（禁止未来数据泄露）** | [`CONSTRAINTS.md`](../CONSTRAINTS.md#L10)、[`docs/data-and-validation.md`](data-and-validation.md#L11) | **全形态参数化因果属性测试**：补齐对**全部** `PRODUCTION_SCAN_PATTERN_TYPES` 的统一参数化测试：对截断前缀 `bars[:k]`，验证 (1) 已确认信号核心字段与全量 `bars[:N]` 在 `<= k` 窗口内逐字段一致；(2) `DailyRecognitionSession.append_bar` 增量流与 `recognize_daily_history` 批处理结果等价；(3) 末尾追加极端脉冲 K 线不改写先前已冻结历史事件。 |
-| **文档/命令/ADR 与代码一致** | [`AGENTS.md`](../AGENTS.md)、[`CONSTRAINTS.md`](../CONSTRAINTS.md)、[`README.md`](../README.md)、[`docs/adr/*.md`](adr/) | **Doc-Code 同步测试**：校验 `README.md` / `CONSTRAINTS.md` 中的脚本路径真实存在；检查 `GLOSSARY.md` / ADR 状态与默认实验开关一致（例如确认 `triangle_top` 术语标注为已合并历史概念）。 |
+| **前缀因果性（禁止未来数据泄露）** | [`docs/data-and-validation.md`](data-and-validation.md#L11) | **全形态参数化因果属性测试**：补齐对**全部** `PRODUCTION_SCAN_PATTERN_TYPES` 的统一参数化测试：对截断前缀 `bars[:k]`，验证 (1) 已确认信号核心字段与全量 `bars[:N]` 在 `<= k` 窗口内逐字段一致；(2) `DailyRecognitionSession.append_bar` 增量流与 `recognize_daily_history` 批处理结果等价；(3) 末尾追加极端脉冲 K 线不改写先前已冻结历史事件。 |
+| **文档/命令/ADR 与代码一致** | [`AGENTS.md`](../AGENTS.md)、[`README.md`](../README.md)、[`docs/adr/*.md`](adr/) | **Doc-Code 同步测试**：校验 `README.md` 中的脚本路径真实存在；检查 `GLOSSARY.md` / ADR 状态与默认实验开关一致（例如确认 `triangle_top` 术语标注为已合并历史概念）。 |
 
 ---
 
@@ -118,13 +117,7 @@
 2. **产品边界与合规免责声明**。本地研究工作台的用途见 [`README.md`](../README.md)。产品不连接券商、不自动下单、不输出未校准的上涨概率，卖出提示 `SELL_IF_HELD` 仅适用于已有持仓。
 3. **原书规则出处与工程阈值归因**：[`docs/rule-source-audit.md`](rule-source-audit.md) 与 [`docs/rule-cards.md`](rule-cards.md) 中区分原书出处与工程经验初值。
 4. **架构决策原因与已否决备选方案**：[`docs/adr/*.md`](adr/) 中的 `Considered Options`。
-5. **需要人工判断的历史例外授权**：[`CONSTRAINTS.md`](../CONSTRAINTS.md#L32-L50) 中经过用户明确批准的历史基线变更原因与不可测边界说明。
-
-### 3.2 剩余文档瘦身点
-- [`CONSTRAINTS.md`](../CONSTRAINTS.md#L20) 第 20 行零散的 `node --check <changed-file.js>` 在收口进 `scripts/check_tests.sh` 后，可统一归入 `scripts/check_tests.sh` 单一入口。
-- [`CONSTRAINTS.md`](../CONSTRAINTS.md#L9)“禁止无理由删/跳测试”可由 CI 对比基准测试数或 `ruff` 禁止无 `reason=` 的 `@pytest.mark.skip` 辅助守卫。
-
----
+5. **需要人工判断的历史例外授权**：历史提交与 [`docs/adr/*.md`](adr/) 中经过用户明确批准的历史基线变更原因与不可测边界说明。
 
 ## 四、分阶段落地优先级路线图（基于 `e031b1204`）
 

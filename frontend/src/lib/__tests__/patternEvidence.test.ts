@@ -153,8 +153,12 @@ describe('watch labels', () => {
       'pullback_to_neckline',
       'pullback_to_breakout_bar_low',
     ]);
-    expect(formatWatchLabelDetail(labels[0])).toBe('水平 10.000 · 容差 0.500 · 距离 0.02 ATR');
-    expect(formatWatchLabelDetail(labels[1])).toContain('水平 9.700');
+    expect(formatWatchLabelDetail(labels[0], 10.02)).toBe(
+      '颈线 10.000 · 容差 ±0.500（9.500–10.500） · 当前收盘 10.020，高于颈线 0.020',
+    );
+    expect(formatWatchLabelDetail(labels[1], 9.38)).toBe(
+      '突破K线低点 9.700 · 容差 ±0.500（9.200–10.200） · 当前收盘 9.380，低于突破K线低点 0.320',
+    );
 
     const kinds = [
       'pending_breakout_confirmation',
@@ -184,26 +188,53 @@ describe('watch labels', () => {
   });
 });
 
-describe('formatWatchSummary label-aware levels', () => {
-  it('labels pullback-to-breakout-low summary with the breakout bar low instead of frozen boundary', async () => {
-    const { formatWatchSummary } = await import('../patternEvidence');
-    const text = formatWatchSummary({
-      pattern_type: 'pure_neckline_bottom',
-      timeframe: '1d',
-      observed_date: '2026-10-10',
-      boundary: 9.7,
-      distance_atr: 0.32,
-      labels: [
+describe('watch price hints', () => {
+  it('formats pending confirmation and below-boundary hints with concrete prices and no ATR wording', () => {
+    expect(
+      formatWatchLabelDetail(
         {
-          label_kind: 'pullback_to_breakout_bar_low',
-          label: '回调至突破K线低点附近',
-          level: 9.7,
-          distance_atr: 0.32,
+          label_kind: 'pending_breakout_confirmation',
+          label: '站上颈线待确认',
+          level: 10,
+          required_close: 10.8,
         },
-      ],
-    });
-    expect(text).toContain('突破K线低点 9.700');
-    expect(text).toContain('距水平 0.32 ATR');
-    expect(text).not.toContain('冻结边界');
+        10.3,
+      ),
+    ).toBe('冻结边界 10.000 · 确认价 10.800 · 当前收盘 10.300，距确认价 0.500');
+    expect(
+      formatWatchLabelDetail(
+        {
+          label_kind: 'below_boundary_proximity',
+          label: '颈线下2ATR内接近',
+          level: 7.195,
+        },
+        6.73,
+      ),
+    ).toBe('冻结边界 7.195 · 当前收盘 6.730，低于边界 0.465');
+    expect(
+      formatWatchLabelDetail(
+        {
+          label_kind: 'pullback_to_neckline',
+          label: '回调至颈线附近',
+          level: 10,
+          tolerance: 0.5,
+        },
+        undefined,
+      ),
+    ).toBe('颈线 10.000 · 容差 ±0.500（9.500–10.500）');
+    expect(
+      formatWatchLabelDetail(
+        {
+          label_kind: 'pullback_to_neckline',
+          label: '回调至颈线附近',
+          level: 10,
+          tolerance: 0.5,
+        },
+        10,
+      ),
+    ).toBe('颈线 10.000 · 容差 ±0.500（9.500–10.500） · 当前收盘 10.000，与颈线持平');
+    expect(
+      formatWatchLabelDetail({ label_kind: 'pullback_to_breakout_bar_low', level: 9.7 }, 9.8),
+    ).not.toContain('ATR');
   });
 });

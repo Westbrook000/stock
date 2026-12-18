@@ -8,7 +8,11 @@ import {
   patternName,
   reasonLabel,
 } from '../lib/patternCatalog';
-import { watchLabels, type WatchLike } from '../lib/patternEvidence';
+import {
+  formatWatchLabelDetail,
+  watchLabels,
+  type WatchLike,
+} from '../lib/patternEvidence';
 import { isTerminalPattern } from '../lib/scanFilters';
 import { breakoutStatus, historyPatterns, thumbnailPattern } from '../lib/scanResults';
 import { ActionPill } from './ActionPill';
@@ -44,6 +48,8 @@ export function ScanResultRowCard({
     : [];
   const watch = watchEntries[0];
   const labels = watchEntries.flatMap((entry) => watchLabels(entry));
+  const bestLabel = watch ? watchLabels(watch)[0] : undefined;
+  const bestWatchHint = bestLabel ? formatWatchLabelDetail(bestLabel, watch?.close) : '';
   const plan = row.selected_plan;
 
   const rawName = String(row.name ?? '').trim();
@@ -102,10 +108,8 @@ export function ScanResultRowCard({
       <div className="flex flex-col items-start gap-1">
         <ActionPill action={row.action} />
         <WatchLabelPills labels={labels} />
-        {watch && Number.isFinite(Number(watch.distance_atr)) && (
-          <span className="text-xs text-slate-500">
-            距边界 {formatNumber(watch.distance_atr)} ATR
-          </span>
+        {bestWatchHint && (
+          <span className="line-clamp-2 text-xs text-slate-500">{bestWatchHint}</span>
         )}
         {row.error && <span className="text-xs text-rose-600">{reasonLabel(row.error)}</span>}
         {!row.error && row.reason_codes && row.reason_codes.length > 0 && (

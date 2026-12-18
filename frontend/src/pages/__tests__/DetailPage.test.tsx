@@ -486,7 +486,54 @@ describe('DetailPage watch labels', () => {
           'post_breakout_pullback_to_neckline',
           'post_breakout_pullback_to_breakout_low',
         ],
-        patterns: [],
+        patterns: [
+          {
+            pattern_id: 'w-1',
+            code: '000001',
+            kind: 'stock',
+            pattern_type: 'pure_neckline_bottom',
+            direction: 'bullish',
+            state: 'confirmed',
+            timeframe: '1d',
+            formed_at: '2025-01-02',
+            confirmation_date: '2025-01-10',
+            neckline: { slope: 0, intercept: 10 },
+            key_points: {
+              pivot_1_index: 2,
+              pivot_1_date: bars[2].date,
+              pivot_1: 9.5,
+              pivot_2_index: 8,
+              pivot_2_date: bars[8].date,
+              pivot_2: 10,
+              first_trough_index: 2,
+              latest_anchor_index: 8,
+            },
+            evidence: [],
+          },
+          {
+            pattern_id: 'w-2',
+            code: '000001',
+            kind: 'stock',
+            pattern_type: 'pure_neckline_bottom',
+            direction: 'bullish',
+            state: 'confirmed',
+            timeframe: '1d',
+            formed_at: '2025-01-02',
+            confirmation_date: '2025-01-11',
+            neckline: { slope: 0, intercept: 10.5 },
+            key_points: {
+              pivot_1_index: 3,
+              pivot_1_date: bars[3].date,
+              pivot_1: 9.5,
+              pivot_2_index: 9,
+              pivot_2_date: bars[9].date,
+              pivot_2: 10.5,
+              first_trough_index: 3,
+              latest_anchor_index: 9,
+            },
+            evidence: [],
+          },
+        ],
         timeframe_conflict: false,
         rank: { confirmed_timeframes: 0 },
         watch: [
@@ -496,6 +543,7 @@ describe('DetailPage watch labels', () => {
             timeframe: '1d',
             observed_date: '2025-01-20',
             boundary: 10,
+            close: 10.02,
             distance_atr: 0.02,
             labels: [
               {
@@ -538,7 +586,7 @@ describe('DetailPage watch labels', () => {
     renderDetail();
 
     await waitFor(() => {
-      expect(screen.getByText('回调至颈线附近')).toBeInTheDocument();
+      expect(screen.getAllByText('查看识别依据')).toHaveLength(2);
     });
     const pullbackNeckline = screen.getByText('回调至颈线附近', { selector: 'span' });
     const pullbackLow = screen.getByText('回调至突破K线低点附近', { selector: 'span' });
@@ -546,7 +594,28 @@ describe('DetailPage watch labels', () => {
     expect(pullbackNeckline.className).toContain('bg-violet-50');
     expect(pullbackLow).toHaveAttribute('data-label-kind', 'pullback_to_breakout_bar_low');
     expect(pullbackLow.className).toContain('bg-teal-50');
-    expect(screen.getByText(/水平 10\.000 · 容差 0\.500 · 距离 0\.02 ATR/)).toBeInTheDocument();
-    expect(screen.getByText(/水平 9\.700 · 容差 0\.500 · 距离 0\.32 ATR/)).toBeInTheDocument();
+
+    const matchedCard = pullbackNeckline.closest('article');
+    expect(matchedCard).not.toBeNull();
+    expect(matchedCard).toBe(pullbackLow.closest('article'));
+    expect(matchedCard).toHaveTextContent(
+      '回调至颈线附近：颈线 10.000 · 容差 ±0.500（9.500–10.500） · 当前收盘 10.020，高于颈线 0.020',
+    );
+    expect(matchedCard).toHaveTextContent(
+      '回调至突破K线低点附近：突破K线低点 9.700 · 容差 ±0.500（9.200–10.200） · 当前收盘 10.020，高于突破K线低点 0.320',
+    );
+    expect(matchedCard).not.toHaveTextContent('ATR');
+    expect(matchedCard).not.toHaveTextContent('距水平');
+
+    const decisionCard = screen.getByText(/原因：/).closest('section');
+    expect(decisionCard).not.toBeNull();
+    expect(decisionCard?.querySelector('[data-label-kind]')).toBeNull();
+    expect(decisionCard).not.toHaveTextContent('容差');
+    expect(decisionCard).not.toHaveTextContent('颈线 10.000');
+    const cards = screen.getAllByRole('article');
+    expect(cards).toHaveLength(2);
+    const unmatchedCard = cards.find((card) => card !== matchedCard);
+    expect(unmatchedCard).not.toHaveTextContent('回调至颈线附近');
+    expect(unmatchedCard).not.toHaveTextContent('回调至突破K线低点附近');
   });
 });

@@ -20,6 +20,7 @@ describe('ScanResultRowCard watch labels', () => {
           timeframe: '1d',
           observed_date: '2026-10-10',
           boundary: 10,
+          close: 10.3,
           distance_atr: 0.3,
           labels: [
             {
@@ -43,6 +44,12 @@ describe('ScanResultRowCard watch labels', () => {
     const pending = screen.getByText('站上颈线待确认');
     expect(pending).toHaveAttribute('data-label-kind', 'pending_breakout_confirmation');
     expect(pending.className).toContain('bg-sky-50');
+    const pendingCard = pending.closest('article');
+    expect(pendingCard).toHaveTextContent(
+      '冻结边界 10.000 · 确认价 10.800 · 当前收盘 10.300，距确认价 0.500',
+    );
+    expect(pendingCard).not.toHaveTextContent('ATR');
+    expect(pendingCard).not.toHaveTextContent('距边界');
 
     rerender(
       <MemoryRouter>
@@ -55,6 +62,7 @@ describe('ScanResultRowCard watch labels', () => {
                 timeframe: '1d',
                 observed_date: '2026-10-10',
                 boundary: 10,
+                close: 9.9,
                 distance_atr: 0.1,
               },
             ],
@@ -62,9 +70,11 @@ describe('ScanResultRowCard watch labels', () => {
         />
       </MemoryRouter>,
     );
-    expect(screen.getByText('颈线下2ATR内接近')).toHaveAttribute(
-      'data-label-kind',
-      'below_boundary_proximity',
-    );
+    const legacyLabel = screen.getByText('颈线下2ATR内接近');
+    expect(legacyLabel).toHaveAttribute('data-label-kind', 'below_boundary_proximity');
+    const legacyCard = legacyLabel.closest('article');
+    expect(legacyCard).toHaveTextContent('冻结边界 10.000 · 当前收盘 9.900，低于边界 0.100');
+    expect(legacyCard).not.toHaveTextContent('距边界');
+    expect(legacyCard).not.toHaveTextContent('0.10 ATR');
   });
 });

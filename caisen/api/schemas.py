@@ -117,12 +117,28 @@ class ScanSelectedPlan(_ExtensibleModel):
     targets: List[float] = []
 
 
+class ScanWatchLabel(_ExtensibleModel):
+    label_kind: Optional[str] = None
+    label: Optional[str] = None
+    level: Optional[float] = None
+    distance_atr: Optional[float] = None
+    tolerance: Optional[float] = None
+    required_close: Optional[float] = None
+    confirmation_price: Optional[float] = None
+    pullback_level: Optional[str] = None
+    confirmation_date: Optional[str] = None
+
+
 class ScanWatchItem(_ExtensibleModel):
+    pattern_id: Optional[str] = None
     timeframe: Optional[str] = None
     pattern_type: Optional[str] = None
     observed_date: Optional[str] = None
     boundary: Optional[float] = None
+    close: Optional[float] = None
+    previous_atr: Optional[float] = None
     distance_atr: Optional[float] = None
+    labels: List[ScanWatchLabel] = []
 
 
 class ScanResultRow(_ExtensibleModel):

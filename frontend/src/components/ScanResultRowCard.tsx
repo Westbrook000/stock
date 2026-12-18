@@ -8,10 +8,12 @@ import {
   patternName,
   reasonLabel,
 } from '../lib/patternCatalog';
+import { watchLabels, type WatchLike } from '../lib/patternEvidence';
 import { isTerminalPattern } from '../lib/scanFilters';
 import { breakoutStatus, historyPatterns, thumbnailPattern } from '../lib/scanResults';
 import { ActionPill } from './ActionPill';
 import { ShapeThumbnail } from './ShapeThumbnail';
+import { WatchLabelPills } from './WatchLabelPills';
 
 export function ScanResultRowCard({
   row,
@@ -37,7 +39,11 @@ export function ScanResultRowCard({
     selectedTimeframe,
   );
   const activePatterns = (row.patterns ?? []).filter((p) => !isTerminalPattern(p));
-  const watch = row.action === 'WATCH' ? row.watch?.[0] : undefined;
+  const watchEntries = row.action === 'WATCH'
+    ? ((row.watch ?? []) as unknown as WatchLike[])
+    : [];
+  const watch = watchEntries[0];
+  const labels = watchEntries.flatMap((entry) => watchLabels(entry));
   const plan = row.selected_plan;
 
   const rawName = String(row.name ?? '').trim();
@@ -95,6 +101,7 @@ export function ScanResultRowCard({
 
       <div className="flex flex-col items-start gap-1">
         <ActionPill action={row.action} />
+        <WatchLabelPills labels={labels} />
         {watch && Number.isFinite(Number(watch.distance_atr)) && (
           <span className="text-xs text-slate-500">
             距边界 {formatNumber(watch.distance_atr)} ATR

@@ -375,12 +375,83 @@ export function patternEndSummary(pattern: {
   return '';
 }
 
+export interface WatchLabelLike {
+  label_kind?: string | null;
+  label?: string | null;
+  level?: number | null;
+  distance_atr?: number | null;
+  tolerance?: number | null;
+  required_close?: number | null;
+  confirmation_price?: number | null;
+  pullback_level?: string | null;
+  confirmation_date?: string | null;
+}
+
 export interface WatchLike {
+  pattern_id?: string | null;
   timeframe?: string | null;
   pattern_type?: string | null;
   observed_date?: string | null;
   boundary?: number | null;
+  close?: number | null;
+  previous_atr?: number | null;
   distance_atr?: number | null;
+  labels?: WatchLabelLike[] | null;
+}
+
+export const WATCH_LABEL_NAMES: Record<string, string> = {
+  pending_breakout_confirmation: '站上颈线待确认',
+  pullback_to_neckline: '回调至颈线附近',
+  pullback_to_breakout_bar_low: '回调至突破K线低点附近',
+  below_boundary_proximity: '颈线下2ATR内接近',
+};
+
+export const WATCH_LABEL_CLASSES: Record<string, string> = {
+  pending_breakout_confirmation: 'bg-sky-50 text-sky-800 border-sky-200',
+  pullback_to_neckline: 'bg-violet-50 text-violet-800 border-violet-200',
+  pullback_to_breakout_bar_low: 'bg-teal-50 text-teal-800 border-teal-200',
+  below_boundary_proximity: 'bg-amber-50 text-amber-800 border-amber-200',
+};
+
+export function watchLabelClass(kind?: string | null): string {
+  return WATCH_LABEL_CLASSES[kind ?? ''] ?? 'bg-slate-100 text-slate-700 border-slate-200';
+}
+
+export function watchLabels(watch?: WatchLike | null): WatchLabelLike[] {
+  if (!watch) return [];
+  const labels = (watch.labels ?? []).filter(
+    (label): label is WatchLabelLike => Boolean(label && label.label_kind),
+  );
+  if (labels.length > 0) return labels;
+  const fallbackKind =
+    watch.pattern_type === 'support_spring'
+      ? 'pending_breakout_confirmation'
+      : 'below_boundary_proximity';
+  return [
+    {
+      label_kind: fallbackKind,
+      label: WATCH_LABEL_NAMES[fallbackKind],
+      level: watch.boundary ?? undefined,
+      distance_atr: watch.distance_atr ?? undefined,
+    },
+  ];
+}
+
+export function formatWatchLabelDetail(label: WatchLabelLike): string {
+  const parts: string[] = [];
+  if (label.level != null && Number.isFinite(Number(label.level))) {
+    parts.push(`水平 ${formatNumber(label.level, 3)}`);
+  }
+  if (label.required_close != null && Number.isFinite(Number(label.required_close))) {
+    parts.push(`确认价 ${formatNumber(label.required_close, 3)}`);
+  }
+  if (label.tolerance != null && Number.isFinite(Number(label.tolerance))) {
+    parts.push(`容差 ${formatNumber(label.tolerance)} ATR`);
+  }
+  if (label.distance_atr != null && Number.isFinite(Number(label.distance_atr))) {
+    parts.push(`距离 ${formatNumber(label.distance_atr)} ATR`);
+  }
+  return parts.join(' · ');
 }
 
 export function formatWatchSummary(watch?: WatchLike | null): string {

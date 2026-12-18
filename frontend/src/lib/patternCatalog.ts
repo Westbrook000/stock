@@ -41,6 +41,9 @@ export const ACTION_LABELS: Record<string, string> = {
 export const REASON_LABELS: Record<string, string> = {
   forming_near_frozen_boundary: '收盘在冻结边界下方 2 ATR 内，等待有效突破',
   forming_support_spring_reclaiming: '破底后已站回支撑底，等待有效确认',
+  pending_breakout_confirmation: '收盘已站上冻结边界，等待达到冻结确认价',
+  post_breakout_pullback_to_neckline: '突破后回调至颈线附近',
+  post_breakout_pullback_to_breakout_low: '突破后回调至突破K线低点附近',
   pattern_not_buy_candidate: '该形态不属于四种买入候选',
   timeframe_direction_conflict: '日线与周线确认方向冲突，请分别复核',
   ambiguous_structure: '多个候选形态共用结构点，暂不生成买卖计划',

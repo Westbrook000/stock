@@ -453,3 +453,100 @@ describe('DetailPage optimization behaviors', () => {
     expect(screen.getByText('支撑底价').closest('details')).not.toHaveAttribute('open');
   });
 });
+
+describe('DetailPage watch labels', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('renders every colored watch label with level and tolerance details', async () => {
+    const bars = makeBars(20);
+    const response = {
+      code: '000001',
+      kind: 'stock',
+      timeframe: '1d',
+      _bars: bars,
+      _chart_offset: 0,
+      chart_is_preview: false,
+      strategy_version: 'daily_four_patterns_measured_target_v2',
+      target_method: 'signal_pattern_first_measured_target',
+      display_derivation_version: 'v1',
+      recognition_experiment: 'baseline',
+      timeframe_comparison: {
+        requested: '1d',
+        other_timeframe: '1w',
+        other_confirmed_patterns: [],
+        conflict: false,
+      },
+      patterns: [],
+      decision: {
+        action: 'WATCH',
+        explanation: '观察',
+        reason_codes: [
+          'post_breakout_pullback_to_neckline',
+          'post_breakout_pullback_to_breakout_low',
+        ],
+        patterns: [],
+        timeframe_conflict: false,
+        rank: { confirmed_timeframes: 0 },
+        watch: [
+          {
+            pattern_id: 'w-1',
+            pattern_type: 'pure_neckline_bottom',
+            timeframe: '1d',
+            observed_date: '2025-01-20',
+            boundary: 10,
+            distance_atr: 0.02,
+            labels: [
+              {
+                label_kind: 'pullback_to_neckline',
+                label: '回调至颈线附近',
+                level: 10,
+                tolerance: 0.5,
+                distance_atr: 0.02,
+              },
+              {
+                label_kind: 'pullback_to_breakout_bar_low',
+                label: '回调至突破K线低点附近',
+                level: 9.7,
+                tolerance: 0.5,
+                distance_atr: 0.32,
+              },
+            ],
+          },
+        ],
+      },
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/v1/analysis')) {
+          return { ok: true, status: 200, text: async () => JSON.stringify(response) };
+        }
+        if (url.includes('/api/v1/health')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ status: 'ok', rule_version: 'test', research_snapshot_date: '2026-01-01' }),
+          };
+        }
+        return { ok: false, status: 404, text: async () => '{"detail":"not found"}' };
+      }),
+    );
+
+    renderDetail();
+
+    await waitFor(() => {
+      expect(screen.getByText('回调至颈线附近')).toBeInTheDocument();
+    });
+    const pullbackNeckline = screen.getByText('回调至颈线附近', { selector: 'span' });
+    const pullbackLow = screen.getByText('回调至突破K线低点附近', { selector: 'span' });
+    expect(pullbackNeckline).toHaveAttribute('data-label-kind', 'pullback_to_neckline');
+    expect(pullbackNeckline.className).toContain('bg-violet-50');
+    expect(pullbackLow).toHaveAttribute('data-label-kind', 'pullback_to_breakout_bar_low');
+    expect(pullbackLow.className).toContain('bg-teal-50');
+    expect(screen.getByText(/水平 10\.000 · 容差 0\.50 ATR · 距离 0\.02 ATR/)).toBeInTheDocument();
+    expect(screen.getByText(/水平 9\.700 · 容差 0\.50 ATR · 距离 0\.32 ATR/)).toBeInTheDocument();
+  });
+});

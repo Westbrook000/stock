@@ -2035,6 +2035,20 @@ def _make_main_pattern(bars, code, kind, timeframe, family, sequence, pivots,
             "percent_multiple": next(item[2] for item in PIVOT_SCALES if item[0] == pivot_scale),
         }},
     ]
+    if state == "forming":
+        pending_attempt = triangle_attempts.get(selected_tests[0]["pair_id"])
+        if pending_attempt is not None and pending_attempt.state == "waiting":
+            evidence.append({"code": "neckline_breakout_attempt", "value": {
+                "candidate_id": pending_attempt.candidate_id,
+                "boundary_version": dict(neckline),
+                "started_at": pending_attempt.start_date,
+                "started_index": int(pending_attempt.start_index),
+                "boundary_at_start": float(pending_attempt.boundary_at_start),
+                "atr14_previous": float(pending_attempt.atr_reference),
+                "required_close": float(pending_attempt.required_close),
+                "state": pending_attempt.state,
+                "events": deepcopy(pending_attempt.events),
+            }})
     pattern = Pattern(
         pattern_id=f"{code}:{pattern_id}", code=code, kind=kind, timeframe=timeframe,
         pattern_type=MAIN_PATTERN_TYPES[family], direction=direction, state=state,

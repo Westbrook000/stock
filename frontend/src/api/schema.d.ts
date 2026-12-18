@@ -1171,6 +1171,8 @@ export interface components {
         };
         /** ScanWatchItem */
         ScanWatchItem: {
+            /** Pattern Id */
+            pattern_id?: string | null;
             /** Timeframe */
             timeframe?: string | null;
             /** Pattern Type */
@@ -1179,8 +1181,40 @@ export interface components {
             observed_date?: string | null;
             /** Boundary */
             boundary?: number | null;
+            /** Close */
+            close?: number | null;
+            /** Previous Atr */
+            previous_atr?: number | null;
             /** Distance Atr */
             distance_atr?: number | null;
+            /**
+             * Labels
+             * @default []
+             */
+            labels: components["schemas"]["ScanWatchLabel"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** ScanWatchLabel */
+        ScanWatchLabel: {
+            /** Label Kind */
+            label_kind?: string | null;
+            /** Label */
+            label?: string | null;
+            /** Level */
+            level?: number | null;
+            /** Distance Atr */
+            distance_atr?: number | null;
+            /** Tolerance */
+            tolerance?: number | null;
+            /** Required Close */
+            required_close?: number | null;
+            /** Confirmation Price */
+            confirmation_price?: number | null;
+            /** Pullback Level */
+            pullback_level?: string | null;
+            /** Confirmation Date */
+            confirmation_date?: string | null;
         } & {
             [key: string]: unknown;
         };

@@ -3555,6 +3555,17 @@
       },
       "ScanWatchItem": {
         "properties": {
+          "pattern_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pattern Id"
+          },
           "timeframe": {
             "anyOf": [
               {
@@ -3599,6 +3610,28 @@
             ],
             "title": "Boundary"
           },
+          "close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close"
+          },
+          "previous_atr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Atr"
+          },
           "distance_atr": {
             "anyOf": [
               {
@@ -3609,11 +3642,125 @@
               }
             ],
             "title": "Distance Atr"
+          },
+          "labels": {
+            "items": {
+              "$ref": "#/components/schemas/ScanWatchLabel"
+            },
+            "type": "array",
+            "title": "Labels",
+            "default": []
           }
         },
         "additionalProperties": true,
         "type": "object",
         "title": "ScanWatchItem"
+      },
+      "ScanWatchLabel": {
+        "properties": {
+          "label_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label Kind"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          },
+          "distance_atr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distance Atr"
+          },
+          "tolerance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tolerance"
+          },
+          "required_close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Required Close"
+          },
+          "confirmation_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmation Price"
+          },
+          "pullback_level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pullback Level"
+          },
+          "confirmation_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmation Date"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "ScanWatchLabel"
       },
       "ShapePerformanceMetrics": {
         "properties": {

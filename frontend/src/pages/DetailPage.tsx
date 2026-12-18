@@ -12,6 +12,7 @@ import {
 } from '../api/caisenApi';
 import { ActionPill } from '../components/ActionPill';
 import { DetailAlertBanner } from '../components/DetailAlertBanner';
+import { WatchLabelPills } from '../components/WatchLabelPills';
 import {
   UNIFIED_FLAG_EXPERIMENTS,
   formatNumber,
@@ -36,8 +37,10 @@ import {
 import { buildDetailAlerts } from '../lib/detailAlerts';
 import {
   formatTradePlanLines,
+  formatWatchLabelDetail,
   formatWatchSummary,
   patternEndSummary,
+  watchLabels,
   type TradePlanLike,
   type WatchLike,
 } from '../lib/patternEvidence';
@@ -890,9 +893,29 @@ function DecisionCard({ decision }: { decision: AnalysisResponse['decision'] }) 
           : '没有通过确认的计划'}
       </div>
       <div>原因：{reasons}</div>
-      {decision.action === 'WATCH' && decision.watch?.[0] && (
-        <div className="text-xs text-amber-800">
-          {formatWatchSummary(decision.watch[0] as unknown as WatchLike)}
+      {decision.action === 'WATCH' && (decision.watch?.length ?? 0) > 0 && (
+        <div className="space-y-2 text-xs text-amber-800">
+          {(decision.watch ?? []).map((rawWatch, index) => {
+            const watch = rawWatch as unknown as WatchLike;
+            const labels = watchLabels(watch);
+            return (
+              <div
+                key={`${watch.pattern_id ?? 'watch'}-${watch.timeframe ?? index}`}
+                className="space-y-1"
+              >
+                <WatchLabelPills labels={labels} />
+                <div>{formatWatchSummary(watch)}</div>
+                {labels.map((label, labelIndex) => (
+                  <div
+                    key={`${label.label_kind ?? 'label'}-${labelIndex}`}
+                    className="text-slate-600"
+                  >
+                    {label.label}：{formatWatchLabelDetail(label)}
+                  </div>
+                ))}
+              </div>
+            );
+          })}
         </div>
       )}
       {planLines && (

@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { patternName } from '../patternCatalog';
-import { evidenceLabel, isInternalEvidence } from '../patternEvidence';
+import {
+  evidenceLabel,
+  formatWatchLabelDetail,
+  isInternalEvidence,
+  watchLabelClass,
+  watchLabels,
+} from '../patternEvidence';
 
 describe('patternEvidence', () => {
   it('renders concise Chinese pattern quality evidence using observed dates before confirmation', () => {
@@ -115,5 +121,65 @@ describe('patternEvidence', () => {
         value: { _cache: [1, 2] },
       }),
     ).toBe(true);
+  });
+});
+
+describe('watch labels', () => {
+  it('keeps all watch labels, formats their details, and gives each kind a distinct color', () => {
+    const watch = {
+      pattern_type: 'pure_neckline_bottom',
+      timeframe: '1d',
+      boundary: 10,
+      distance_atr: 0.02,
+      labels: [
+        {
+          label_kind: 'pullback_to_neckline',
+          label: '回调至颈线附近',
+          level: 10,
+          tolerance: 0.5,
+          distance_atr: 0.02,
+        },
+        {
+          label_kind: 'pullback_to_breakout_bar_low',
+          label: '回调至突破K线低点附近',
+          level: 9.7,
+          tolerance: 0.5,
+          distance_atr: 0.32,
+        },
+      ],
+    };
+    const labels = watchLabels(watch);
+    expect(labels.map((label) => label.label_kind)).toEqual([
+      'pullback_to_neckline',
+      'pullback_to_breakout_bar_low',
+    ]);
+    expect(formatWatchLabelDetail(labels[0])).toBe('水平 10.000 · 容差 0.50 ATR · 距离 0.02 ATR');
+    expect(formatWatchLabelDetail(labels[1])).toContain('水平 9.700');
+
+    const kinds = [
+      'pending_breakout_confirmation',
+      'pullback_to_neckline',
+      'pullback_to_breakout_bar_low',
+      'below_boundary_proximity',
+    ];
+    expect(new Set(kinds.map((kind) => watchLabelClass(kind))).size).toBe(4);
+  });
+
+  it('falls back to a legacy label when historical watch rows have no labels array', () => {
+    expect(watchLabels({
+      pattern_type: 'pure_neckline_bottom',
+      boundary: 10,
+      distance_atr: 0.5,
+    })).toEqual([
+      {
+        label_kind: 'below_boundary_proximity',
+        label: '颈线下2ATR内接近',
+        level: 10,
+        distance_atr: 0.5,
+      },
+    ]);
+    expect(watchLabels({ pattern_type: 'support_spring', boundary: 10 })[0].label_kind).toBe(
+      'pending_breakout_confirmation',
+    );
   });
 });

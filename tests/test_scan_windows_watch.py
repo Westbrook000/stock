@@ -166,5 +166,62 @@ def test_scan_and_detail_report_same_current_watch():
         detail = api.analysis("test")["decision"]
         assert scan["action"] == detail["action"] == "WATCH"
         assert scan["watch"] == [{key: value for key, value in detail["watch"][0].items()
-                                  if key in {"timeframe", "pattern_type", "observed_date", "boundary", "distance_atr"}}]
+                                  if key in {"pattern_id", "timeframe", "pattern_type", "observed_date",
+                                             "boundary", "close", "previous_atr", "distance_atr", "labels"}}]
+        assert scan["watch"][0]["labels"][0]["label_kind"] == "below_boundary_proximity"
         assert "strategy_events" not in scan
+
+
+def test_scan_and_detail_preserve_pullback_watch_labels_and_drop_nonfinite_values():
+    from caisen.market_data import InstrumentFile, MarketDataResult
+
+    candidate = Pattern(
+        pattern_id="pullback-case", code="test", kind="stock", timeframe="1d",
+        pattern_type="pure_neckline_bottom", direction="bullish", state="confirmed",
+        formed_at="2025-01-01", confirmed_at=0, confirmation_date="2025-01-02",
+        neckline={"slope": 0.0, "intercept": 10.0}, invalidation=8.0, targets=[12.0],
+        key_points={"pivot_1_index": 0, "pivot_1_date": "2025-01-01", "pivot_1": 1.0},
+        evidence=[
+            {"code": "main_structure", "value": {"role": "main", "signal_eligible": True}},
+            {"code": "neckline_breakout", "value": {
+                "date": "2025-01-02", "frozen_neckline": 10.0, "required_close": 10.8}},
+        ],
+    )
+    instrument = InstrumentFile("test", "stock", "fixture")
+    bars = pd.DataFrame([
+        {"date": pd.Timestamp("2025-01-02"), "open": 10.0, "high": 10.2,
+         "low": 9.7, "close": 10.1, "volume": 100.0},
+        {"date": pd.Timestamp("2025-01-03"), "open": 10.0, "high": 10.05,
+         "low": 9.95, "close": 10.02, "volume": 100.0},
+    ])
+    bars.attrs["quality"] = {"tick_size": 0.01}
+    result = MarketDataResult(instrument, bars=bars, quality_status="usable")
+    weekly = MarketDataResult(instrument, bars=bars.iloc[:0], quality_status="insufficient")
+    runtime = api.ApiRuntimeContext(
+        load_daily_bars=lambda *a, **kw: result,
+        market_data=lambda *a, **kw: result,
+        aggregate_weekly=lambda *a, **kw: weekly,
+        recognize_daily_history=lambda *a, **kw: {
+            "patterns": [candidate], "signals": [],
+            "latest_bar": {"date": "2025-01-03", "index": 1, "previous_atr": 1.0}},
+    )
+    with api.use_runtime(runtime):
+        scan, _ = api._analyze_scan_instrument(instrument, {"timeframes": ["1d"]})
+        detail = api.analysis("test")["decision"]
+        from caisen.scan_summary import scan_summary
+        scan_summary_row = scan_summary({
+            "summary_version": 2, "code": "test", "kind": "stock", "action": "WATCH",
+            "patterns": [], "watch": [{
+                **detail["watch"][0],
+                "close": float("nan"),
+                "previous_atr": float("inf"),
+            }],
+        })
+
+    assert scan["action"] == detail["action"] == "WATCH"
+    assert [label["label_kind"] for label in scan["watch"][0]["labels"]] == [
+        "pullback_to_neckline", "pullback_to_breakout_bar_low"]
+    assert detail["watch"][0]["labels"] == scan["watch"][0]["labels"]
+    assert "labels" in scan_summary_row["watch"][0]
+    assert "close" not in scan_summary_row["watch"][0]
+    assert "previous_atr" not in scan_summary_row["watch"][0]

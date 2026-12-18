@@ -153,7 +153,7 @@ describe('watch labels', () => {
       'pullback_to_neckline',
       'pullback_to_breakout_bar_low',
     ]);
-    expect(formatWatchLabelDetail(labels[0])).toBe('水平 10.000 · 容差 0.50 ATR · 距离 0.02 ATR');
+    expect(formatWatchLabelDetail(labels[0])).toBe('水平 10.000 · 容差 0.500 · 距离 0.02 ATR');
     expect(formatWatchLabelDetail(labels[1])).toContain('水平 9.700');
 
     const kinds = [
@@ -181,5 +181,29 @@ describe('watch labels', () => {
     expect(watchLabels({ pattern_type: 'support_spring', boundary: 10 })[0].label_kind).toBe(
       'pending_breakout_confirmation',
     );
+  });
+});
+
+describe('formatWatchSummary label-aware levels', () => {
+  it('labels pullback-to-breakout-low summary with the breakout bar low instead of frozen boundary', async () => {
+    const { formatWatchSummary } = await import('../patternEvidence');
+    const text = formatWatchSummary({
+      pattern_type: 'pure_neckline_bottom',
+      timeframe: '1d',
+      observed_date: '2026-10-10',
+      boundary: 9.7,
+      distance_atr: 0.32,
+      labels: [
+        {
+          label_kind: 'pullback_to_breakout_bar_low',
+          label: '回调至突破K线低点附近',
+          level: 9.7,
+          distance_atr: 0.32,
+        },
+      ],
+    });
+    expect(text).toContain('突破K线低点 9.700');
+    expect(text).toContain('距水平 0.32 ATR');
+    expect(text).not.toContain('冻结边界');
   });
 });

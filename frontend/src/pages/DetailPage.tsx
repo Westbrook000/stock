@@ -896,7 +896,7 @@ function DecisionCard({ decision }: { decision: AnalysisResponse['decision'] }) 
       {decision.action === 'WATCH' && (decision.watch?.length ?? 0) > 0 && (
         <div className="space-y-2 text-xs text-amber-800">
           {(decision.watch ?? []).map((rawWatch, index) => {
-            const watch = rawWatch as unknown as WatchLike;
+            const watch: WatchLike = rawWatch;
             const labels = watchLabels(watch);
             return (
               <div

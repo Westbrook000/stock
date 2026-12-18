@@ -211,7 +211,7 @@ _WATCH_ITEM_FIELDS = (
 )
 _WATCH_LABEL_FIELDS = (
     "label_kind", "label", "level", "distance_atr", "tolerance", "required_close",
-    "confirmation_price", "pullback_level", "confirmation_date",
+    "pullback_level", "confirmation_date",
 )
 
 

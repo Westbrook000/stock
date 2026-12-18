@@ -382,7 +382,6 @@ export interface WatchLabelLike {
   distance_atr?: number | null;
   tolerance?: number | null;
   required_close?: number | null;
-  confirmation_price?: number | null;
   pullback_level?: string | null;
   confirmation_date?: string | null;
 }
@@ -446,7 +445,7 @@ export function formatWatchLabelDetail(label: WatchLabelLike): string {
     parts.push(`确认价 ${formatNumber(label.required_close, 3)}`);
   }
   if (label.tolerance != null && Number.isFinite(Number(label.tolerance))) {
-    parts.push(`容差 ${formatNumber(label.tolerance)} ATR`);
+    parts.push(`容差 ${formatNumber(label.tolerance, 3)}`);
   }
   if (label.distance_atr != null && Number.isFinite(Number(label.distance_atr))) {
     parts.push(`距离 ${formatNumber(label.distance_atr)} ATR`);
@@ -461,9 +460,25 @@ export function formatWatchSummary(watch?: WatchLike | null): string {
     watch.pattern_type === 'triangle_top'
       ? '收敛三角形'
       : (watch.pattern_type && PATTERN_NAMES[watch.pattern_type]) || '形态';
-  const boundaryLabel = watch.pattern_type === 'support_spring' ? '确认门槛' : '冻结边界';
-  const distLabel = watch.pattern_type === 'support_spring' ? '距确认' : '距边界';
-  return `${shape} · ${period} · ${watch.observed_date || ''} · ${boundaryLabel} ${formatNumber(watch.boundary, 3)} · ${distLabel} ${formatNumber(watch.distance_atr)} ATR`;
+  const explicitLabels =
+    Array.isArray(watch.labels) && watch.labels.length > 0 ? watchLabels(watch) : [];
+  const best = explicitLabels[0];
+  if (!best) {
+    const boundaryLabel = watch.pattern_type === 'support_spring' ? '确认门槛' : '冻结边界';
+    const distLabel = watch.pattern_type === 'support_spring' ? '距确认' : '距边界';
+    return `${shape} · ${period} · ${watch.observed_date || ''} · ${boundaryLabel} ${formatNumber(watch.boundary, 3)} · ${distLabel} ${formatNumber(watch.distance_atr)} ATR`;
+  }
+  const boundaryLabel =
+    best.label_kind === 'pullback_to_breakout_bar_low'
+      ? '突破K线低点'
+      : best.label_kind === 'pullback_to_neckline'
+        ? '颈线'
+        : '冻结边界';
+  const distLabel =
+    best.label_kind === 'pullback_to_neckline' || best.label_kind === 'pullback_to_breakout_bar_low'
+      ? '距水平'
+      : '距边界';
+  return `${shape} · ${period} · ${watch.observed_date || ''} · ${boundaryLabel} ${formatNumber(best.level ?? watch.boundary, 3)} · ${distLabel} ${formatNumber(best.distance_atr ?? watch.distance_atr)} ATR`;
 }
 
 export interface TradePlanLike {

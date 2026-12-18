@@ -525,18 +525,21 @@ def forming_main(pattern_id="pending", neckline=10.0, attempt=None):
 
 def confirmed_bottom(pattern_id="confirmed", neckline=10.0, targets=None,
                      extra_evidence=None, confirmation_date="2026-10-09"):
+    resolved_targets = targets if targets is not None else [12.0]
     evidence = [
         {"code": "main_structure", "value": {
             "role": "main", "signal_eligible": True}},
         {"code": "neckline_breakout", "value": {
             "date": confirmation_date, "frozen_neckline": neckline,
             "required_close": neckline + 0.8}},
+        {"code": "targets", "value": {
+            "prices": list(resolved_targets), "available": bool(resolved_targets)}},
     ]
     evidence.extend(extra_evidence or [])
     return pattern(
         "pure_neckline_bottom", pattern_id=pattern_id, state="confirmed",
         neckline={"slope": 0.0, "intercept": neckline}, invalidation=8.0,
-        targets=targets if targets is not None else [12.0],
+        targets=resolved_targets,
         confirmation_date=confirmation_date, evidence=evidence,
     )
 
@@ -569,7 +572,6 @@ def test_forming_pending_breakout_confirmation_creates_pending_watch_label():
         "level": pytest.approx(10.0),
         "distance_atr": pytest.approx(0.3),
         "required_close": pytest.approx(10.8),
-        "confirmation_price": pytest.approx(10.8),
     }]
 
 
@@ -775,4 +777,200 @@ def test_pending_breakout_confirmation_supports_bull_flag_and_triangle_top():
     for item in result["watch"]:
         assert [label["label_kind"] for label in item["labels"]] == [
             "pending_breakout_confirmation"]
-        assert item["labels"][0]["confirmation_price"] == pytest.approx(10.8)
+        assert item["labels"][0]["required_close"] == pytest.approx(10.8)
+
+
+def test_pending_breakout_equality_at_boundary_or_confirmation_price_is_not_pending():
+    bars = watch_bars([{
+        "date": "2026-10-10", "open": 10.0, "high": 10.1, "low": 9.9, "close": 10.0}])
+    candidate = forming_main(attempt={
+        "state": "waiting", "boundary_at_start": 10.0, "required_close": 10.8})
+    at_boundary = synthesize_decision(
+        "000001", "stock", {"1d": [candidate], "1w": []},
+        {"1d": 10.0}, {"1d": "usable", "1w": "insufficient"},
+        bars_by_timeframe={"1d": bars},
+        watch_by_timeframe={"1d": {
+            "date": "2026-10-10", "index": 0, "previous_atr": 1.0}},
+    )
+    assert at_boundary["watch"] == []
+
+    at_required = synthesize_decision(
+        "000001", "stock", {"1d": [candidate], "1w": []},
+        {"1d": 10.8}, {"1d": "usable", "1w": "insufficient"},
+        bars_by_timeframe={"1d": bars},
+        watch_by_timeframe={"1d": {
+            "date": "2026-10-10", "index": 0, "previous_atr": 1.0}},
+    )
+    assert at_required["watch"] == []
+
+
+def test_pullback_tolerance_uses_max_of_two_ticks_and_half_previous_atr():
+    candidate = confirmed_bottom()
+    tolerance = 0.05
+    inside = watch_bars([
+        {"date": "2026-10-09", "open": 10.0, "high": 10.2, "low": 8.0, "close": 10.1},
+        {"date": "2026-10-10", "open": 10.0, "high": 10.1,
+         "low": 10 + tolerance - 0.0001, "close": 10.03},
+    ])
+    outside = watch_bars([
+        {"date": "2026-10-09", "open": 10.0, "high": 10.2, "low": 8.0, "close": 10.1},
+        {"date": "2026-10-10", "open": 10.0, "high": 10.1,
+         "low": 10 + tolerance + 0.0001, "close": 10.03},
+    ])
+    common = {
+        "bars_by_timeframe": {"1d": inside},
+        "watch_by_timeframe": {"1d": {
+            "date": "2026-10-10", "index": 1, "previous_atr": 0.1}},
+    }
+    hit = synthesize_decision(
+        "000001", "stock", {"1d": [candidate], "1w": []},
+        {"1d": 10.03}, {"1d": "usable", "1w": "insufficient"}, **common)
+    miss = synthesize_decision(
+        "000001", "stock", {"1d": [candidate], "1w": []},
+        {"1d": 10.03}, {"1d": "usable", "1w": "insufficient"},
+        bars_by_timeframe={"1d": outside},
+        watch_by_timeframe=common["watch_by_timeframe"])
+
+    assert hit["watch"][0]["labels"][0]["tolerance"] == pytest.approx(tolerance)
+    assert miss["watch"] == []
+
+
+def test_confirmed_bull_flag_and_triangle_top_pullback_paths():
+    bars = watch_bars([
+        {"date": "2026-10-09", "open": 10.0, "high": 10.2, "low": 9.6, "close": 10.1},
+        {"date": "2026-10-10", "open": 10.0, "high": 10.1, "low": 9.98, "close": 10.02},
+    ])
+    flag = pattern(
+        "bull_flag", pattern_id="flag-confirmed", state="confirmed",
+        neckline={"slope": 0.0, "intercept": 10.0}, targets=[12.0],
+        confirmation_date="2026-10-09",
+        evidence=[
+            {"code": "flag_geometry", "value": {"known_at": "2026-10-01"}},
+            {"code": "flag_breakout", "value": {
+                "date": "2026-10-09", "frozen_boundary": 10.0,
+                "required_close": 10.8, "measured_target_locked": False,
+                "flag_breakout_stage": "prior_high_cleared"}},
+        ],
+    )
+    triangle = pattern(
+        "triangle_top", pattern_id="triangle-confirmed", state="confirmed",
+        neckline={"slope": 0.0, "intercept": 10.0}, targets=[12.0],
+        confirmation_date="2026-10-09",
+        evidence=[
+            {"code": "triangle_geometry", "value": {"known_at": "2026-10-01"}},
+            {"code": "neckline_breakout", "value": {
+                "date": "2026-10-09", "frozen_neckline": 10.0, "required_close": 10.8}},
+        ],
+    )
+    result = synthesize_decision(
+        "000001", "stock", {"1d": [flag, triangle], "1w": []},
+        {"1d": 10.02}, {"1d": "usable", "1w": "insufficient"},
+        bars_by_timeframe={"1d": bars},
+        watch_by_timeframe={"1d": {
+            "date": "2026-10-10", "index": 1, "previous_atr": 1.0}},
+    )
+
+    assert result["action"] == "WATCH"
+    assert {item["pattern_id"] for item in result["watch"]} == {
+        "flag-confirmed", "triangle-confirmed"}
+    for item in result["watch"]:
+        assert [label["label_kind"] for label in item["labels"]] == [
+            "pullback_to_neckline", "pullback_to_breakout_bar_low"]
+
+
+def test_watch_sort_breaks_distance_ties_by_timeframe_then_pattern_id():
+    daily = forming_main("z-daily", neckline=10.1)
+    weekly = forming_main("a-weekly", neckline=10.1)
+    daily["timeframe"] = "1d"
+    weekly["timeframe"] = "1w"
+    bars = watch_bars([{
+        "date": "2026-10-10", "open": 10.0, "high": 10.05, "low": 9.97, "close": 10.0}])
+    result = synthesize_decision(
+        "000001", "stock", {"1d": [daily], "1w": [weekly]},
+        {"1d": 10.0, "1w": 10.0}, {"1d": "usable", "1w": "usable"},
+        bars_by_timeframe={"1d": bars, "1w": bars},
+        watch_by_timeframe={
+            "1d": {"date": "2026-10-10", "index": 0, "previous_atr": 1.0},
+            "1w": {"date": "2026-10-10", "index": 0, "previous_atr": 1.0},
+        },
+    )
+
+    assert [item["timeframe"] for item in result["watch"]] == ["1d", "1w"]
+
+
+def test_confirmed_pullback_uses_plan_measured_target_for_bull_flag():
+    flag = pattern(
+        "bull_flag", pattern_id="flag-target", state="confirmed",
+        neckline={"slope": 0.0, "intercept": 10.0}, targets=[],
+        confirmation_date="2026-10-09",
+        key_points={"pivot_1": 5.0, "pivot_2": 10.0, "pullback_low": 8.0, "pivot_scale": "flag_v2"},
+        evidence=[
+            {"code": "flag_geometry", "value": {"known_at": "2026-10-01"}},
+            {"code": "flag_breakout", "value": {
+                "date": "2026-10-09", "frozen_boundary": 10.0,
+                "required_close": 10.8, "prior_high": 12.0,
+                "impulse_size": 7.0, "pullback_low": 8.0,
+                "measured_target_locked": False}},
+        ],
+    )
+    bars = watch_bars([
+        {"date": "2026-10-09", "open": 10.0, "high": 10.2, "low": 9.6, "close": 10.1},
+        {"date": "2026-10-10", "open": 10.0, "high": 15.05, "low": 9.98, "close": 10.02},
+    ])
+    result = synthesize_decision(
+        "000001", "stock", {"1d": [flag], "1w": []},
+        {"1d": 10.02}, {"1d": "usable", "1w": "insufficient"},
+        bars_by_timeframe={"1d": bars},
+        watch_by_timeframe={"1d": {
+            "date": "2026-10-10", "index": 1, "previous_atr": 1.0}},
+    )
+
+    assert result["watch"] == []
+
+
+def test_terminal_flag_lifecycle_and_ineligible_main_bottom_cannot_emit_watch():
+    flag = pattern(
+        "bull_flag", pattern_id="flag-terminal", state="confirmed",
+        neckline={"slope": 0.0, "intercept": 10.0}, targets=[12.0],
+        confirmation_date="2026-10-09",
+        evidence=[
+            {"code": "flag_geometry", "value": {"known_at": "2026-10-01"}},
+            {"code": "flag_breakout", "value": {
+                "date": "2026-10-09", "frozen_boundary": 10.0, "required_close": 10.8}},
+            {"code": "flag_lifecycle", "value": {"state": "target_reached"}},
+        ],
+    )
+    ineligible = confirmed_bottom("ineligible")
+    for item in ineligible["evidence"]:
+        if item["code"] == "main_structure":
+            item["value"]["signal_eligible"] = False
+    bars = watch_bars([
+        {"date": "2026-10-09", "open": 10.0, "high": 10.2, "low": 9.6, "close": 10.1},
+        {"date": "2026-10-10", "open": 10.0, "high": 10.1, "low": 9.98, "close": 10.02},
+    ])
+    result = synthesize_decision(
+        "000001", "stock", {"1d": [flag, ineligible], "1w": []},
+        {"1d": 10.02}, {"1d": "usable", "1w": "insufficient"},
+        bars_by_timeframe={"1d": bars},
+        watch_by_timeframe={"1d": {
+            "date": "2026-10-10", "index": 1, "previous_atr": 1.0}},
+    )
+
+    assert result["watch"] == []
+
+
+def test_confirmed_pullback_requires_available_ohlc_range():
+    bars = pd.DataFrame([
+        {"date": "2026-10-09", "close": 10.1},
+        {"date": "2026-10-10", "close": 10.02},
+    ])
+    bars.attrs["quality"] = {"tick_size": 0.01}
+    result = synthesize_decision(
+        "000001", "stock", {"1d": [confirmed_bottom()], "1w": []},
+        {"1d": 10.02}, {"1d": "usable", "1w": "insufficient"},
+        bars_by_timeframe={"1d": bars},
+        watch_by_timeframe={"1d": {
+            "date": "2026-10-10", "index": 1, "previous_atr": 1.0}},
+    )
+
+    assert result["watch"] == []

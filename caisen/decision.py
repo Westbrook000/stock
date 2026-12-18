@@ -3,6 +3,7 @@
 from datetime import date
 from math import isfinite
 
+from .backtest import _select_measured_target
 from .pattern_engine.patterns import PATTERN_LABELS
 from .plans import BUY_CANDIDATE_PATTERN_TYPES, build_trade_plan
 from .migration import SUPPORTED_NEW_PATH_TYPES, migration_status
@@ -187,35 +188,40 @@ def _line_level(line, eval_index):
 def _watch_confirmed_breakout(pattern, family):
     if family == "bull_flag":
         evidence = _evidence_value(pattern, "flag_breakout") or {}
-        required = evidence.get("required_close")
         date = _value(pattern, "confirmation_date") or evidence.get("date")
     elif family == "support_spring":
         evidence = _evidence_value(pattern, "spring_reclaim") or {}
-        required = evidence.get("reclaim_required_close")
         date = _value(pattern, "confirmation_date") or evidence.get("reclaim_date")
     else:
         evidence = _evidence_value(pattern, "neckline_breakout") or {}
-        required = evidence.get("required_close")
         date = _value(pattern, "confirmation_date") or evidence.get("date")
-    if not date:
-        return None
-    return {"date": str(date)[:10], "required_close": _finite_number(required)}
+    return {"date": str(date)[:10]} if date else None
+
+
+def _attempt_started_prices(events):
+    for event in reversed(events or []):
+        if not isinstance(event, dict) or event.get("kind") != "attempt_started":
+            continue
+        required = _finite_number(event.get("required_close"))
+        if required is not None:
+            return {"required_close": required,
+                    "boundary": _finite_number(event.get("boundary"))}
+    return None
 
 
 def _watch_pending_attempt(pattern, family):
     if family in {"pure_neckline_bottom", "triangle_bottom"}:
         attempt = _evidence_value(pattern, "neckline_breakout_attempt")
-        if (isinstance(attempt, dict) and attempt.get("state") == "waiting"
-                and _finite_number(attempt.get("required_close")) is not None):
-            return {"required_close": _finite_number(attempt.get("required_close"))}
+        if isinstance(attempt, dict) and attempt.get("state") == "waiting":
+            required = _finite_number(attempt.get("required_close"))
+            if required is not None:
+                return {"required_close": required,
+                        "boundary": _finite_number(attempt.get("boundary_at_start"))}
         return None
     if family == "triangle_top":
         attempt = _evidence_value(pattern, "triangle_breakout_attempt")
         if isinstance(attempt, dict) and attempt.get("state") == "waiting":
-            for event in reversed(attempt.get("events") or []):
-                if (isinstance(event, dict) and event.get("kind") == "attempt_started"
-                        and _finite_number(event.get("required_close")) is not None):
-                    return {"required_close": _finite_number(event.get("required_close"))}
+            return _attempt_started_prices(attempt.get("events"))
         return None
     if family == "bull_flag":
         lifecycle = _evidence_value(pattern, "flag_lifecycle") or {}
@@ -223,42 +229,39 @@ def _watch_pending_attempt(pattern, family):
             return None
         required = _finite_number(lifecycle.get("required_close"))
         if required is not None:
-            return {"required_close": required}
-        for event in reversed(lifecycle.get("events") or []):
-            if (isinstance(event, dict) and event.get("kind") == "attempt_started"
-                    and _finite_number(event.get("required_close")) is not None):
-                return {"required_close": _finite_number(event.get("required_close"))}
-        return None
+            return {"required_close": required,
+                    "boundary": _finite_number(lifecycle.get("frozen_boundary"))}
+        return _attempt_started_prices(lifecycle.get("events"))
     if family == "support_spring":
         breakdown = _evidence_value(pattern, "spring_breakdown") or {}
-        if (isinstance(breakdown, dict) and breakdown.get("in_breakdown") is True
-                and _finite_number(breakdown.get("reclaim_required_close")) is not None):
-            return {"required_close": _finite_number(breakdown.get("reclaim_required_close"))}
+        if isinstance(breakdown, dict) and breakdown.get("in_breakdown") is True:
+            required = _finite_number(breakdown.get("reclaim_required_close"))
+            if required is not None:
+                floor = (_evidence_value(pattern, "support_floor") or {}).get("floor")
+                return {"required_close": required, "boundary": _finite_number(floor)}
     return None
 
 
-def _watch_active_target(pattern, family):
-    if family == "support_spring":
+def _watch_active_target(pattern, family, entry_price, bars, date_to_index, confirmation_date):
+    if family == "support_spring" or bars is None:
         return None
-    if family == "bull_flag":
-        breakout = _evidence_value(pattern, "flag_breakout") or {}
-        if isinstance(breakout, dict):
-            if breakout.get("measured_target_locked") is True:
-                return None
-            if (breakout.get("flag_breakout_stage") == "channel_breakout"
-                    and breakout.get("measured_target_locked") is not False):
-                return None
-    for value in (_value(pattern, "targets") or []):
-        target = _finite_number(value)
-        if target is not None and target > 0:
-            return target
-    evidence_targets = _evidence_value(pattern, "targets")
-    if isinstance(evidence_targets, dict) and evidence_targets.get("available") is not False:
-        for value in (evidence_targets.get("prices") or []):
-            target = _finite_number(value)
-            if target is not None and target > 0:
-                return target
-    return None
+    p = _to_dict(pattern)
+    signal = {
+        "signal_date": str(confirmation_date)[:10],
+        "pattern_id": p.get("pattern_id"),
+        "primary_pattern_id": p.get("pattern_id"),
+        "pattern": p,
+        "patterns": [p],
+        "entry_price": entry_price,
+    }
+    try:
+        measured = _select_measured_target(signal, entry_price, bars, date_to_index)
+    except (AttributeError, KeyError, IndexError, TypeError, ValueError):
+        return None
+    if measured.get("status") != "active":
+        return None
+    target = _finite_number(measured.get("price"))
+    return target if target is not None and target > 0 else None
 
 
 def _range_intersects_band(low, high, level, tolerance):
@@ -299,13 +302,10 @@ def _watch_candidates(patterns_by_timeframe, prices, qualities, bars, contexts, 
             tick_size = 0.001 if kind == "etf" else 0.01
         records = _bar_records(frame)
         bars_by_date = {day: row for day, row in records}
+        date_to_index = {day: position for position, (day, _) in enumerate(records)}
         latest_row = bars_by_date.get(observed) or (records[-1][1] if records else {})
         latest_low = _finite_number(latest_row.get("low"))
         latest_high = _finite_number(latest_row.get("high"))
-        if latest_low is None:
-            latest_low = close
-        if latest_high is None:
-            latest_high = close
         offset = int(context.get("coordinate_offset")
                      or attrs.get("chart_offset", 0)
                      or 0)
@@ -330,6 +330,8 @@ def _watch_candidates(patterns_by_timeframe, prices, qualities, bars, contexts, 
             if family == "bull_flag":
                 flag = _evidence_value(pattern, "flag_lifecycle") or {}
                 geometry = _evidence_value(pattern, "flag_geometry") or {}
+                if isinstance(flag, dict) and flag.get("state") in TERMINAL_PATTERN_STATES:
+                    continue
                 if state == "forming":
                     known = flag.get("known_at")
                     if flag.get("buffered_crossing_consumed_at"):
@@ -366,6 +368,8 @@ def _watch_candidates(patterns_by_timeframe, prices, qualities, bars, contexts, 
                 if (state == "forming"
                         and structure.get("eligibility_reason") != "awaiting_fresh_neckline_breakout"):
                     continue
+                if state == "confirmed" and structure.get("signal_eligible") is not True:
+                    continue
                 frozen, paired = selection.get("line_frozen_at"), (
                     lifecycle.get("paired_at") or selection.get("structure_known_at"))
                 known = max(frozen, paired) if frozen and paired else None
@@ -386,14 +390,17 @@ def _watch_candidates(patterns_by_timeframe, prices, qualities, bars, contexts, 
                 if family == "support_spring" and close <= level + 1e-12:
                     continue
                 pending = _watch_pending_attempt(pattern, family)
+                pending_boundary = (pending.get("boundary")
+                                    if pending is not None else None)
+                if pending_boundary is None:
+                    pending_boundary = level
                 if (pending is not None
-                        and close > level + 1e-12
+                        and close > pending_boundary + 1e-12
                         and close < pending["required_close"] - 1e-12):
                     labels.append(_watch_label(
-                        "pending_breakout_confirmation", level,
-                        max(0.0, (close - level) / atr),
+                        "pending_breakout_confirmation", pending_boundary,
+                        max(0.0, (close - pending_boundary) / atr),
                         required_close=pending["required_close"],
-                        confirmation_price=pending["required_close"],
                     ))
                 distance = level - close
                 if 1e-12 < distance <= WATCH_MAX_DISTANCE_ATR * atr + 1e-12:
@@ -401,9 +408,12 @@ def _watch_candidates(patterns_by_timeframe, prices, qualities, bars, contexts, 
                         "below_boundary_proximity", level, distance / atr))
             else:
                 breakout = _watch_confirmed_breakout(pattern, family)
-                if breakout is None or close < level - 1e-12:
+                if (breakout is None or close < level - 1e-12
+                        or latest_low is None or latest_high is None):
                     continue
-                target = _watch_active_target(pattern, family)
+                target = _watch_active_target(
+                    pattern, family, close, frame if hasattr(frame, "iloc") else None,
+                    date_to_index, breakout["date"])
                 if target is not None and latest_high >= target - 1e-12:
                     continue
                 tolerance = max(2.0 * tick_size, WATCH_TOLERANCE_ATR * atr)
@@ -549,15 +559,7 @@ def synthesize_decision(code, kind, patterns_by_timeframe, prices_by_timeframe,
     elif watch:
         watch_reasons = []
         for item in watch:
-            labels = item.get("labels") or []
-            if not labels:
-                fallback = ("forming_near_frozen_boundary"
-                            if item.get("pattern_type") != "support_spring"
-                            else "forming_support_spring_reclaiming")
-                labels = [{"label_kind": ("below_boundary_proximity"
-                                          if fallback == "forming_near_frozen_boundary"
-                                          else "pending_breakout_confirmation")}]
-            for label in labels:
+            for label in item.get("labels") or []:
                 reason = WATCH_REASON_CODES.get(label.get("label_kind"))
                 if reason and reason not in watch_reasons:
                     watch_reasons.append(reason)

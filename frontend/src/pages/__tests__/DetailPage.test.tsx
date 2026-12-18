@@ -546,7 +546,7 @@ describe('DetailPage watch labels', () => {
     expect(pullbackNeckline.className).toContain('bg-violet-50');
     expect(pullbackLow).toHaveAttribute('data-label-kind', 'pullback_to_breakout_bar_low');
     expect(pullbackLow.className).toContain('bg-teal-50');
-    expect(screen.getByText(/水平 10\.000 · 容差 0\.50 ATR · 距离 0\.02 ATR/)).toBeInTheDocument();
-    expect(screen.getByText(/水平 9\.700 · 容差 0\.50 ATR · 距离 0\.32 ATR/)).toBeInTheDocument();
+    expect(screen.getByText(/水平 10\.000 · 容差 0\.500 · 距离 0\.02 ATR/)).toBeInTheDocument();
+    expect(screen.getByText(/水平 9\.700 · 容差 0\.500 · 距离 0\.32 ATR/)).toBeInTheDocument();
   });
 });

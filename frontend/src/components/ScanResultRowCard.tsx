@@ -39,8 +39,8 @@ export function ScanResultRowCard({
     selectedTimeframe,
   );
   const activePatterns = (row.patterns ?? []).filter((p) => !isTerminalPattern(p));
-  const watchEntries = row.action === 'WATCH'
-    ? ((row.watch ?? []) as unknown as WatchLike[])
+  const watchEntries: WatchLike[] = row.action === 'WATCH'
+    ? (row.watch ?? [])
     : [];
   const watch = watchEntries[0];
   const labels = watchEntries.flatMap((entry) => watchLabels(entry));

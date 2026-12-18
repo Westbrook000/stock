@@ -1187,11 +1187,8 @@ export interface components {
             previous_atr?: number | null;
             /** Distance Atr */
             distance_atr?: number | null;
-            /**
-             * Labels
-             * @default []
-             */
-            labels: components["schemas"]["ScanWatchLabel"][];
+            /** Labels */
+            labels?: components["schemas"]["ScanWatchLabel"][] | null;
         } & {
             [key: string]: unknown;
         };
@@ -1209,8 +1206,6 @@ export interface components {
             tolerance?: number | null;
             /** Required Close */
             required_close?: number | null;
-            /** Confirmation Price */
-            confirmation_price?: number | null;
             /** Pullback Level */
             pullback_level?: string | null;
             /** Confirmation Date */

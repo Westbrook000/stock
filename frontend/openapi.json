@@ -3644,12 +3644,18 @@
             "title": "Distance Atr"
           },
           "labels": {
-            "items": {
-              "$ref": "#/components/schemas/ScanWatchLabel"
-            },
-            "type": "array",
-            "title": "Labels",
-            "default": []
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ScanWatchLabel"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Labels"
           }
         },
         "additionalProperties": true,
@@ -3723,17 +3729,6 @@
               }
             ],
             "title": "Required Close"
-          },
-          "confirmation_price": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Confirmation Price"
           },
           "pullback_level": {
             "anyOf": [

@@ -124,7 +124,6 @@ class ScanWatchLabel(_ExtensibleModel):
     distance_atr: Optional[float] = None
     tolerance: Optional[float] = None
     required_close: Optional[float] = None
-    confirmation_price: Optional[float] = None
     pullback_level: Optional[str] = None
     confirmation_date: Optional[str] = None
 
@@ -138,7 +137,7 @@ class ScanWatchItem(_ExtensibleModel):
     close: Optional[float] = None
     previous_atr: Optional[float] = None
     distance_atr: Optional[float] = None
-    labels: List[ScanWatchLabel] = []
+    labels: Optional[List[ScanWatchLabel]] = None
 
 
 class ScanResultRow(_ExtensibleModel):

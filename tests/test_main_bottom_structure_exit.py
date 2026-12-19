@@ -576,6 +576,10 @@ def test_scan_and_backtest_main_bottom_structure_exit_match_when_floor_aligns():
     assert trade["structure_exit_signal_dynamic_price"] == pytest.approx(
         invalidation["dynamic_structure_exit_price"]
     )
+    assert invalidation["atr_multiple"] == pytest.approx(1.0)
+    assert invalidation["dynamic_structure_exit_price"] == pytest.approx(
+        invalidation["boundary"] - invalidation["atr_buffer"]
+    )
     assert invalidation["threshold"] == pytest.approx(confirmation_close * 0.85)
     assert trade["structure_exit_signal_floor"] == pytest.approx(invalidation["structure_exit_floor"])
     assert invalidation["threshold_basis"] == "floor"

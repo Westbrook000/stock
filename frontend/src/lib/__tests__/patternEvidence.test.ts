@@ -238,3 +238,64 @@ describe('watch price hints', () => {
     ).not.toContain('ATR');
   });
 });
+
+describe('formatInvalidationReference', () => {
+  it('formats confirmed main-bottom invalidation reference with concrete prices', async () => {
+    const { formatInvalidationReference } = await import('../patternEvidence');
+    const text = formatInvalidationReference({
+      timeframe: '1w',
+      evidence: [
+        {
+          code: 'invalidation_reference',
+          value: {
+            boundary_kind: 'frozen_neckline',
+            boundary: 5.577681858493427,
+            atr14_previous: 0.2767657530379925,
+            buffer: 0.13838287651899625,
+            threshold: 5.439298981974431,
+            buffer_rule: 'half_previous_atr14',
+          },
+        },
+      ],
+    });
+    expect(text).toBe('确认后失效参考：收盘跌破 5.44（冻结颈线 5.58 − 0.5×前周 ATR 0.28）');
+
+    expect(
+      formatInvalidationReference({
+        timeframe: '1d',
+        evidence: [
+          {
+            code: 'invalidation_reference',
+            value: {
+              boundary_kind: 'breakdown_min_low',
+              boundary: 9.5,
+              atr14_previous: 0.2,
+              buffer: 0.1,
+              threshold: 9.4,
+              buffer_rule: 'half_previous_atr14',
+            },
+          },
+        ],
+      }),
+    ).toBe('确认后失效参考：收盘跌破 9.40（破底最低 9.50 − 0.5×前日 ATR 0.20）');
+
+    expect(
+      formatInvalidationReference({
+        timeframe: '1d',
+        evidence: [
+          {
+            code: 'invalidation_reference',
+            value: {
+              boundary_kind: 'structure_exit_price',
+              boundary: 11.4724,
+              threshold: 11.4724,
+              buffer: 0,
+              buffer_rule: 'fixed_structure_exit',
+            },
+          },
+        ],
+      }),
+    ).toBe('确认后失效参考：收盘跌破 11.47（结构退出价 11.47）');
+    expect(formatInvalidationReference({ evidence: [] })).toBe('');
+  });
+});

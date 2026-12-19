@@ -436,6 +436,47 @@ export function watchLabels(watch?: WatchLike | null): WatchLabelLike[] {
   ];
 }
 
+const INVALIDATION_BOUNDARY_NAMES: Record<string, string> = {
+  frozen_neckline: '冻结颈线',
+  breakdown_min_low: '破底最低',
+  frozen_upper_rail: '冻结上轨',
+  structure_exit_price: '结构退出价',
+  dynamic_structure_exit: '动态上轨',
+  consolidation_low: '整理低点',
+};
+
+export function formatInvalidationReference(pattern?: {
+  timeframe?: string | null;
+  evidence?: Array<{ code?: string; value?: unknown }>;
+} | null): string {
+  if (!pattern) return '';
+  const reference = asRecord(
+    pattern.evidence?.find((item) => item.code === 'invalidation_reference')?.value,
+  );
+  if (!reference) return '';
+  const threshold = watchNumber(reference.threshold);
+  if (threshold === null) return '';
+  const boundary = watchNumber(reference.boundary);
+  if (boundary === null) {
+    return `确认后失效参考：收盘跌破 ${formatNumber(threshold)}`;
+  }
+  const boundaryKind = typeof reference.boundary_kind === 'string' ? reference.boundary_kind : '';
+  const boundaryName = INVALIDATION_BOUNDARY_NAMES[boundaryKind] ?? '边界';
+  const periodLabel = pattern.timeframe === '1w' ? '前周' : '前日';
+  const rule = typeof reference.buffer_rule === 'string' ? reference.buffer_rule : '';
+  const atr = watchNumber(reference.atr14_previous);
+  const buffer = watchNumber(reference.buffer);
+  let formula = `${boundaryName} ${formatNumber(boundary)}`;
+  if (rule === 'fixed_structure_exit' || buffer === 0) {
+    formula = `${boundaryName} ${formatNumber(boundary)}`;
+  } else if (rule === 'max_two_ticks_or_previous_atr14') {
+    formula = `${boundaryName} ${formatNumber(boundary)} − max(2跳, ${periodLabel} ATR ${formatNumber(atr)})`;
+  } else if (atr !== null) {
+    formula = `${boundaryName} ${formatNumber(boundary)} − 0.5×${periodLabel} ATR ${formatNumber(atr)}`;
+  }
+  return `确认后失效参考：收盘跌破 ${formatNumber(threshold)}（${formula}）`;
+}
+
 function watchNumber(value: unknown): number | null {
   if (value === null || value === undefined || value === '') return null;
   const number = Number(value);

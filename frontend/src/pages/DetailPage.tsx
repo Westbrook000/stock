@@ -38,6 +38,7 @@ import {
 } from '../lib/chartViewport';
 import { buildDetailAlerts } from '../lib/detailAlerts';
 import {
+  formatInvalidationReference,
   formatTradePlanLines,
   formatWatchLabelDetail,
   patternEndSummary,
@@ -939,6 +940,8 @@ function PatternCard({
   const evidenceSections = buildPatternEvidenceSections(pattern);
   const planLines = formatTradePlanLines(pattern.trade_plan);
   const formationLine = formatPatternStatusLine(pattern);
+  const invalidationReference =
+    pattern.state === 'confirmed' ? formatInvalidationReference(pattern) : '';
   const watchLabelItems = watch ? watchLabels(watch) : [];
 
   return (
@@ -965,6 +968,9 @@ function PatternCard({
             </span>
           </div>
           <div className="text-xs text-slate-500">{formationLine}</div>
+          {invalidationReference && (
+            <div className="text-xs text-slate-600">{invalidationReference}</div>
+          )}
           {watchLabelItems.length > 0 && (
             <div className="space-y-1.5 rounded-lg border border-amber-100 bg-amber-50/50 px-2.5 py-2">
               <WatchLabelPills labels={watchLabelItems} />

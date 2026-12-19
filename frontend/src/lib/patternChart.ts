@@ -578,7 +578,7 @@ export function patternGeometry(
           event.boundary_version_id === lifecycle?.boundary_version_id,
       )
       .filter((event) =>
-        ['confirmed', 'expired', 'invalidated', 'target_reached'].includes(event.kind ?? ''),
+        ['expired', 'invalidated', 'target_reached'].includes(event.kind ?? ''),
       )
       .map((event) => {
         const d = event.occurred_at || event.date;
@@ -588,7 +588,6 @@ export function patternGeometry(
 
     const lifecycleEnd = lifecycleEndIndices.length ? Math.max(...lifecycleEndIndices) : undefined;
     const lifecycleTerminalDate =
-      lifecycle?.confirmed_at ||
       lifecycle?.expired_at ||
       lifecycle?.invalidated_at ||
       lifecycle?.target_reached_at;
@@ -1051,9 +1050,18 @@ export function buildDetailChartOption({
       selectedPattern.evidence?.find((item) => item.code === 'flag_breakout')?.value,
     );
     const dynamicExit = flagBreakout?.dynamic_structure_exit;
+    const mainStructure = asRecord(
+      selectedPattern.evidence?.find((item) => item.code === 'main_structure')?.value,
+    );
+    const supportLower = Number(mainStructure?.support_lower);
+    const isMainBottomConfirmed =
+      ['pure_neckline_bottom', 'triangle_bottom'].includes(selectedPattern.pattern_type) &&
+      selectedPattern.state === 'confirmed' &&
+      Number.isFinite(supportLower) &&
+      Math.abs(Number(selectedPattern.invalidation) - supportLower) < 0.01;
     if (!dynamicExit && Number.isFinite(selectedPattern.invalidation) && selectedPattern.invalidation != null) {
       levels.push({
-        name: '结构失效参考',
+        name: isMainBottomConfirmed ? '结构底部参考' : '结构失效参考',
         yAxis: Number(selectedPattern.invalidation),
         label: { formatter: '{b} {c}', fontSize: 10 },
         lineStyle: { color: '#c04d48', type: 'dashed' },

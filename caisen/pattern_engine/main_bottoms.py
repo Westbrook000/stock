@@ -25,6 +25,7 @@ from caisen.schemas import Pattern, Pivot
 from caisen.pattern_engine.primitives import (
     build_range_minimum_index as _build_range_minimum_index,
     date_text as _date_text,
+    invalidation_atr_buffer,
     line_coverage_prefixes as _line_coverage_prefixes,
     line_from_points as _line,
     line_value_at as _at,
@@ -1822,9 +1823,15 @@ def _make_main_pattern(bars, code, kind, timeframe, family, sequence, pivots,
             target_values = [first_target, second_target]
     if breakout is not None:
         for index in range(breakout["index"] + 1, len(frame)):
-            if close[index] < _at(neckline, index):
-                neckline_invalidation = {"date": _date_text(dates, index, date_strings), "index": int(index),
-                                         "level": float(_at(neckline, index))}
+            line_level = float(_at(neckline, index))
+            atr_buffer = invalidation_atr_buffer(atr_values, index)
+            if close[index] < line_level - atr_buffer:
+                neckline_invalidation = {
+                    "date": _date_text(dates, index, date_strings), "index": int(index),
+                    "level": line_level, "threshold": line_level - atr_buffer,
+                    "atr_buffer": atr_buffer, "close": float(close[index]),
+                    "reason": "close_below_instance_frozen_boundary",
+                }
                 break
             if target_values and float(high_values[index]) >= target_values[0]:
                 target_reached = {"date": _date_text(dates, index, date_strings), "index": int(index),

@@ -508,7 +508,19 @@ describe('DetailPage watch labels', () => {
               first_trough_index: 2,
               latest_anchor_index: 8,
             },
-            evidence: [],
+            evidence: [
+              {
+                code: 'invalidation_reference',
+                value: {
+                  boundary_kind: 'frozen_neckline',
+                  boundary: 5.5777,
+                  atr14_previous: 0.2768,
+                  buffer: 0.1384,
+                  threshold: 5.4393,
+                  buffer_rule: 'half_previous_atr14',
+                },
+              },
+            ],
           },
           {
             pattern_id: 'w-2',
@@ -604,7 +616,9 @@ describe('DetailPage watch labels', () => {
     expect(matchedCard).toHaveTextContent(
       '回调至突破K线低点附近：突破K线低点 9.700 · 容差 ±0.500（9.200–10.200） · 当前收盘 10.020，高于突破K线低点 0.320',
     );
-    expect(matchedCard).not.toHaveTextContent('ATR');
+    expect(matchedCard).toHaveTextContent(
+      '确认后失效参考：收盘跌破 5.44（冻结颈线 5.58 − 0.5×前日 ATR 0.28）',
+    );
     expect(matchedCard).not.toHaveTextContent('距水平');
 
     const decisionCard = screen.getByText(/原因：/).closest('section');

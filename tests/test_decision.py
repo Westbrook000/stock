@@ -588,6 +588,7 @@ def test_forming_below_boundary_watch_keeps_backward_compatible_reason_and_label
 
     assert result["action"] == "WATCH"
     assert result["reason_codes"] == ["forming_near_frozen_boundary"]
+    assert result["explanation"] == "形态已成型，收盘在冻结边界下方 2 ATR 内，尚未确认突破。"
     item = result["watch"][0]
     assert item["distance_atr"] == pytest.approx(0.1)
     assert [label["label_kind"] for label in item["labels"]] == ["below_boundary_proximity"]
@@ -614,6 +615,10 @@ def test_confirmed_pullback_emits_both_labels_and_counts_touch_to_confirmation_b
         "post_breakout_pullback_to_neckline",
         "post_breakout_pullback_to_breakout_low",
     ]
+    assert result["explanation"] == (
+        "突破后回调至颈线附近，观察回踩企稳；"
+        "突破后回调至突破K线低点附近，观察回踩企稳。"
+    )
     item = result["watch"][0]
     labels = item["labels"]
     assert [label["label_kind"] for label in labels] == [
@@ -716,6 +721,10 @@ def test_watch_labels_have_no_tier_priority_and_sort_by_distance():
         pytest.approx(0.1), pytest.approx(0.3)]
     assert result["reason_codes"] == [
         "forming_near_frozen_boundary", "pending_breakout_confirmation"]
+    assert result["explanation"] == (
+        "形态已成型，收盘在冻结边界下方 2 ATR 内，尚未确认突破；"
+        "收盘已站上冻结边界，等待达到冻结确认价。"
+    )
 
 
 def test_terminal_and_ambiguous_patterns_do_not_emit_watch_labels():

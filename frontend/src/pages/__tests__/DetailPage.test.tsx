@@ -48,7 +48,7 @@ describe('DetailPage', () => {
     vi.unstubAllGlobals();
   });
 
-  it('switches timeframe when clicking historical pattern, clears on 回到最新, and navigates back to scan', async () => {
+  it('filters pattern lists by current timeframe, keeps historical selection flow, and navigates back to scan', async () => {
     const bars = makeBars(40);
     const weeklyPattern = {
       pattern_id: 'hist-w-1',
@@ -75,8 +75,15 @@ describe('DetailPage', () => {
         { code: 'target_reached', value: { index: 30, date: bars[30].date, price: 11.4 } },
       ],
     };
+    const dailyPattern = {
+      ...weeklyPattern,
+      pattern_id: 'active-d-1',
+      timeframe: '1d',
+      state: 'confirmed',
+      evidence: [],
+    };
 
-    const dailyResponse = {
+    const baseResponse = {
       code: '000001',
       kind: 'stock',
       timeframe: '1d',
@@ -93,12 +100,12 @@ describe('DetailPage', () => {
         other_confirmed_patterns: [],
         conflict: false,
       },
-      patterns: [weeklyPattern],
+      patterns: [dailyPattern, weeklyPattern],
       decision: {
         action: 'WAIT',
         explanation: '等待有效突破',
         reason_codes: ['no_confirmed_actionable_pattern'],
-        patterns: [weeklyPattern],
+        patterns: [dailyPattern, weeklyPattern],
         timeframe_conflict: false,
         rank: { confirmed_timeframes: 0 },
       },
@@ -110,7 +117,7 @@ describe('DetailPage', () => {
       return {
         ok: true,
         status: 200,
-        text: async () => JSON.stringify({ ...dailyResponse, timeframe: tf }),
+        text: async () => JSON.stringify({ ...baseResponse, timeframe: tf }),
       };
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -118,17 +125,28 @@ describe('DetailPage', () => {
     renderDetail();
 
     await waitFor(() => {
-      expect(screen.getByText(/已结束的历史形态（1）/)).toBeInTheDocument();
+      expect(screen.getAllByText('查看识别依据')).toHaveLength(1);
     });
+    // Daily page only shows daily patterns; weekly historical pattern is hidden.
+    expect(screen.getAllByText('查看识别依据')).toHaveLength(1);
+    expect(screen.queryByText(/已结束的历史形态/)).not.toBeInTheDocument();
 
-    // Click 查看该形态 on the weekly historical pattern
-    const showBtn = screen.getByRole('button', { name: '查看该形态' });
-    fireEvent.click(showBtn);
+    // Switching to weekly shows only the weekly pattern.
+    fireEvent.click(screen.getByRole('button', { name: '周线' }));
+    await waitFor(() => {
+      expect(screen.getByText(/周线 · 纯颈线大底，目标已达/)).toBeInTheDocument();
+    });
+    expect(screen.getByText(/已结束的历史形态（1）/)).toBeInTheDocument();
+    expect(screen.getAllByText('查看识别依据')).toHaveLength(1);
+    expect(screen.queryByText(/日线 · 纯颈线大底，价格确认/)).not.toBeInTheDocument();
 
-    // Should switch to 1w analysis and show the pattern summary
+    // Click 查看该形态 on the weekly historical pattern.
+    fireEvent.click(screen.getByRole('button', { name: '查看该形态' }));
     await waitFor(() => {
       expect(
-        fetchMock.mock.calls.some(([url]) => String(url).includes('timeframe=1w')),
+        fetchMock.mock.calls.some(
+          ([url]) => String(url).includes('timeframe=1w') && String(url).includes('code=000001'),
+        ),
       ).toBe(true);
     });
     await waitFor(() => {
@@ -481,7 +499,8 @@ describe('DetailPage watch labels', () => {
       patterns: [],
       decision: {
         action: 'WATCH',
-        explanation: '观察',
+        explanation:
+          '突破后回调至颈线附近，观察回踩企稳；突破后回调至突破K线低点附近，观察回踩企稳。',
         reason_codes: [
           'post_breakout_pullback_to_neckline',
           'post_breakout_pullback_to_breakout_low',
@@ -623,6 +642,10 @@ describe('DetailPage watch labels', () => {
 
     const decisionCard = screen.getByText(/原因：/).closest('section');
     expect(decisionCard).not.toBeNull();
+    expect(decisionCard).toHaveTextContent(
+      '突破后回调至颈线附近，观察回踩企稳；突破后回调至突破K线低点附近，观察回踩企稳。',
+    );
+    expect(decisionCard?.textContent).not.toMatch(/。；|；。|。。|；；/);
     expect(decisionCard?.querySelector('[data-label-kind]')).toBeNull();
     expect(decisionCard).not.toHaveTextContent('容差');
     expect(decisionCard).not.toHaveTextContent('颈线 10.000');

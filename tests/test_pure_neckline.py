@@ -1,6 +1,7 @@
 from datetime import date, timedelta
 
 import pandas as pd
+import pytest
 
 from caisen.pattern_engine.session import recognize_daily_history
 from caisen.backtest import simulate_fixed_trades
@@ -914,7 +915,7 @@ def test_pure_neckline_v6_is_strictly_prefix_causal_and_supports_scan_watch_and_
     assert bt_res["accounting_checks"]["realized_pnl_matches_ending_equity"] is True
 
 
-def test_pure_neckline_and_bull_flag_invalidation_use_half_atr_buffer() -> None:
+def test_pure_neckline_and_bull_flag_invalidation_use_one_and_half_atr_buffers() -> None:
     from caisen.pattern_engine.session import DailyRecognitionSession
     from caisen.pattern_engine.pure_neckline import PureNecklineTracker
     from caisen.schemas import Pattern
@@ -922,15 +923,16 @@ def test_pure_neckline_and_bull_flag_invalidation_use_half_atr_buffer() -> None:
     session = DailyRecognitionSession("600999", "stock", tick_size=0.01)
     session.date_strings = ["2025-01-01", "2025-01-02", "2025-01-03"]
     session.atr_values = [0.40, 0.40, 0.40]
-    session.close_values = [10.50, 9.85, 9.75]
-    session.high_values = [10.60, 10.00, 9.90]
+    session.close_values = [10.50, 9.85, 9.55]
+    session.high_values = [10.60, 10.00, 9.80]
     session.bars = [
         {"date": "2025-01-01", "close": 10.50, "high": 10.60},
         {"date": "2025-01-02", "close": 9.85, "high": 10.00},
-        {"date": "2025-01-03", "close": 9.75, "high": 9.90},
+        {"date": "2025-01-03", "close": 9.55, "high": 9.80},
     ]
 
-    # 1) Pure neckline confirmed at 10.00 (0.5*ATR = 0.20 -> threshold = 9.80)
+    # 1) Pure neckline confirmed at 10.00 (1*ATR = 0.40 -> dynamic threshold = 9.60;
+    #    confirmation-close floor 10.50 * 0.85 = 8.925 does not bind)
     tracker = PureNecklineTracker(
         "600999", "stock", "1d", 0.01,
         resolve_named_experiment("pure_neckline_bottom_v6_max_touch"),
@@ -944,7 +946,7 @@ def test_pure_neckline_and_bull_flag_invalidation_use_half_atr_buffer() -> None:
     )
     tracker.confirmed_patterns.append(pure_pat)
 
-    # 2) Bull flag confirmed at 10.00 (threshold = 9.80)
+    # 2) Bull flag confirmed at 10.00 keeps its half-ATR/legacy buffer (threshold = 9.80)
     flag_pat = Pattern(
         "flag1", "600999", "stock", "1d", "bull_flag", "bullish", "confirmed",
         "2024-12-01", 0, confirmation_date="2025-01-01", last_observed_date="2025-01-01",
@@ -954,17 +956,23 @@ def test_pure_neckline_and_bull_flag_invalidation_use_half_atr_buffer() -> None:
     )
     session.flag_instances["flag1"] = flag_pat
 
-    # Bar 1 (close 9.85 >= 9.80) -> both stay confirmed
+    # Bar 1 (close 9.85 >= both thresholds) -> both stay confirmed
     tracker._advance_confirmed(session, 1)
     session._advance_flag_lifecycles(1)
     assert pure_pat.state == "confirmed"
     assert flag_pat.state == "confirmed"
 
-    # Bar 2 (close 9.75 < 9.80) -> both invalidate
+    # Bar 2 (close 9.55 < 9.60 and < 9.80) -> both invalidate
     tracker._advance_confirmed(session, 2)
     session._advance_flag_lifecycles(2)
     assert pure_pat.state == "invalidated"
     assert flag_pat.state == "invalidated"
+    pure_invalidation = next(item["value"] for item in pure_pat.evidence
+                             if item.get("code") == "neckline_invalidation")
+    assert pure_invalidation["threshold"] == pytest.approx(9.60)
+    assert pure_invalidation["dynamic_structure_exit_price"] == pytest.approx(9.60)
+    assert pure_invalidation["structure_exit_floor"] == pytest.approx(10.5 * 0.85)
+    assert pure_invalidation["threshold_basis"] == "dynamic"
 
 
 

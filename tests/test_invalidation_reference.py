@@ -27,17 +27,28 @@ def test_confirmed_pure_neckline_exports_invalidation_reference_from_frozen_line
         result = recognize_daily_history(bars, "000001", "stock", recognizer="boundary_first")
     pattern = next(p for p in result["patterns"]
                    if p.pattern_type == "pure_neckline_bottom" and p.state == "confirmed")
-    reference = _evidence(pattern)["invalidation_reference"]
+    evidence = _evidence(pattern)
+    reference = evidence["invalidation_reference"]
     index = len(bars) - 1
     expected_boundary = (pattern.neckline["slope"] * index + pattern.neckline["intercept"])
-    expected_buffer = 0.5 * _atr_previous(bars, index)
+    expected_buffer = _atr_previous(bars, index)
+    confirmation_close = evidence["neckline_breakout"]["close"]
+    expected_floor = confirmation_close * 0.85
+    expected_dynamic = expected_boundary - expected_buffer
 
     assert reference["boundary_kind"] == "frozen_neckline"
-    assert reference["buffer_rule"] == "half_previous_atr14"
+    assert reference["buffer_rule"] == "previous_atr14"
+    assert reference["atr_multiple"] == pytest.approx(1.0)
     assert reference["as_of"] == str(pd.Timestamp(bars.iloc[-1]["date"]).date())
     assert reference["boundary"] == pytest.approx(expected_boundary)
     assert reference["buffer"] == pytest.approx(expected_buffer)
-    assert reference["threshold"] == pytest.approx(expected_boundary - expected_buffer)
+    assert reference["dynamic_structure_exit_price"] == pytest.approx(expected_dynamic)
+    assert reference["structure_exit_floor"] == pytest.approx(expected_floor)
+    assert reference["confirmation_close"] == pytest.approx(confirmation_close)
+    assert reference["threshold"] == pytest.approx(max(expected_dynamic, expected_floor))
+    assert reference["threshold_basis"] == (
+        "floor" if expected_floor > expected_dynamic else "dynamic"
+    )
     assert reference["trigger"] == "close_below_threshold"
 
 

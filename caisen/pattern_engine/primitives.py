@@ -9,30 +9,130 @@ from __future__ import annotations
 from collections import OrderedDict
 from datetime import date
 import math
-from typing import Any, Mapping, MutableMapping, Optional, Sequence
+from typing import Any, Mapping, MutableMapping, Optional, Sequence, cast
 
 import numpy as np
 from numpy.typing import NDArray
 
 INVALIDATION_ATR_MULTIPLE = 0.5
+PURE_NECKLINE_INVALIDATION_ATR_MULTIPLE = 2.5
+CONFIRMED_STRUCTURE_EXIT_FLOOR_FRACTION = 0.85
 
 _DAYS_IN_MONTH = (0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
 
 
-def invalidation_atr_buffer(atr_values: Sequence[float] | NDArray[np.float64], index: int) -> float:
-    """Return causal 0.5 * ATR14 buffer using previous completed bar's ATR when available."""
+def previous_atr14(
+    atr_values: Sequence[float] | NDArray[np.float64], index: int
+) -> float:
+    """Return the causal previous-bar ATR14, falling back to the current bar only at index 0."""
     n = len(atr_values)
     val: Optional[float] = None
     if index > 0 and index - 1 < n and math.isfinite(float(atr_values[index - 1])):
         val = float(atr_values[index - 1])
     elif 0 <= index < n and math.isfinite(float(atr_values[index])):
         val = float(atr_values[index])
-    return INVALIDATION_ATR_MULTIPLE * val if val is not None and val > 0.0 else 0.0
+    return float(val) if val is not None and val > 0.0 else 0.0
+
+
+def invalidation_atr_buffer(atr_values: Sequence[float] | NDArray[np.float64], index: int) -> float:
+    """Return causal 0.5 * ATR14 buffer using previous completed bar's ATR when available."""
+    return INVALIDATION_ATR_MULTIPLE * previous_atr14(atr_values, index)
+
+
+def pure_neckline_structure_exit_buffer(
+    atr_values: Sequence[float] | NDArray[np.float64], index: int
+) -> float:
+    """Return causal 2.5 * previous ATR14 buffer for confirmed pure-neckline bottoms."""
+    return PURE_NECKLINE_INVALIDATION_ATR_MULTIPLE * previous_atr14(atr_values, index)
+
+
+def main_bottom_structure_exit_buffer(
+    atr_values: Sequence[float] | NDArray[np.float64], index: int
+) -> float:
+    """Backward-compatible alias for the pure-neckline structure-exit buffer."""
+    return pure_neckline_structure_exit_buffer(atr_values, index)
+
+
+def confirmed_structure_exit_floor(
+    confirmation_close: float | None,
+    fraction: float = CONFIRMED_STRUCTURE_EXIT_FLOOR_FRACTION,
+) -> float | None:
+    """Return the fixed structure-exit floor, or None when confirmation close is unavailable."""
+    if confirmation_close is None:
+        return None
+    close = float(confirmation_close)
+    if not math.isfinite(close) or close <= 0.0:
+        return None
+    return close * float(fraction)
+
+
+def breakout_structure_exit_floor(
+    breakout: Any,
+    fallback_close: float | None = None,
+    fraction: float = CONFIRMED_STRUCTURE_EXIT_FLOOR_FRACTION,
+) -> float | None:
+    """Resolve a confirmed breakout's fixed floor from stored dynamic evidence or its close."""
+    if not isinstance(breakout, Mapping):
+        return confirmed_structure_exit_floor(fallback_close, fraction)
+    breakout_map: Mapping[str, Any] = cast(Mapping[str, Any], breakout)
+    dynamic_raw = breakout_map.get("dynamic_structure_exit")
+    if isinstance(dynamic_raw, Mapping):
+        dynamic: Mapping[str, Any] = cast(Mapping[str, Any], dynamic_raw)
+        floor = dynamic.get("structure_exit_floor")
+        if floor is not None and math.isfinite(float(floor)):
+            return float(floor)
+        close = dynamic.get("confirmation_close")
+        if close is None:
+            close = breakout_map.get("close")
+        if close is None:
+            close = fallback_close
+        used_fraction = dynamic.get("floor_fraction", fraction)
+        return confirmed_structure_exit_floor(
+            float(close) if close is not None else None, float(used_fraction))
+    close = breakout_map.get("close")
+    if close is None:
+        close = fallback_close
+    return confirmed_structure_exit_floor(
+        float(close) if close is not None else None, fraction)
+
+
+def build_main_bottom_dynamic_exit(
+    neckline: Mapping[str, float],
+    confirmation_index: int,
+    confirmation_atr14: float,
+    confirmation_close: float,
+    *,
+    tick_size: float = 0.01,
+    floor_fraction: float = CONFIRMED_STRUCTURE_EXIT_FLOOR_FRACTION,
+    atr_multiple: float = PURE_NECKLINE_INVALIDATION_ATR_MULTIPLE,
+) -> dict[str, Any]:
+    """Build frozen pure-neckline structure-exit metadata shared by scan, plan, and backtest."""
+    close = float(confirmation_close)
+    return {
+        "neckline": {"slope": float(neckline["slope"]), "intercept": float(neckline["intercept"])},
+        "confirmation_index": int(confirmation_index),
+        "confirmation_atr14": float(confirmation_atr14),
+        "confirmation_close": close,
+        "structure_exit_floor": confirmed_structure_exit_floor(close, floor_fraction),
+        "floor_fraction": float(floor_fraction),
+        "atr_multiple": float(atr_multiple),
+        "tick_size": float(tick_size),
+    }
 
 
 def flag_structure_exit_buffer(previous_atr: float, tick_size: float) -> float:
     """Return the causal exit buffer max(2 * tick_size, previous_atr) for bull_flag."""
     return max(2.0 * float(tick_size), float(previous_atr))
+
+
+def confirmed_structure_exit_threshold(
+    dynamic_price: float, floor_price: float | None
+) -> tuple[float, str]:
+    """Return max(dynamic structure exit, fixed floor) and which side binds."""
+    dynamic = float(dynamic_price)
+    if floor_price is not None and float(floor_price) > dynamic:
+        return float(floor_price), "floor"
+    return dynamic, "dynamic"
 
 
 def line_from_points(

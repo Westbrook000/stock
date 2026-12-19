@@ -5,8 +5,15 @@ import pandas as pd
 
 from .backtest import (STOP_FRACTION, STRATEGY_VERSION, SUPPORT_SPRING_TARGET_METHOD,
                              TARGET_METHOD, _select_measured_target, _signal_global_index)
+from .backtest.adapter import main_bottom_dynamic_exit_payload
 from .pattern_engine.patterns import _at
-from .pattern_engine.primitives import flag_structure_exit_buffer
+from .pattern_engine.primitives import (
+    CONFIRMED_STRUCTURE_EXIT_FLOOR_FRACTION,
+    PURE_NECKLINE_INVALIDATION_ATR_MULTIPLE,
+    confirmed_structure_exit_floor,
+    confirmed_structure_exit_threshold,
+    flag_structure_exit_buffer,
+)
 
 BUY_CANDIDATE_PATTERN_TYPES = frozenset({
     'triangle_bottom', 'pure_neckline_bottom', 'bull_flag',
@@ -95,7 +102,18 @@ def build_trade_plan(pattern, entry_price, cash=100000, lot_size=100, bars=None,
         reasons.append('insufficient_cash_or_liquidity')
     active_target = measured.get('price') if measured.get('status') == 'active' else None
     structure_exit = measured.get("structure_exit_price")
-    dynamic_exit = (evidence.get('flag_breakout') or {}).get('dynamic_structure_exit')
+    flag_breakout = evidence.get('flag_breakout') or {}
+    dynamic_exit = flag_breakout.get('dynamic_structure_exit')
+    main_breakout = evidence.get('neckline_breakout') or {}
+    main_dynamic_exit = None
+    if not dynamic_exit and p.get('pattern_type') == 'pure_neckline_bottom':
+        main_signal = {
+            'signal_date': str(confirmation_date)[:10] if confirmation_date else None,
+            'pattern_id': p.get('pattern_id'),
+            'pattern': p,
+        }
+        main_dynamic_exit = main_bottom_dynamic_exit_payload(
+            p, main_breakout, bars, date_to_index, main_signal)
     exit_plan = {}
     if dynamic_exit:
         exit_plan = {
@@ -110,6 +128,43 @@ def build_trade_plan(pattern, entry_price, cash=100000, lot_size=100, bars=None,
             next_buffer = flag_structure_exit_buffer(dynamic_exit['confirmation_atr14'],
                                                      dynamic_exit['tick_size'])
             exit_plan['dynamic_structure_exit']['next_session_price'] = next_price - next_buffer
+    elif main_dynamic_exit:
+        floor_fraction = float(main_dynamic_exit.get(
+            'floor_fraction', CONFIRMED_STRUCTURE_EXIT_FLOOR_FRACTION))
+        confirmation_close = float(main_dynamic_exit['confirmation_close'])
+        structure_exit_floor = main_dynamic_exit.get('structure_exit_floor')
+        if structure_exit_floor is None:
+            structure_exit_floor = confirmed_structure_exit_floor(
+                confirmation_close, floor_fraction)
+        if structure_exit_floor is None:
+            structure_exit_floor = confirmation_close * floor_fraction
+        atr_multiple = float(main_dynamic_exit.get(
+            'atr_multiple', PURE_NECKLINE_INVALIDATION_ATR_MULTIPLE))
+        dynamic_plan = {
+            'neckline': main_dynamic_exit['neckline'],
+            'frozen_neckline': main_dynamic_exit['neckline'],
+            'confirmation_index': int(main_dynamic_exit['confirmation_index']),
+            'confirmation_atr14': float(main_dynamic_exit['confirmation_atr14']),
+            'confirmation_close': confirmation_close,
+            'structure_exit_floor': float(structure_exit_floor),
+            'floor_fraction': floor_fraction,
+            'atr_multiple': atr_multiple,
+            'tick_size': float(main_dynamic_exit.get('tick_size', tick_size)),
+        }
+        exit_plan = {
+            'structure_exit_basis': 'close_below_projected_frozen_neckline_minus_previous_atr',
+            'dynamic_structure_exit': dynamic_plan,
+        }
+        if latest is not None and str(confirmation_date)[:10] == latest:
+            next_index = int(main_dynamic_exit['confirmation_index']) + 1
+            next_price = _at(main_dynamic_exit['neckline'], next_index)
+            next_buffer = atr_multiple * float(main_dynamic_exit['confirmation_atr14'])
+            dynamic_next = next_price - next_buffer
+            threshold, basis = confirmed_structure_exit_threshold(
+                dynamic_next, structure_exit_floor)
+            dynamic_plan['next_session_dynamic_price'] = dynamic_next
+            dynamic_plan['next_session_price'] = threshold
+            dynamic_plan['next_session_threshold_basis'] = basis
     elif structure_exit is not None:
         exit_plan = {'structure_exit_price': structure_exit,
                      'structure_exit_basis': 'close_below_buffered_frozen_breakout_support'}

@@ -666,7 +666,8 @@ def _explain(action, reasons):
             if text and text not in watch_texts:
                 watch_texts.append(text)
         if watch_texts:
-            return "；".join(watch_texts)
+            sentences = [text.rstrip("。；;，, ") for text in watch_texts]
+            return "；".join(sentence for sentence in sentences if sentence) + "。"
         return "形态已成型，收盘在冻结边界下方 2 ATR 内，尚未确认突破。"
     if action == "SELL_IF_HELD":
         return "检测到已确认的空头/顶部结构；若已有持仓，作为退出风险提示，不代表做空或自动卖出。"

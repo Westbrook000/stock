@@ -141,8 +141,20 @@ The low of the bar whose close first reaches the **Frozen Confirmation Price** a
 _Avoid_: crossing-bar low, breakout-leg low, prior low
 
 **Invalidation Reference**:
-The causal threshold calculated on the observed bar at which a confirmed pattern becomes invalid, equal to its projected boundary minus the rule's ATR buffer; it does not describe a trade stop loss.
+The causal threshold calculated on the observed bar at which a confirmed pattern becomes invalid: its projected boundary minus the rule's ATR buffer, or the **Confirmed Structure Exit Threshold** when a **Structure Exit Floor** applies; it does not describe a trade stop loss.
 _Avoid_: pattern.invalidation field, structure bottom reference, stop loss
+
+**Dynamic Structure Exit**:
+The confirmed-pattern exit price recomputed bar by bar from the frozen boundary's projection minus its causal ATR buffer: the frozen upper-rail projection minus `max(2 ticks, 1 × previous ATR14)` for a confirmed **下飘旗形 (Bull Flag)**, and the frozen neckline projection minus `2.5 × previous ATR14` for a confirmed `pure_neckline_bottom`. `triangle_bottom` retains its baseline `0.5 × previous ATR14` invalidation and does not create a backtest structure exit.
+_Avoid_: frozen confirmation price, forming boundary, fixed stop loss
+
+**Structure Exit Floor**:
+The fixed percentage floor applied to the confirmed `pure_neckline_bottom` structure exit threshold: confirmation close × `0.85` in market scan/recognition and trade plans, and actual entry fill price × `0.92` (the 8% protective stop level) in fixed backtests. Confirmed `bull_flag` and `triangle_bottom` use the baseline floorless rules.
+_Avoid_: forming support, measured target, trailing stop
+
+**Confirmed Structure Exit Threshold**:
+The greater of a confirmed `pure_neckline_bottom`'s **Dynamic Structure Exit** and its **Structure Exit Floor** (`max(dynamic, floor)`). A close strictly below this threshold invalidates the pattern in market scan/recognition or schedules a next-session-open structure exit in fixed backtests, recording which component binds. Confirmed `bull_flag` uses its floorless dynamic exit; `triangle_bottom` uses its `0.5 ATR` invalidation.
+_Avoid_: forming boundary, frozen confirmation price, trade stop loss
 
 **Structure Bottom Reference**:
 A confirmed **Main Structure**'s bottom support price retained for structural context, distinct from its **Invalidation Reference**.

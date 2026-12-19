@@ -24,10 +24,15 @@ from caisen.pattern_engine.main_bottoms import (
 )
 from caisen.pattern_engine.patterns import PATTERN_LABELS
 from caisen.pattern_engine.primitives import (
+    CONFIRMED_STRUCTURE_EXIT_FLOOR_FRACTION,
+    PURE_NECKLINE_INVALIDATION_ATR_MULTIPLE,
+    breakout_structure_exit_floor,
+    confirmed_structure_exit_threshold,
     flag_structure_exit_buffer,
     invalidation_atr_buffer,
     line_from_points as _line,
     line_value_at as _at,
+    pure_neckline_structure_exit_buffer,
 )
 from caisen.pattern_engine.contracts import resolve_legacy_hook
 from caisen.schemas import Pattern, Pivot
@@ -37,8 +42,6 @@ from caisen.research_config import recognition_context_snapshot
 ENGINE_VERSION = "caisen-joint-pattern-session-v14-triangle-first-upper-touch"
 BOUNDARY_FIRST_ENGINE_VERSION = ENGINE_VERSION
 SOURCE_RULE_VERSION = str(MAIN_RULES.get("source_rule_version", "unknown"))
-
-
 class DailyRecognitionSession:
     """Causal daily recognizer. Bars, ATR and confirmed pivots are retained."""
 
@@ -854,18 +857,45 @@ class DailyRecognitionSession:
                 details = {item.get("code"): item.get("value") for item in pattern.evidence}
                 structure = details.get("main_structure") or {}
                 close = float(self.bars[i]["close"])
-                buf = invalidation_atr_buffer(self.atr_values, i)
                 terminal_code = None
                 terminal_value = None
                 if pattern.state == "confirmed" and pattern.neckline:
                     line_value = float(_at(pattern.neckline, i))
-                    if close < line_value - buf:
-                        terminal_code = "neckline_invalidation"
-                        terminal_value = {"date": self.date_strings[i], "index": i,
-                                          "level": line_value, "threshold": line_value - buf,
-                                          "atr_buffer": buf, "close": close,
-                                          "reason": "close_below_instance_frozen_boundary"}
+                    if pattern.pattern_type == "pure_neckline_bottom":
+                        breakout = details.get("neckline_breakout") or {}
+                        fallback_close = None
+                        if pattern.confirmed_at is not None:
+                            confirmed_at = int(pattern.confirmed_at)
+                            if 0 <= confirmed_at < len(self.close_values):
+                                fallback_close = float(self.close_values[confirmed_at])
+                        floor = breakout_structure_exit_floor(breakout, fallback_close)
+                        buf = pure_neckline_structure_exit_buffer(self.atr_values, i)
+                        dynamic_price = line_value - buf
+                        threshold, threshold_basis = confirmed_structure_exit_threshold(
+                            dynamic_price, floor)
+                        if close < threshold:
+                            terminal_code = "neckline_invalidation"
+                            terminal_value = {
+                                "date": self.date_strings[i], "index": i,
+                                "level": line_value, "boundary": line_value,
+                                "threshold": threshold,
+                                "dynamic_structure_exit_price": dynamic_price,
+                                "structure_exit_floor": floor,
+                                "threshold_basis": threshold_basis,
+                                "atr_buffer": buf,
+                                "atr_multiple": PURE_NECKLINE_INVALIDATION_ATR_MULTIPLE,
+                                "close": close,
+                                "reason": "close_below_instance_frozen_boundary",
+                            }
                     else:
+                        buf = invalidation_atr_buffer(self.atr_values, i)
+                        if close < line_value - buf:
+                            terminal_code = "neckline_invalidation"
+                            terminal_value = {"date": self.date_strings[i], "index": i,
+                                              "level": line_value, "threshold": line_value - buf,
+                                              "atr_buffer": buf, "close": close,
+                                              "reason": "close_below_instance_frozen_boundary"}
+                    if terminal_code is None:
                         targets = details.get("targets") or {}
                         prices = targets.get("prices") or []
                         first_target = float(prices[0]) if prices else None
@@ -875,6 +905,7 @@ class DailyRecognitionSession:
                             terminal_value = {"date": self.date_strings[i], "index": i,
                                               "price": first_target}
                 elif pattern.state == "forming":
+                    buf = invalidation_atr_buffer(self.atr_values, i)
                     support = structure.get("support_lower", pattern.invalidation)
                     if support is not None and close < float(support) - buf:
                         terminal_code = "structure_invalidation"
@@ -2280,7 +2311,48 @@ def _invalidation_reference(pattern, session, last_index, last_date):
             "buffer_rule": "half_previous_atr14",
         }
 
-    if family in {"pure_neckline_bottom", "triangle_bottom"}:
+    if family == "pure_neckline_bottom":
+        line = pattern.neckline
+        if not isinstance(line, dict):
+            return None
+        if previous_atr is None:
+            return None
+        boundary = _at(line, last_index)
+        if boundary is None or not math.isfinite(boundary):
+            return None
+        buffer = pure_neckline_structure_exit_buffer(session.atr_values, last_index)
+        dynamic_price = float(boundary) - float(buffer)
+        breakout = evidence.get("neckline_breakout") or {}
+        breakout_map = breakout if isinstance(breakout, dict) else {}
+        dynamic_meta = breakout_map.get("dynamic_structure_exit")
+        confirmation_close = (dynamic_meta.get("confirmation_close")
+                              if isinstance(dynamic_meta, dict) else None)
+        if confirmation_close is None:
+            confirmation_close = breakout_map.get("close")
+        fraction = float(
+            dynamic_meta.get("floor_fraction", CONFIRMED_STRUCTURE_EXIT_FLOOR_FRACTION)
+            if isinstance(dynamic_meta, dict)
+            else CONFIRMED_STRUCTURE_EXIT_FLOOR_FRACTION
+        )
+        floor = breakout_structure_exit_floor(breakout_map, fraction=fraction)
+        threshold, threshold_basis = confirmed_structure_exit_threshold(
+            dynamic_price, floor)
+        reference = {
+            "boundary_kind": "frozen_neckline",
+            "boundary": float(boundary),
+            "atr14_previous": previous_atr,
+            "atr_multiple": PURE_NECKLINE_INVALIDATION_ATR_MULTIPLE,
+            "buffer": float(buffer),
+            "dynamic_structure_exit_price": dynamic_price,
+            "structure_exit_floor": floor,
+            "confirmation_close": (float(confirmation_close)
+                                   if confirmation_close is not None else None),
+            "floor_fraction": fraction,
+            "threshold": float(threshold),
+            "threshold_basis": threshold_basis,
+            "buffer_rule": "previous_atr14",
+        }
+    elif family == "triangle_bottom":
         line = pattern.neckline
         if not isinstance(line, dict):
             return None

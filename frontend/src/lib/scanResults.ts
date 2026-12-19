@@ -1,3 +1,4 @@
+import type { ScanBreakoutAttempt } from '../api/caisenApi';
 import { TERMINAL_PATTERN_STATES } from './scanFilters';
 
 export interface ScanResultsQueryParams {
@@ -12,12 +13,7 @@ export interface ScanResultsQueryParams {
   order?: string;
 }
 
-export interface BreakoutAttemptLike {
-  state?: string | null;
-  started_at?: string | null;
-  confirmed_at?: string | null;
-  required_close?: number | null;
-}
+export type BreakoutAttemptLike = ScanBreakoutAttempt;
 
 export interface ScanPatternLike {
   pattern_id?: string | null;
@@ -170,7 +166,7 @@ export function breakoutStatus(pattern?: ScanPatternLike | null): string {
     return `待确认 · 首次越界 ${attempt.started_at || '日期未记录'} · 冻结确认价 ${price}`;
   }
   if (attempt.state === 'confirmed') {
-    return `已确认 · ${attempt.confirmed_at || '日期未记录'} · 冻结确认价 ${price}`;
+    return `已确认 · ${attempt.started_at || '日期未记录'} · 冻结确认价 ${price}`;
   }
   const labels: Record<string, string> = {
     cancelled: '尝试已取消',

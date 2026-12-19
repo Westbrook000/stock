@@ -960,6 +960,27 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** ScanBreakoutAttempt */
+        ScanBreakoutAttempt: {
+            /** State */
+            state?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Boundary */
+            boundary?: number | null;
+            /** Atr14 Previous */
+            atr14_previous?: number | null;
+            /** Required Close */
+            required_close?: number | null;
+            /** Confirmed At */
+            confirmed_at?: string | null;
+            /** Events */
+            events?: {
+                [key: string]: unknown;
+            }[] | null;
+        } & {
+            [key: string]: unknown;
+        };
         /** ScanCreateRequest */
         ScanCreateRequest: {
             /** Timeframes */
@@ -1035,6 +1056,7 @@ export interface components {
             thumbnail?: {
                 [key: string]: unknown;
             } | null;
+            breakout_attempt?: components["schemas"]["ScanBreakoutAttempt"] | null;
         } & {
             [key: string]: unknown;
         };

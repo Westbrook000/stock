@@ -4,6 +4,7 @@ import {
   evidenceLabel,
   formatWatchLabelDetail,
   isInternalEvidence,
+  patternEndSummary,
   watchLabelClass,
   watchLabels,
 } from '../patternEvidence';
@@ -121,6 +122,31 @@ describe('patternEvidence', () => {
         value: { _cache: [1, 2] },
       }),
     ).toBe(true);
+  });
+});
+
+describe('patternEndSummary', () => {
+  it('describes the confirmed structure-exit threshold instead of the legacy 0.5 ATR copy', () => {
+    const text = patternEndSummary({
+      state: 'invalidated',
+      evidence: [
+        {
+          code: 'joint_lifecycle',
+          value: {
+            events: [
+              {
+                kind: 'invalidated',
+                date: '2026-12-10',
+                occurred_at: '2026-12-10',
+                reason: 'close_below_instance_frozen_boundary',
+              },
+            ],
+          },
+        },
+      ],
+    });
+    expect(text).toBe('失效 2026-12-10 · 收盘跌破冻结颈线结构退出阈值');
+    expect(text).not.toContain('−0.5 ATR');
   });
 });
 
@@ -249,16 +275,50 @@ describe('formatInvalidationReference', () => {
           code: 'invalidation_reference',
           value: {
             boundary_kind: 'frozen_neckline',
-            boundary: 5.577681858493427,
+            boundary: 6.0,
             atr14_previous: 0.2767657530379925,
-            buffer: 0.13838287651899625,
-            threshold: 5.439298981974431,
-            buffer_rule: 'half_previous_atr14',
+            atr_multiple: 2.5,
+            buffer: 0.6919143825949813,
+            dynamic_structure_exit_price: 5.308085617405019,
+            structure_exit_floor: 5.1,
+            confirmation_close: 6.0,
+            floor_fraction: 0.85,
+            threshold: 5.308085617405019,
+            threshold_basis: 'dynamic',
+            buffer_rule: 'previous_atr14',
           },
         },
       ],
     });
-    expect(text).toBe('确认后失效参考：收盘跌破 5.44（冻结颈线 5.58 − 0.5×前周 ATR 0.28）');
+    expect(text).toBe(
+      '确认后失效参考：收盘跌破 5.31（max(冻结颈线 6.00 − 2.5×前周 ATR 0.28, 确认日收盘×0.85)，动态结构价生效）',
+    );
+
+    const floorText = formatInvalidationReference({
+      timeframe: '1d',
+      evidence: [
+        {
+          code: 'invalidation_reference',
+          value: {
+            boundary_kind: 'frozen_neckline',
+            boundary: 6.0,
+            atr14_previous: 0.2768,
+            atr_multiple: 2.5,
+            buffer: 0.692,
+            dynamic_structure_exit_price: 5.308,
+            structure_exit_floor: 5.45,
+            confirmation_close: 6.4118,
+            floor_fraction: 0.85,
+            threshold: 5.45,
+            threshold_basis: 'floor',
+            buffer_rule: 'previous_atr14',
+          },
+        },
+      ],
+    });
+    expect(floorText).toBe(
+      '确认后失效参考：收盘跌破 5.45（max(冻结颈线 6.00 − 2.5×前日 ATR 0.28, 确认日收盘×0.85)，固定底线生效）',
+    );
 
     expect(
       formatInvalidationReference({

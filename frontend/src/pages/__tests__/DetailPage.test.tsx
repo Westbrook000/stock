@@ -48,7 +48,7 @@ describe('DetailPage', () => {
     vi.unstubAllGlobals();
   });
 
-  it('switches timeframe when clicking historical pattern, clears on 回到最新, and navigates back to scan', async () => {
+  it('filters pattern lists by current timeframe, keeps historical selection flow, and navigates back to scan', async () => {
     const bars = makeBars(40);
     const weeklyPattern = {
       pattern_id: 'hist-w-1',
@@ -75,8 +75,15 @@ describe('DetailPage', () => {
         { code: 'target_reached', value: { index: 30, date: bars[30].date, price: 11.4 } },
       ],
     };
+    const dailyPattern = {
+      ...weeklyPattern,
+      pattern_id: 'active-d-1',
+      timeframe: '1d',
+      state: 'confirmed',
+      evidence: [],
+    };
 
-    const dailyResponse = {
+    const baseResponse = {
       code: '000001',
       kind: 'stock',
       timeframe: '1d',
@@ -93,12 +100,12 @@ describe('DetailPage', () => {
         other_confirmed_patterns: [],
         conflict: false,
       },
-      patterns: [weeklyPattern],
+      patterns: [dailyPattern, weeklyPattern],
       decision: {
         action: 'WAIT',
         explanation: '等待有效突破',
         reason_codes: ['no_confirmed_actionable_pattern'],
-        patterns: [weeklyPattern],
+        patterns: [dailyPattern, weeklyPattern],
         timeframe_conflict: false,
         rank: { confirmed_timeframes: 0 },
       },
@@ -110,7 +117,7 @@ describe('DetailPage', () => {
       return {
         ok: true,
         status: 200,
-        text: async () => JSON.stringify({ ...dailyResponse, timeframe: tf }),
+        text: async () => JSON.stringify({ ...baseResponse, timeframe: tf }),
       };
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -118,17 +125,28 @@ describe('DetailPage', () => {
     renderDetail();
 
     await waitFor(() => {
-      expect(screen.getByText(/已结束的历史形态（1）/)).toBeInTheDocument();
+      expect(screen.getAllByText('查看识别依据')).toHaveLength(1);
     });
+    // Daily page only shows daily patterns; weekly historical pattern is hidden.
+    expect(screen.getAllByText('查看识别依据')).toHaveLength(1);
+    expect(screen.queryByText(/已结束的历史形态/)).not.toBeInTheDocument();
 
-    // Click 查看该形态 on the weekly historical pattern
-    const showBtn = screen.getByRole('button', { name: '查看该形态' });
-    fireEvent.click(showBtn);
+    // Switching to weekly shows only the weekly pattern.
+    fireEvent.click(screen.getByRole('button', { name: '周线' }));
+    await waitFor(() => {
+      expect(screen.getByText(/周线 · 纯颈线大底，目标已达/)).toBeInTheDocument();
+    });
+    expect(screen.getByText(/已结束的历史形态（1）/)).toBeInTheDocument();
+    expect(screen.getAllByText('查看识别依据')).toHaveLength(1);
+    expect(screen.queryByText(/日线 · 纯颈线大底，价格确认/)).not.toBeInTheDocument();
 
-    // Should switch to 1w analysis and show the pattern summary
+    // Click 查看该形态 on the weekly historical pattern.
+    fireEvent.click(screen.getByRole('button', { name: '查看该形态' }));
     await waitFor(() => {
       expect(
-        fetchMock.mock.calls.some(([url]) => String(url).includes('timeframe=1w')),
+        fetchMock.mock.calls.some(
+          ([url]) => String(url).includes('timeframe=1w') && String(url).includes('code=000001'),
+        ),
       ).toBe(true);
     });
     await waitFor(() => {
@@ -452,6 +470,82 @@ describe('DetailPage optimization behaviors', () => {
     expect(screen.getByText('支撑底价').closest('details')).toBe(summaries[1].closest('details'));
     expect(screen.getByText('支撑底价').closest('details')).not.toHaveAttribute('open');
   });
+
+  it('renders baseline bull flag fixed structure exit invalidation reference', async () => {
+    const bars = makeBars(30);
+    const flag = {
+      pattern_id: 'flag-floor',
+      code: '001313',
+      kind: 'stock',
+      timeframe: '1d',
+      pattern_type: 'bull_flag',
+      direction: 'bullish',
+      state: 'confirmed',
+      formed_at: bars[2].date,
+      formation_start: bars[2].date,
+      formation_end: bars[10].date,
+      formation_bars: 9,
+      confirmation_date: bars[12].date,
+      key_points: {
+        pivot_1_index: 2,
+        pivot_1_date: bars[2].date,
+        pivot_1: 6.43,
+        pivot_2_index: 6,
+        pivot_2_date: bars[6].date,
+        pivot_2: 8.78,
+        pivot_3_index: 9,
+        pivot_3_date: bars[9].date,
+        pivot_3: 8.13,
+        latest_anchor_index: 10,
+      },
+      neckline: { slope: 0, intercept: 8.78 },
+      evidence: [
+        {
+          code: 'flag_geometry',
+          value: {
+            pole_lo0_date: bars[2].date,
+            pole_hi0_date: bars[6].date,
+            known_at: bars[10].date,
+            pole_bars: 5,
+            pole_gain_pct: 0.3,
+            pole_er: 0.8,
+            flag_bars: 4,
+            correction_ratio: 0.25,
+            channel_width_ratio: 0.2,
+            max_wick_pierce_atr: 0.4,
+          },
+        },
+        {
+          code: 'invalidation_reference',
+          value: {
+            boundary_kind: 'structure_exit_price',
+            boundary: 11.4724,
+            threshold: 11.4724,
+            buffer: 0.0,
+            buffer_rule: 'fixed_structure_exit',
+          },
+        },
+      ],
+    };
+    stubAnalysis(
+      analysisPayload({
+        data_quality: { quality_status: 'usable' },
+        patterns: [flag],
+        decision: {
+          ...analysisPayload().decision,
+          patterns: [flag],
+        },
+      }),
+    );
+
+    renderDetail('/detail?code=001313&kind=stock&timeframe=1d&pattern_id=flag-floor');
+
+    await waitFor(() => {
+      expect(
+        screen.getByText('确认后失效参考：收盘跌破 11.47（结构退出价 11.47）'),
+      ).toBeInTheDocument();
+    });
+  });
 });
 
 describe('DetailPage watch labels', () => {
@@ -481,7 +575,8 @@ describe('DetailPage watch labels', () => {
       patterns: [],
       decision: {
         action: 'WATCH',
-        explanation: '观察',
+        explanation:
+          '突破后回调至颈线附近，观察回踩企稳；突破后回调至突破K线低点附近，观察回踩企稳。',
         reason_codes: [
           'post_breakout_pullback_to_neckline',
           'post_breakout_pullback_to_breakout_low',
@@ -513,11 +608,17 @@ describe('DetailPage watch labels', () => {
                 code: 'invalidation_reference',
                 value: {
                   boundary_kind: 'frozen_neckline',
-                  boundary: 5.5777,
+                  boundary: 6.0,
                   atr14_previous: 0.2768,
-                  buffer: 0.1384,
-                  threshold: 5.4393,
-                  buffer_rule: 'half_previous_atr14',
+                  atr_multiple: 2.5,
+                  buffer: 0.692,
+                  dynamic_structure_exit_price: 5.308,
+                  structure_exit_floor: 5.2,
+                  confirmation_close: 6.1176,
+                  floor_fraction: 0.85,
+                  threshold: 5.308,
+                  threshold_basis: 'dynamic',
+                  buffer_rule: 'previous_atr14',
                 },
               },
             ],
@@ -617,12 +718,16 @@ describe('DetailPage watch labels', () => {
       '回调至突破K线低点附近：突破K线低点 9.700 · 容差 ±0.500（9.200–10.200） · 当前收盘 10.020，高于突破K线低点 0.320',
     );
     expect(matchedCard).toHaveTextContent(
-      '确认后失效参考：收盘跌破 5.44（冻结颈线 5.58 − 0.5×前日 ATR 0.28）',
+      '确认后失效参考：收盘跌破 5.31（max(冻结颈线 6.00 − 2.5×前日 ATR 0.28, 确认日收盘×0.85)，动态结构价生效）',
     );
     expect(matchedCard).not.toHaveTextContent('距水平');
 
     const decisionCard = screen.getByText(/原因：/).closest('section');
     expect(decisionCard).not.toBeNull();
+    expect(decisionCard).toHaveTextContent(
+      '突破后回调至颈线附近，观察回踩企稳；突破后回调至突破K线低点附近，观察回踩企稳。',
+    );
+    expect(decisionCard?.textContent).not.toMatch(/。；|；。|。。|；；/);
     expect(decisionCard?.querySelector('[data-label-kind]')).toBeNull();
     expect(decisionCard).not.toHaveTextContent('容差');
     expect(decisionCard).not.toHaveTextContent('颈线 10.000');

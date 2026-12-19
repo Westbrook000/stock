@@ -497,8 +497,17 @@ def attach_joint_lifecycle(pattern, discovered_at=None, discovery_kind="session_
     invalidation = (values.get("neckline_invalidation") or values.get("structure_invalidation")
                     or values.get("structure_window_invalidation"))
     if isinstance(invalidation, dict) and invalidation.get("date"):
+        invalidation_fields = {
+            key: invalidation[key]
+            for key in (
+                "threshold", "dynamic_structure_exit_price", "structure_exit_floor",
+                "threshold_basis", "atr_buffer", "atr_multiple", "close",
+            )
+            if invalidation.get(key) is not None
+        }
         record_event("invalidated", invalidation["date"], boundary=invalidation.get("level"),
-                     reason=invalidation.get("reason", "close_below_instance_boundary"))
+                     reason=invalidation.get("reason", "close_below_instance_boundary"),
+                     **invalidation_fields)
     target = values.get("target_reached")
     if isinstance(target, dict) and target.get("date"):
         record_event("target_reached", target["date"], price=target.get("price"))

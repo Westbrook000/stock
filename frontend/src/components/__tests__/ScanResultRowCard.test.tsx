@@ -124,7 +124,7 @@ describe('ScanResultRowCard watch labels', () => {
       </MemoryRouter>,
     );
     const confirmedCard = container.querySelector('article');
-    expect(confirmedCard).toHaveTextContent('已确认 · 2026-12-09 · 冻结确认价 11.800');
+    expect(confirmedCard).toHaveTextContent('已确认 · 2026-12-05 · 冻结确认价 11.800');
     expect(confirmedCard).not.toHaveTextContent('冻结确认价 —');
 
     rerender(

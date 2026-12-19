@@ -24,8 +24,11 @@ from caisen.pattern_engine.main_bottoms import (
 )
 from caisen.pattern_engine.patterns import PATTERN_LABELS
 from caisen.pattern_engine.primitives import (
+    CONFIRMED_STRUCTURE_EXIT_FLOOR_FRACTION,
+    MAIN_BOTTOM_INVALIDATION_ATR_MULTIPLE,
     breakout_structure_exit_floor,
     build_main_bottom_dynamic_exit,
+    confirmed_structure_exit_floor,
     confirmed_structure_exit_threshold,
     flag_structure_exit_buffer,
     invalidation_atr_buffer,
@@ -41,23 +44,6 @@ from caisen.research_config import recognition_context_snapshot
 ENGINE_VERSION = "caisen-joint-pattern-session-v14-triangle-first-upper-touch"
 BOUNDARY_FIRST_ENGINE_VERSION = ENGINE_VERSION
 SOURCE_RULE_VERSION = str(MAIN_RULES.get("source_rule_version", "unknown"))
-CONFIRMED_FLAG_STRUCTURE_EXIT_FLOOR_FRACTION = 0.85
-
-
-def _flag_structure_exit_floor(dynamic_exit, breakout):
-    floor = dynamic_exit.get("structure_exit_floor")
-    if floor is not None:
-        return float(floor)
-    confirmation_close = dynamic_exit.get("confirmation_close")
-    if confirmation_close is None and isinstance(breakout, dict):
-        confirmation_close = breakout.get("close")
-    if confirmation_close is None:
-        return None
-    fraction = float(dynamic_exit.get(
-        "floor_fraction", CONFIRMED_FLAG_STRUCTURE_EXIT_FLOOR_FRACTION))
-    return float(confirmation_close) * fraction
-
-
 class DailyRecognitionSession:
     """Causal daily recognizer. Bars, ATR and confirmed pivots are retained."""
 
@@ -1150,20 +1136,22 @@ class DailyRecognitionSession:
 
     def _finalize_confirmed_bull_flag(self, pattern, date, known_date, out):
         """Register a confirmed bull_flag instance as an independent pattern."""
-        if getattr(self.recognition_config, "dynamic_flag_exit", False):
-            breakout = next(item["value"] for item in pattern.evidence
-                            if item.get("code") == "flag_breakout")
-            if breakout.get("structure_exit_price") is not None:
-                confirmation_close = float(breakout.get("close", self.close_values[-1]))
-                breakout["dynamic_structure_exit"] = {
-                    "upper_rail": deepcopy(pattern.neckline),
-                    "confirmation_index": int(pattern.confirmed_at),
-                    "confirmation_atr14": self.atr_values[-1],
-                    "confirmation_close": confirmation_close,
-                    "tick_size": self.tick_size,
-                    "structure_exit_floor": confirmation_close * CONFIRMED_FLAG_STRUCTURE_EXIT_FLOOR_FRACTION,
-                    "floor_fraction": CONFIRMED_FLAG_STRUCTURE_EXIT_FLOOR_FRACTION,
-                }
+        breakout = next(
+            (item["value"] for item in pattern.evidence
+             if item.get("code") == "flag_breakout"),
+            None,
+        )
+        if isinstance(breakout, dict) and isinstance(pattern.neckline, dict):
+            confirmation_close = float(breakout.get("close", self.close_values[-1]))
+            breakout["dynamic_structure_exit"] = {
+                "upper_rail": deepcopy(pattern.neckline),
+                "confirmation_index": int(pattern.confirmed_at),
+                "confirmation_atr14": float(self.atr_values[-1]),
+                "confirmation_close": confirmation_close,
+                "tick_size": self.tick_size,
+                "structure_exit_floor": confirmed_structure_exit_floor(confirmation_close),
+                "floor_fraction": CONFIRMED_STRUCTURE_EXIT_FLOOR_FRACTION,
+            }
         flag_lifecycle = next(item["value"] for item in pattern.evidence
                               if item.get("code") == "flag_lifecycle")
         flag_lifecycle["selection_at_confirmation"] = {
@@ -1415,7 +1403,7 @@ class DailyRecognitionSession:
                 boundary = _at(dynamic_exit["upper_rail"], coord_index)
                 buf = flag_structure_exit_buffer(self.atr_values[index - 1], dynamic_exit["tick_size"])
                 dynamic_threshold = float(boundary) - float(buf)
-                structure_exit_floor = _flag_structure_exit_floor(dynamic_exit, breakout)
+                structure_exit_floor = breakout_structure_exit_floor(breakout)
                 threshold, threshold_basis = confirmed_structure_exit_threshold(
                     dynamic_threshold, structure_exit_floor)
             else:
@@ -1941,65 +1929,132 @@ class DailyRecognitionSession:
             previous_atr = self.atr_values[i - 1]
             if not np.isfinite(previous_atr) or previous_atr <= 0:
                 continue
-            previous_level = _at(line, i - 1)
-            previous_required = previous_level + max(minimum_ticks, buffer_multiple * self.atr_values[i - 2]
-                                                     if i > 1 else minimum_ticks)
-            if float(self.bars[i - 1]["close"]) > previous_required:
-                continue
-            required = _at(line, i) + max(minimum_ticks, buffer_multiple * previous_atr)
-            if float(self.bars[i]["close"]) > required:
+            close_now = float(self.bars[i]["close"])
+            pending_attempt = detail.get("neckline_breakout_attempt")
+            pending_attempt = (pending_attempt
+                               if isinstance(pending_attempt, dict)
+                               and pending_attempt.get("state") == "waiting" else None)
+            ready = max(frozen_index, structure_known_index)
+            if pending_attempt is not None:
+                started_index = int(pending_attempt.get("started_index", i))
+                started_at = str(pending_attempt.get("started_at") or current_date)
+                boundary_at_start = float(pending_attempt.get(
+                    "boundary_at_start", _at(line, started_index)))
+                attempt_atr = float(pending_attempt.get(
+                    "atr14_previous", self.atr_values[max(started_index - 1, 0)]))
+                candidate_id = pending_attempt.get("candidate_id")
+                required = float(pending_attempt.get(
+                    "required_close",
+                    boundary_at_start + max(minimum_ticks, buffer_multiple * attempt_atr)))
+                attempt_events = deepcopy(pending_attempt.get("events") or [])
+                if not (close_now > required and close_now >= float(_at(line, i))):
+                    continue
+            else:
+                previous_level = _at(line, i - 1)
+                previous_required = previous_level + max(minimum_ticks, buffer_multiple * self.atr_values[i - 2]
+                                                         if i > 1 else minimum_ticks)
+                if float(self.bars[i - 1]["close"]) > previous_required:
+                    continue
+                required = _at(line, i) + max(minimum_ticks, buffer_multiple * previous_atr)
+                if close_now <= required:
+                    continue
                 from caisen.pattern_engine.structure_boundary import FrozenBoundary, first_buffered_crossing
                 boundary = FrozenBoundary("audit", float(line["slope"]), float(line["intercept"]))
-                ready = max(frozen_index, structure_known_index)
                 first = first_buffered_crossing(
                     self.close_values, self.atr_values, boundary, ready + 1, i, self.tick_size,
                     self.boundary_crossing_cache, buffer_multiple=buffer_multiple,
                     minimum_ticks=float(rules.get("minimum_buffer_ticks", 2)))
                 if first != i:
                     continue
-                targets = next((item["value"] for item in pattern.evidence if item["code"] == "targets"), {})
-                apex = targets.get("triangle_apex_index") if isinstance(targets, dict) else None
-                if pattern.pattern_type == "triangle_bottom" and apex is not None:
-                    trough_index = int(pattern.key_points["first_trough_index"])
-                    position = (i - trough_index) / max(float(apex) - trough_index, 1.0)
-                    if not 0.5 <= position <= 0.75:
-                        continue
-                if current_date < (self._candidate_maturity_date(candidate) or "9999-12-31"):
-                    self._record_premature_boundary(candidate, pattern, i, _at(line, i),
-                                                    required - _at(line, i), previous_atr)
-                    self._retire_main_pattern(pattern)
-                    candidate.update(pattern=None, needs_initial_eval=True)
+                started_index = i
+                while (started_index > ready + 1
+                       and float(self.close_values[started_index - 1])
+                       > float(_at(line, started_index - 1))):
+                    started_index -= 1
+                started_at = self.date_strings[started_index]
+                boundary_at_start = float(_at(line, started_index))
+                attempt_atr = float(self.atr_values[started_index - 1]
+                                    if started_index > 0 else self.atr_values[started_index])
+                required = float(boundary_at_start + max(
+                    minimum_ticks, buffer_multiple * attempt_atr))
+                if close_now <= required:
                     continue
-                snapshot = deepcopy(pattern)
-                snapshot.state = "confirmed"
-                snapshot.confirmation_date = current_date
-                snapshot.confirmed_at = i
-                snapshot.last_observed_date = current_date
-                for item in snapshot.evidence:
-                    if item["code"] == "neckline_selection":
-                        item["value"].update({"formation_coverage": dict(candidate["formation_guard"]),
-                                               "decline_check": decline})
-                for item in snapshot.evidence:
-                    if item["code"] == "main_structure":
-                        item["value"].update({"signal_eligible": True,
-                                              "eligibility_reason": "price_breakout_confirmed",
-                                              "observed_date": current_date})
-                    elif item["code"] == "neckline_breakout":
-                        item["value"] = {
-                            "date": current_date, "index": i,
-                            "close": float(self.bars[i]["close"]),
-                            "frozen_neckline": float(_at(line, i)),
-                            "required_close": float(required),
-                            "atr14_previous": float(previous_atr),
-                            "tolerance": float(required - _at(line, i)),
-                            "dynamic_structure_exit": build_main_bottom_dynamic_exit(
-                                line, i, float(self.atr_values[i]),
-                                float(self.bars[i]["close"]), tick_size=self.tick_size),
-                        }
-                self._remember_consumed_boundary(
-                    candidate, self._pattern_boundary_phase(snapshot, i, "buffered_breakout"))
-                candidate["pattern"] = deepcopy(snapshot)
-                candidates.append(snapshot)
+                candidate_id = selection.get("selected_candidate_id")
+                attempt_events = [{
+                    "kind": "attempt_started",
+                    "index": started_index,
+                    "date": started_at,
+                    "candidate_id": candidate_id,
+                    "boundary": boundary_at_start,
+                    "required_close": required,
+                    "atr14_previous": attempt_atr,
+                    "buffer": float(required - boundary_at_start),
+                }]
+            targets = next((item["value"] for item in pattern.evidence if item["code"] == "targets"), {})
+            apex = targets.get("triangle_apex_index") if isinstance(targets, dict) else None
+            if pattern.pattern_type == "triangle_bottom" and apex is not None:
+                trough_index = int(pattern.key_points["first_trough_index"])
+                position = (i - trough_index) / max(float(apex) - trough_index, 1.0)
+                if not 0.5 <= position <= 0.75:
+                    continue
+            if current_date < (self._candidate_maturity_date(candidate) or "9999-12-31"):
+                self._record_premature_boundary(candidate, pattern, i, _at(line, i),
+                                                required - _at(line, i), previous_atr)
+                self._retire_main_pattern(pattern)
+                candidate.update(pattern=None, needs_initial_eval=True)
+                continue
+            confirmation_event = {
+                "kind": "confirmed",
+                "index": i,
+                "date": current_date,
+                "candidate_id": candidate_id,
+                "close": close_now,
+                "boundary": float(_at(line, i)),
+                "required_close": required,
+                "attempt_started_at": started_at,
+            }
+            attempt_events.append(confirmation_event)
+            breakout_payload = {
+                "date": current_date,
+                "index": i,
+                "close": close_now,
+                "frozen_neckline": boundary_at_start,
+                "required_close": required,
+                "atr14_previous": attempt_atr,
+                "tolerance": float(required - boundary_at_start),
+                "candidate_id": candidate_id,
+                "attempt_started_at": started_at,
+                "attempt_started_index": int(started_index),
+                "attempt_started_date": started_at,
+                "attempt_events": attempt_events,
+                "dynamic_structure_exit": build_main_bottom_dynamic_exit(
+                    line, i, float(self.atr_values[i]), close_now,
+                    tick_size=self.tick_size),
+            }
+            snapshot = deepcopy(pattern)
+            snapshot.state = "confirmed"
+            snapshot.confirmation_date = current_date
+            snapshot.confirmed_at = i
+            snapshot.last_observed_date = current_date
+            snapshot.evidence = [
+                item for item in snapshot.evidence
+                if item.get("code") != "neckline_breakout_attempt"
+            ]
+            for item in snapshot.evidence:
+                if item["code"] == "neckline_selection":
+                    item["value"].update({"formation_coverage": dict(candidate["formation_guard"]),
+                                           "decline_check": decline})
+            for item in snapshot.evidence:
+                if item["code"] == "main_structure":
+                    item["value"].update({"signal_eligible": True,
+                                          "eligibility_reason": "price_breakout_confirmed",
+                                          "observed_date": current_date})
+                elif item["code"] == "neckline_breakout":
+                    item["value"] = deepcopy(breakout_payload)
+            self._remember_consumed_boundary(
+                candidate, self._pattern_boundary_phase(snapshot, i, "buffered_breakout"))
+            candidate["pattern"] = deepcopy(snapshot)
+            candidates.append(snapshot)
         if not candidates:
             return []
         pool = [item.get("pattern") for item in self.active.values() if item.get("pattern") is not None]
@@ -2361,24 +2416,25 @@ def _invalidation_reference(pattern, session, last_index, last_date):
         buffer = main_bottom_structure_exit_buffer(session.atr_values, last_index)
         dynamic_price = float(boundary) - float(buffer)
         breakout = evidence.get("neckline_breakout") or {}
-        dynamic_meta = (breakout.get("dynamic_structure_exit")
-                        if isinstance(breakout, dict) else None)
-        confirmation_close = None
-        fraction = float(dynamic_meta.get("floor_fraction", CONFIRMED_FLAG_STRUCTURE_EXIT_FLOOR_FRACTION)
-                         if isinstance(dynamic_meta, dict)
-                         else CONFIRMED_FLAG_STRUCTURE_EXIT_FLOOR_FRACTION)
-        if isinstance(dynamic_meta, dict):
-            confirmation_close = dynamic_meta.get("confirmation_close")
-        if confirmation_close is None and isinstance(breakout, dict):
-            confirmation_close = breakout.get("close")
-        floor = breakout_structure_exit_floor(breakout, fraction=fraction)
+        breakout_map = breakout if isinstance(breakout, dict) else {}
+        dynamic_meta = breakout_map.get("dynamic_structure_exit")
+        confirmation_close = (dynamic_meta.get("confirmation_close")
+                              if isinstance(dynamic_meta, dict) else None)
+        if confirmation_close is None:
+            confirmation_close = breakout_map.get("close")
+        fraction = float(
+            dynamic_meta.get("floor_fraction", CONFIRMED_STRUCTURE_EXIT_FLOOR_FRACTION)
+            if isinstance(dynamic_meta, dict)
+            else CONFIRMED_STRUCTURE_EXIT_FLOOR_FRACTION
+        )
+        floor = breakout_structure_exit_floor(breakout_map, fraction=fraction)
         threshold, threshold_basis = confirmed_structure_exit_threshold(
             dynamic_price, floor)
         reference = {
             "boundary_kind": "frozen_neckline",
             "boundary": float(boundary),
             "atr14_previous": previous_atr,
-            "atr_multiple": 1.0,
+            "atr_multiple": MAIN_BOTTOM_INVALIDATION_ATR_MULTIPLE,
             "buffer": float(buffer),
             "dynamic_structure_exit_price": dynamic_price,
             "structure_exit_floor": floor,
@@ -2419,12 +2475,13 @@ def _invalidation_reference(pattern, session, last_index, last_date):
             tick_size = float(dynamic_exit.get("tick_size") or session.tick_size)
             buffer = flag_structure_exit_buffer(previous_atr or 0.0, tick_size)
             dynamic_threshold = float(boundary) - float(buffer)
-            floor = _flag_structure_exit_floor(dynamic_exit, breakout)
+            breakout_map = breakout if isinstance(breakout, dict) else {}
+            floor = breakout_structure_exit_floor(breakout_map)
             threshold, threshold_basis = confirmed_structure_exit_threshold(
                 dynamic_threshold, floor)
             confirmation_close = dynamic_exit.get("confirmation_close")
-            if confirmation_close is None and isinstance(breakout, dict):
-                confirmation_close = breakout.get("close")
+            if confirmation_close is None:
+                confirmation_close = breakout_map.get("close")
             reference = {
                 "boundary_kind": "dynamic_structure_exit",
                 "boundary": float(boundary),
@@ -2436,7 +2493,7 @@ def _invalidation_reference(pattern, session, last_index, last_date):
                 "confirmation_close": (float(confirmation_close)
                                        if confirmation_close is not None else None),
                 "floor_fraction": float(dynamic_exit.get(
-                    "floor_fraction", CONFIRMED_FLAG_STRUCTURE_EXIT_FLOOR_FRACTION)),
+                    "floor_fraction", CONFIRMED_STRUCTURE_EXIT_FLOOR_FRACTION)),
                 "threshold": float(threshold),
                 "threshold_basis": threshold_basis,
                 "buffer_rule": "max_two_ticks_or_previous_atr14",

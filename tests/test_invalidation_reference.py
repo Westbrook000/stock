@@ -88,17 +88,26 @@ def test_confirmed_bull_flag_exports_its_structure_exit_reference():
     evidence = _evidence(pattern)
     reference = evidence["invalidation_reference"]
     breakout = evidence["flag_breakout"]
+    index = len(bars) - 1
+    boundary = pattern.neckline["slope"] * index + pattern.neckline["intercept"]
+    previous_atr = _atr_previous(bars, index)
+    expected_dynamic = boundary - max(0.02, previous_atr)
+    expected_floor = breakout["close"] * 0.85
 
-    assert reference["boundary_kind"] == "structure_exit_price"
-    assert reference["buffer_rule"] == "fixed_structure_exit"
-    assert reference["buffer"] == 0.0
-    assert reference["boundary"] == pytest.approx(breakout["structure_exit_price"])
-    assert reference["threshold"] == pytest.approx(breakout["structure_exit_price"])
+    assert evidence["flag_breakout"]["dynamic_structure_exit"]["upper_rail"] == pattern.neckline
+    assert reference["boundary_kind"] == "dynamic_structure_exit"
+    assert reference["buffer_rule"] == "max_two_ticks_or_previous_atr14"
+    assert reference["boundary"] == pytest.approx(boundary)
+    assert reference["buffer"] == pytest.approx(max(0.02, previous_atr))
+    assert reference["dynamic_structure_exit_price"] == pytest.approx(expected_dynamic)
+    assert reference["structure_exit_floor"] == pytest.approx(expected_floor)
+    assert reference["threshold"] == pytest.approx(max(expected_dynamic, expected_floor))
+    assert reference["threshold_basis"] == "dynamic"
 
 
 def test_terminal_patterns_do_not_export_a_current_invalidation_reference():
     bars = _make_bull_flag_v2_bars(osc_scale=2.3, clear_hi0_offset=None)
-    bars.loc[38, ["open", "high", "low", "close"]] = [11.7, 11.75, 11.35, 11.4]
+    bars.loc[38, ["open", "high", "low", "close"]] = [11.7, 11.75, 9.95, 10.0]
     bars.loc[39, ["open", "high", "low", "close"]] = [11.3, 11.9, 11.25, 11.9]
     with recognition_experiment(resolve_named_experiment("unified_bull_flag")):
         result = recognize_daily_history(bars, "000001", "stock",

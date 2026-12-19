@@ -243,6 +243,84 @@ def test_forming_flag_candidate_still_uses_forming_retracement_expiry():
     assert lifecycle["events"][-1]["reason"] == "flag_max_retracement"
 
 
+@pytest.mark.parametrize(
+    "profile",
+    ["unified_bull_flag_complete_pole", "unified_bull_flag", "unified_bull_flag_dynamic_exit"],
+)
+def test_every_confirmed_flag_profile_uses_dynamic_exit_and_confirmation_floor(profile):
+    frame = _make_bull_flag_v2_bars(osc_scale=2.3, clear_hi0_offset=None)
+    with recognition_experiment(resolve_named_experiment(profile)):
+        result = recognize_daily_history(
+            frame, "000001", "stock", tick_size=0.01, scan_pattern_types={"bull_flag"}
+        )
+    pattern = _original_flag_pattern(result)
+    evidence = _pattern_evidence(pattern)
+    breakout = evidence["flag_breakout"]
+    dynamic_exit = breakout["dynamic_structure_exit"]
+    floor = breakout["close"] * 0.85
+
+    assert dynamic_exit["upper_rail"] == pattern.neckline
+    assert dynamic_exit["confirmation_close"] == pytest.approx(breakout["close"])
+    assert dynamic_exit["structure_exit_floor"] == pytest.approx(floor)
+    assert dynamic_exit["floor_fraction"] == pytest.approx(0.85)
+    reference = evidence["invalidation_reference"]
+    assert reference["boundary_kind"] == "dynamic_structure_exit"
+    assert reference["structure_exit_floor"] == pytest.approx(floor)
+    assert reference["threshold"] == pytest.approx(
+        max(reference["dynamic_structure_exit_price"], floor)
+    )
+
+
+def test_backtrader_structure_exit_floor_uses_configured_stop_fraction():
+    from caisen.backtest import BacktraderExecutionAdapter
+
+    frame = pd.DataFrame([
+        ("2024-01-01", 100, 101, 99, 100),
+        ("2024-01-02", 100, 100, 94, 96),
+        ("2024-01-03", 96, 96, 93, 94.78571428571429),
+        ("2024-01-04", 94.78571428571429, 95, 93, 93),
+        ("2024-01-05", 98.0, 98.0, 90.0, 90.0),
+        ("2024-01-08", 90, 91, 89, 90),
+    ], columns=pd.Index(["date", "open", "high", "low", "close"])).assign(volume=1000)
+    pattern = {
+        "pattern_id": "flag-policy-floor",
+        "pattern_type": "bull_flag",
+        "key_points": {"pivot_1": 70, "pivot_2": 115, "pivot_5": 89},
+        "evidence": [{"code": "flag_breakout", "value": {
+            "prior_high": 115,
+            "measured_target_locked": True,
+            "structure_exit_price": 100,
+            "dynamic_structure_exit": {
+                "upper_rail": {"slope": -1.0, "intercept": 200},
+                "confirmation_index": 100,
+                "confirmation_atr14": 3,
+                "confirmation_close": 100,
+                "tick_size": 0.01,
+            },
+        }}],
+    }
+    signal = {"signal_date": "2024-01-01", "entry_date": "2024-01-02",
+              "pattern_ids": ["flag-policy-floor"], "pattern_types": ["bull_flag"],
+              "pattern": pattern}
+    result = BacktraderExecutionAdapter().execute_trade(
+        frame,
+        signal,
+        policy={
+            "cash": 100000.0,
+            "lot_size": 100,
+            "fixed_notional": 100000.0,
+            "stop_fraction": 0.10,
+        },
+    )
+    [trade] = result["trades"]
+    assert trade["entry_price"] == pytest.approx(100.0)
+    assert trade["stop_price"] == pytest.approx(90.0)
+    assert trade["structure_exit_signal_floor"] == pytest.approx(90.0)
+    assert trade["structure_exit_signal_price"] == pytest.approx(
+        trade["structure_exit_signal_dynamic_price"]
+    )
+
+
 def test_backtest_floor_binding_keeps_intraday_stop_priority_over_structure_exit():
     from caisen.backtest import simulate_fixed_trades
 

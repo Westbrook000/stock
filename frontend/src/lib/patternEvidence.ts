@@ -344,7 +344,7 @@ export const LIFECYCLE_END_REASONS: Record<string, string> = {
   triangle_first_breakout_outside_window: '首次突破位置不合格',
   triangle_breakout_window_ended: '突破窗口结束',
   close_below_instance_structural_support: '收盘跌破结构支撑（−0.5 ATR）',
-  close_below_instance_frozen_boundary: '收盘跌回冻结颈线下方（−0.5 ATR）',
+  close_below_instance_frozen_boundary: '收盘跌破冻结颈线结构退出阈值',
 };
 
 export function patternEndSummary(pattern: {
@@ -477,10 +477,13 @@ export function formatInvalidationReference(pattern?: {
   const dynamicThreshold = watchNumber(reference.dynamic_structure_exit_price);
   const structureFloor = watchNumber(reference.structure_exit_floor);
   if (dynamicThreshold !== null && structureFloor !== null) {
-    const fraction = watchNumber(reference.floor_fraction) ?? 0.85;
-    const fractionText = String(Number(fraction.toFixed(4)));
+    const fraction = watchNumber(reference.floor_fraction);
     const basis = reference.threshold_basis === 'floor' ? '固定底线生效' : '动态结构价生效';
-    const formula = `max(${dynamicFormula}, 确认日收盘×${fractionText})`;
+    const floorFormula =
+      fraction === null
+        ? `固定底线 ${formatNumber(structureFloor)}`
+        : `确认日收盘×${String(Number(fraction.toFixed(4)))}`;
+    const formula = `max(${dynamicFormula}, ${floorFormula})`;
     return `确认后失效参考：收盘跌破 ${formatNumber(threshold)}（${formula}，${basis}）`;
   }
   let formula = `${boundaryName} ${formatNumber(boundary)}`;

@@ -1554,6 +1554,7 @@ def _make_main_pattern(bars, code, kind, timeframe, family, sequence, pivots,
                         "candidate_id": candidate_id, "attempt_events": list(attempt.events)}
                     item["attempt_started_index"] = int(attempt.start_index)
                     item["attempt_started_date"] = attempt.start_date
+                    item["attempt_started_at"] = attempt.start_date
                     pending_breakout = {"candidate": chosen_candidate, "item": item}
                     triangle_attempts.pop(candidate_id, None)
                 continue
@@ -1581,6 +1582,7 @@ def _make_main_pattern(bars, code, kind, timeframe, family, sequence, pivots,
                     "candidate_id": candidate_id, "attempt_events": list(attempt.events)}
                 item["attempt_started_index"] = int(attempt.start_index)
                 item["attempt_started_date"] = attempt.start_date
+                item["attempt_started_at"] = attempt.start_date
                 pending_breakout = {"candidate": chosen_candidate, "item": item}
             else:
                 triangle_attempts[candidate_id] = attempt

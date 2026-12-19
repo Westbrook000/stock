@@ -516,6 +516,58 @@ def test_triangle_bottom_scan_and_backtest_dynamic_exit_parity():
     assert trade["exit_price"] == pytest.approx(trigger_close + 0.05)
 
 
+def test_runtime_confirmed_triangle_attempt_metadata_survives_scan_summary():
+    from caisen.scan_summary import representative_patterns
+
+    source = Path(__file__).parent / "fixtures" / "main_bottoms" / "R02-000008.csv"
+    frame = pd.read_csv(source, parse_dates=["date"]).iloc[:429].copy()
+    start_index, confirmation_index = 427, 428
+    frame.loc[start_index, "close"] = 3.18
+    frame.loc[start_index, "high"] = 3.19
+    frame.attrs["quality"] = {"tick_size": 0.01}
+    config = resolve_named_experiment(MARKET_RECOGNITION_EXPERIMENT)
+    with recognition_experiment(config):
+        result = recognize_daily_history(frame, "000008", "stock")
+    signal = next(
+        item for item in result["signals"] if "triangle_bottom" in item["pattern_types"]
+    )
+    pattern = next(
+        item for item in result["patterns"] if item.pattern_id == signal["primary_pattern_id"]
+    )
+    evidence = _evidence(pattern)
+    breakout = evidence["neckline_breakout"]
+    line = pattern.neckline
+    line_at_start = line["slope"] * start_index + line["intercept"]
+    line_at_confirmation = line["slope"] * confirmation_index + line["intercept"]
+    started_at = str(frame["date"].iloc[start_index].date())
+    confirmed_at = str(frame["date"].iloc[confirmation_index].date())
+
+    assert abs(line_at_start - line_at_confirmation) > 1e-4
+    assert breakout["attempt_started_at"] == breakout["attempt_started_date"] == started_at
+    assert breakout["attempt_started_index"] == start_index
+    assert breakout["candidate_id"]
+    assert [event["kind"] for event in breakout["attempt_events"]] == [
+        "attempt_started",
+        "confirmed",
+    ]
+    assert breakout["frozen_neckline"] == pytest.approx(line_at_start)
+    assert breakout["required_close"] > breakout["frozen_neckline"]
+    assert breakout["required_close"] == pytest.approx(
+        breakout["frozen_neckline"]
+        + max(0.02, breakout["atr14_previous"])
+    )
+
+    [summary] = list(
+        representative_patterns({"patterns": [pattern.to_dict()]}, by_type=True)
+    )
+    attempt = summary["breakout_attempt"]
+    assert attempt["state"] == "confirmed"
+    assert attempt["started_at"] == started_at
+    assert attempt["boundary"] == pytest.approx(line_at_start)
+    assert attempt["required_close"] == pytest.approx(breakout["required_close"])
+    assert attempt["confirmed_at"] == confirmed_at
+
+
 def test_triangle_bottom_scan_and_backtest_floor_clamp_parity(monkeypatch):
     dates = pd.DatetimeIndex(pd.bdate_range("2018-01-01", periods=223))
     date_strings = list(dates.strftime("%Y-%m-%d"))

@@ -8,6 +8,8 @@ from .backtest import (STOP_FRACTION, STRATEGY_VERSION, SUPPORT_SPRING_TARGET_ME
 from .backtest.adapter import main_bottom_dynamic_exit_payload
 from .pattern_engine.patterns import _at
 from .pattern_engine.primitives import (
+    CONFIRMED_STRUCTURE_EXIT_FLOOR_FRACTION,
+    confirmed_structure_exit_floor,
     confirmed_structure_exit_threshold,
     flag_structure_exit_buffer,
 )
@@ -113,13 +115,15 @@ def build_trade_plan(pattern, entry_price, cash=100000, lot_size=100, bars=None,
             p, main_breakout, bars, date_to_index, main_signal)
     exit_plan = {}
     if dynamic_exit:
-        floor_fraction = float(dynamic_exit.get('floor_fraction', 0.85))
+        floor_fraction = float(dynamic_exit.get(
+            'floor_fraction', CONFIRMED_STRUCTURE_EXIT_FLOOR_FRACTION))
         confirmation_close = dynamic_exit.get('confirmation_close')
         if confirmation_close is None:
             confirmation_close = (evidence.get('flag_breakout') or {}).get('close')
         structure_exit_floor = dynamic_exit.get('structure_exit_floor')
         if structure_exit_floor is None and confirmation_close is not None:
-            structure_exit_floor = float(confirmation_close) * floor_fraction
+            structure_exit_floor = confirmed_structure_exit_floor(
+                float(confirmation_close), floor_fraction)
         dynamic_plan = {
             'upper_rail': dynamic_exit['upper_rail'],
             'tick_size': dynamic_exit['tick_size'],
@@ -144,9 +148,13 @@ def build_trade_plan(pattern, entry_price, cash=100000, lot_size=100, bars=None,
             dynamic_plan['next_session_price'] = threshold
             dynamic_plan['next_session_threshold_basis'] = basis
     elif main_dynamic_exit:
-        floor_fraction = float(main_dynamic_exit.get('floor_fraction', 0.85))
+        floor_fraction = float(main_dynamic_exit.get(
+            'floor_fraction', CONFIRMED_STRUCTURE_EXIT_FLOOR_FRACTION))
         confirmation_close = float(main_dynamic_exit['confirmation_close'])
         structure_exit_floor = main_dynamic_exit.get('structure_exit_floor')
+        if structure_exit_floor is None:
+            structure_exit_floor = confirmed_structure_exit_floor(
+                confirmation_close, floor_fraction)
         if structure_exit_floor is None:
             structure_exit_floor = confirmation_close * floor_fraction
         dynamic_plan = {

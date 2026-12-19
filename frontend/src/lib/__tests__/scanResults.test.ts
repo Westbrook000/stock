@@ -93,11 +93,20 @@ describe('scanResults helpers', () => {
       breakoutStatus({
         breakout_attempt: {
           state: 'confirmed',
+          started_at: '2026-12-05',
           confirmed_at: '2026-12-09',
           required_close: 11.8,
         },
       }),
-    ).toBe('已确认 · 2026-12-09 · 冻结确认价 11.800');
+    ).toBe('已确认 · 2026-12-05 · 冻结确认价 11.800');
+    expect(
+      breakoutStatus({
+        breakout_attempt: {
+          state: 'confirmed',
+          required_close: 11.8,
+        },
+      }),
+    ).toBe('已确认 · 日期未记录 · 冻结确认价 11.800');
     expect(breakoutStatus({ breakout_attempt: { state: 'cancelled' } })).toBe('尝试已取消');
     expect(
       breakoutStatus({

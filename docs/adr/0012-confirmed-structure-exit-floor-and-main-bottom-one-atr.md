@@ -1,20 +1,20 @@
-# Confirmed Structure Exit Floor and Main-Bottom 1 ATR Exit
+# Confirmed Structure Exit Rules: Pure Neckline 2.5 ATR, Flag/Triangle Reverted
 
-This intentionally revises the confirmed-pattern exit rules and supersedes the earlier `0.5 ATR` confirmed main-bottom threshold and floorless confirmed `bull_flag` dynamic exit. Confirmed `bull_flag` lifecycle rules are separated from forming candidate rules (the 60-bar limit, 50% retracement, lower-rail break, and rail intersection apply only while forming). Confirmed patterns use `max(Dynamic Structure Exit, Structure Exit Floor)`:
+This decision supersedes the earlier unified `1 ATR + floor` confirmed structure-exit experiment after the prototype and follow-up review. The rules are now shape-specific:
 
-- `bull_flag`: dynamic exit is frozen upper-rail projection minus `max(2 ticks, 1 × previous ATR14)`; the floor is confirmation-day close × `0.85` in market scan/recognition and trade plans, and actual entry fill × `0.92` in fixed backtests.
-- `pure_neckline_bottom` / `triangle_bottom`: dynamic exit is frozen-neckline projection minus `1 × previous ATR14`, including historical/batch recomputation; the floor uses the same `0.85` scan and `0.92` backtest rules.
-- Fixed backtests add close-triggered, next-open structure exits for main bottoms while keeping the existing 8% intraday protective stop, measured target, and end-of-period liquidation priority.
-- Confirmed lifecycle rules apply to every confirmed `bull_flag` snapshot regardless of experiment profile; forming rules and `support_spring` / `triangle_top` exits are unchanged.
+- `pure_neckline_bottom`: confirmed structure exit uses `max(Dynamic Structure Exit, Structure Exit Floor)` where the dynamic exit is frozen-neckline projection minus `2.5 × previous ATR14`. The floor is confirmation-day close × `0.85` in market scan/recognition and trade plans, and actual entry fill × `0.92` (the 8% protective stop level) in fixed backtests. Fixed backtests retain close-triggered next-open structure exits while keeping intraday 8% stop, measured-target, and end-of-period priority.
+- `bull_flag`: reverted to the baseline `1741f6224` behavior. Confirmed flags again follow the forming termination rules (60-bar limit, 50% retracement, lower-rail break, rail intersection), and the dynamic structure exit is the floorless frozen upper-rail projection minus `max(2 ticks, 1 × previous ATR14)`. No 0.85/0.92 floor clamp is applied.
+- `triangle_bottom`: reverted to the baseline `1741f6224` behavior. Confirmed invalidation uses frozen neckline projection minus `0.5 × previous ATR14` with no floor, the baseline crossing-confirmation logic is used (no waiting-attempt retention), and fixed backtests do not create main-bottom structure exits for triangles.
+- `support_spring` and `triangle_top` are unchanged. Entry timing, 8% stop fraction, measured-target formulas, and UI watch labels are unchanged.
 
 ## Considered Options
 
-- **Keep the floorless dynamic exit**: Rejected because the threshold can decline indefinitely and leave old confirmed flags active, and because scan/backtest main-bottom exits had no shared floor.
-- **Keep the legacy `0.5 ATR` fixed structure exit for non-default profiles**: Rejected because experiment profiles would expose inconsistent post-confirmation behavior; confirmed snapshots must carry one lifecycle rule.
-- **Apply the floor to forming candidates too**: Rejected because forming invalidation and expiry rules are intentionally different and out of scope.
+- **Keep the unified 1 ATR + floor rules**: Rejected after the frozen 1,000-account backtest showed material regression from flag lifecycle changes and from the 1 ATR main-bottom threshold.
+- **Apply 2.5 ATR + floor to all main bottoms**: Rejected; `triangle_bottom` was explicitly reverted to baseline and the prototype validated 2.5 ATR only for `pure_neckline_bottom`.
+- **Keep 2-close confirmation instead of widening ATR**: Rejected; confirmation only reached +749,916 net PnL versus the +1,407,567 improvement at 2.5 ATR in the prototype.
 
 ## Consequences
 
-- Confirmed `bull_flag` and main-bottom scan invalidation references expose dynamic price, floor, effective threshold, and binding basis; terminal patterns omit the current reference.
-- Fixed backtest results change for the three confirmed patterns, requiring a full 1,000-instrument frozen snapshot comparison before release.
-- `support_spring`, `triangle_top`, forming candidates, entry timing, the 8% stop fraction, measured-target formulas, and UI watch labels retain their existing rules.
+- `pure_neckline_bottom` scan/plan invalidation references expose dynamic price, floor, effective threshold, and binding basis at `2.5 ATR`; `triangle_bottom` and `bull_flag` references match the baseline fields (flag fixed/dynamic baseline reference, triangle 0.5 ATR or fixed reference).
+- Scan/recognition and fixed backtests must be re-run on the frozen snapshot before release because `pure_neckline_bottom` recognition invalidation also moves to 2.5 ATR while flag/triangle restore baseline trade sets.
+- UI/scan-summary features from tickets 01 and 02 remain; tests for the reverted flag/triangle structure-exit behavior are updated accordingly.

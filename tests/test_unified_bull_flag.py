@@ -36,12 +36,7 @@ def test_unified_flag_enters_with_locked_target_and_updates_original_instance():
     plan = build_trade_plan(first["pattern"], 11.9, bars=bars.iloc[:37])
     assert plan["decision"] == "CONSIDER_BUY"
     assert plan["measured_target_status"] == "pending_prior_high"
-    assert "structure_exit_price" not in plan
-    dynamic_exit = plan["dynamic_structure_exit"]
-    assert dynamic_exit["structure_exit_floor"] == pytest.approx(11.9 * 0.85)
-    assert dynamic_exit["next_session_dynamic_price"] == pytest.approx(11.29048412863)
-    assert dynamic_exit["next_session_price"] == pytest.approx(11.29048412863)
-    assert dynamic_exit["next_session_threshold_basis"] == "dynamic"
+    assert plan["structure_exit_price"] == pytest.approx(11.4724037616)
     trade, = simulate_fixed_trades(bars, [signal])["trades"]
     assert trade["exit_reason"] == "take_profit"
     assert trade["measured_target_unlocked_date"] == "2025-02-26"
@@ -56,7 +51,7 @@ def test_unified_flag_enters_with_locked_target_and_updates_original_instance():
 
 def test_unified_flag_structure_exit_executes_at_following_open():
     bars = _make_bull_flag_v2_bars(osc_scale=2.3, clear_hi0_offset=None)
-    bars.loc[38, ["open", "high", "low", "close"]] = [11.7, 11.75, 11.0, 11.1]
+    bars.loc[38, ["open", "high", "low", "close"]] = [11.7, 11.75, 11.35, 11.4]
     bars.loc[39, ["open", "high", "low", "close"]] = [11.3, 11.9, 11.25, 11.9]
     result = _recognize(bars)
     signal = result["signals"][0]
@@ -160,7 +155,7 @@ def test_refit_starts_confirmation_on_next_bar_and_preserves_earlier_snapshot():
 
 def test_structure_exit_after_entry_day_cancels_the_just_submitted_protection():
     bars = _make_bull_flag_v2_bars(osc_scale=2.3, clear_hi0_offset=None)
-    bars.loc[37, ["open", "high", "low", "close"]] = [11.91, 11.95, 11.0, 11.0]
+    bars.loc[37, ["open", "high", "low", "close"]] = [11.91, 11.95, 11.30, 11.4]
     bars.loc[38, ["open", "high", "low", "close"]] = [11.35, 11.9, 10.6, 11.7]
     signal = _recognize(bars)["signals"][0]
     replay = simulate_fixed_trades(bars, [signal])

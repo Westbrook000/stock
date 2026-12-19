@@ -275,15 +275,15 @@ describe('formatInvalidationReference', () => {
           code: 'invalidation_reference',
           value: {
             boundary_kind: 'frozen_neckline',
-            boundary: 5.577681858493427,
+            boundary: 6.0,
             atr14_previous: 0.2767657530379925,
-            atr_multiple: 1,
-            buffer: 0.2767657530379925,
-            dynamic_structure_exit_price: 5.300916105455435,
+            atr_multiple: 2.5,
+            buffer: 0.6919143825949813,
+            dynamic_structure_exit_price: 5.308085617405019,
             structure_exit_floor: 5.1,
             confirmation_close: 6.0,
             floor_fraction: 0.85,
-            threshold: 5.300916105455435,
+            threshold: 5.308085617405019,
             threshold_basis: 'dynamic',
             buffer_rule: 'previous_atr14',
           },
@@ -291,7 +291,7 @@ describe('formatInvalidationReference', () => {
       ],
     });
     expect(text).toBe(
-      '确认后失效参考：收盘跌破 5.30（max(冻结颈线 5.58 − 1×前周 ATR 0.28, 确认日收盘×0.85)，动态结构价生效）',
+      '确认后失效参考：收盘跌破 5.31（max(冻结颈线 6.00 − 2.5×前周 ATR 0.28, 确认日收盘×0.85)，动态结构价生效）',
     );
 
     const floorText = formatInvalidationReference({
@@ -301,11 +301,11 @@ describe('formatInvalidationReference', () => {
           code: 'invalidation_reference',
           value: {
             boundary_kind: 'frozen_neckline',
-            boundary: 5.5777,
+            boundary: 6.0,
             atr14_previous: 0.2768,
-            atr_multiple: 1,
-            buffer: 0.2768,
-            dynamic_structure_exit_price: 5.3009,
+            atr_multiple: 2.5,
+            buffer: 0.692,
+            dynamic_structure_exit_price: 5.308,
             structure_exit_floor: 5.45,
             confirmation_close: 6.4118,
             floor_fraction: 0.85,
@@ -317,7 +317,7 @@ describe('formatInvalidationReference', () => {
       ],
     });
     expect(floorText).toBe(
-      '确认后失效参考：收盘跌破 5.45（max(冻结颈线 5.58 − 1×前日 ATR 0.28, 确认日收盘×0.85)，固定底线生效）',
+      '确认后失效参考：收盘跌破 5.45（max(冻结颈线 6.00 − 2.5×前日 ATR 0.28, 确认日收盘×0.85)，固定底线生效）',
     );
 
     expect(
@@ -376,57 +376,5 @@ describe('formatInvalidationReference', () => {
         ],
       }),
     ).toBe('确认后失效参考：收盘跌破 12.48（动态上轨 12.50 − max(2跳, 前周 ATR)）');
-
-    expect(
-      formatInvalidationReference({
-        timeframe: '1d',
-        evidence: [
-          {
-            code: 'invalidation_reference',
-            value: {
-              boundary_kind: 'dynamic_structure_exit',
-              boundary: 9.75,
-              atr14_previous: 0.1,
-              buffer: 0.1,
-              dynamic_structure_exit_price: 9.65,
-              structure_exit_floor: 10.115,
-              confirmation_close: 11.9,
-              floor_fraction: 0.85,
-              threshold: 10.115,
-              threshold_basis: 'floor',
-              buffer_rule: 'max_two_ticks_or_previous_atr14',
-            },
-          },
-        ],
-      }),
-    ).toBe(
-      '确认后失效参考：收盘跌破 10.12（max(动态上轨 9.75 − max(2跳, 前日 ATR 0.10), 确认日收盘×0.85)，固定底线生效）',
-    );
-
-    expect(
-      formatInvalidationReference({
-        timeframe: '1d',
-        evidence: [
-          {
-            code: 'invalidation_reference',
-            value: {
-              boundary_kind: 'dynamic_structure_exit',
-              boundary: 11.53,
-              atr14_previous: 0.24,
-              buffer: 0.24,
-              dynamic_structure_exit_price: 11.29,
-              structure_exit_floor: 10.115,
-              confirmation_close: 11.9,
-              floor_fraction: 0.85,
-              threshold: 11.29,
-              threshold_basis: 'dynamic',
-              buffer_rule: 'max_two_ticks_or_previous_atr14',
-            },
-          },
-        ],
-      }),
-    ).toBe(
-      '确认后失效参考：收盘跌破 11.29（max(动态上轨 11.53 − max(2跳, 前日 ATR 0.24), 确认日收盘×0.85)，动态结构价生效）',
-    );
   });
 });

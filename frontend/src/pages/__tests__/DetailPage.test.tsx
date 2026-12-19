@@ -471,7 +471,7 @@ describe('DetailPage optimization behaviors', () => {
     expect(screen.getByText('支撑底价').closest('details')).not.toHaveAttribute('open');
   });
 
-  it('renders confirmed bull flag max-threshold invalidation reference with floor basis', async () => {
+  it('renders baseline bull flag fixed structure exit invalidation reference', async () => {
     const bars = makeBars(30);
     const flag = {
       pattern_id: 'flag-floor',
@@ -518,17 +518,11 @@ describe('DetailPage optimization behaviors', () => {
         {
           code: 'invalidation_reference',
           value: {
-            boundary_kind: 'dynamic_structure_exit',
-            boundary: 9.75,
-            atr14_previous: 0.1,
-            buffer: 0.1,
-            dynamic_structure_exit_price: 9.65,
-            structure_exit_floor: 10.115,
-            confirmation_close: 11.9,
-            floor_fraction: 0.85,
-            threshold: 10.115,
-            threshold_basis: 'floor',
-            buffer_rule: 'max_two_ticks_or_previous_atr14',
+            boundary_kind: 'structure_exit_price',
+            boundary: 11.4724,
+            threshold: 11.4724,
+            buffer: 0.0,
+            buffer_rule: 'fixed_structure_exit',
           },
         },
       ],
@@ -548,9 +542,7 @@ describe('DetailPage optimization behaviors', () => {
 
     await waitFor(() => {
       expect(
-        screen.getByText(
-          '确认后失效参考：收盘跌破 10.12（max(动态上轨 9.75 − max(2跳, 前日 ATR 0.10), 确认日收盘×0.85)，固定底线生效）',
-        ),
+        screen.getByText('确认后失效参考：收盘跌破 11.47（结构退出价 11.47）'),
       ).toBeInTheDocument();
     });
   });
@@ -616,15 +608,15 @@ describe('DetailPage watch labels', () => {
                 code: 'invalidation_reference',
                 value: {
                   boundary_kind: 'frozen_neckline',
-                  boundary: 5.5777,
+                  boundary: 6.0,
                   atr14_previous: 0.2768,
-                  atr_multiple: 1,
-                  buffer: 0.2768,
-                  dynamic_structure_exit_price: 5.3009,
+                  atr_multiple: 2.5,
+                  buffer: 0.692,
+                  dynamic_structure_exit_price: 5.308,
                   structure_exit_floor: 5.2,
                   confirmation_close: 6.1176,
                   floor_fraction: 0.85,
-                  threshold: 5.3009,
+                  threshold: 5.308,
                   threshold_basis: 'dynamic',
                   buffer_rule: 'previous_atr14',
                 },
@@ -726,7 +718,7 @@ describe('DetailPage watch labels', () => {
       '回调至突破K线低点附近：突破K线低点 9.700 · 容差 ±0.500（9.200–10.200） · 当前收盘 10.020，高于突破K线低点 0.320',
     );
     expect(matchedCard).toHaveTextContent(
-      '确认后失效参考：收盘跌破 5.30（max(冻结颈线 5.58 − 1×前日 ATR 0.28, 确认日收盘×0.85)，动态结构价生效）',
+      '确认后失效参考：收盘跌破 5.31（max(冻结颈线 6.00 − 2.5×前日 ATR 0.28, 确认日收盘×0.85)，动态结构价生效）',
     );
     expect(matchedCard).not.toHaveTextContent('距水平');
 

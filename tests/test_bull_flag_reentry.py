@@ -99,14 +99,8 @@ def test_losing_000926_position_rearms_at_its_actual_exit_close():
     assert waiting["attempt_id"] == cancelled["attempt_id"]
     assert confirmed["attempt_id"] == second["flag_attempt_id"]
     assert confirmed["attempt_id"] != cancelled["attempt_id"]
-    assert not any(
-        event["kind"] == "pole_terminated"
-        and event["reason"] in {
-            "flag_max_duration", "flag_max_retracement",
-            "flag_lower_rail_breakdown", "flag_rails_intersected",
-        }
-        for event in second_events
-    )
+    assert any(event["kind"] == "pole_terminated" and event["reason"] == "flag_max_retracement"
+               for event in second_events)
     for trade, events in ((first, first_events), (second, second_events)):
         observed_fills = [event for event in events if event["kind"].startswith("broker_")]
         archived = compact_pattern_history(history[trade["signal_date"]])

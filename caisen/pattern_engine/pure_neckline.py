@@ -14,6 +14,7 @@ import numpy as np
 from caisen.pattern_engine.compute_adapter import default_compute_kernel
 from caisen.indicators import volume_ratio
 from caisen.pattern_engine.primitives import (
+    PURE_NECKLINE_INVALIDATION_ATR_MULTIPLE,
     add_calendar_months_str as _add_calendar_months_str,
     breakout_structure_exit_floor,
     build_main_bottom_dynamic_exit,
@@ -21,8 +22,8 @@ from caisen.pattern_engine.primitives import (
     days_between_str as _days_between_str,
     line_from_points as _line,
     line_value_at as _at,
-    main_bottom_structure_exit_buffer,
     mid_date_str as _mid_date_str,
+    pure_neckline_structure_exit_buffer,
     solve_high_tip_polygon_qp as _solve_high_tip_polygon_qp,
     weighted_median as _weighted_median,
 )
@@ -1411,7 +1412,7 @@ class PureNecklineTracker:
         close_val = float(session.close_values[current_index])
         high_val = float(session.high_values[current_index])
         date_str = session.date_strings[current_index]
-        buf = main_bottom_structure_exit_buffer(session.atr_values, current_index)
+        buf = pure_neckline_structure_exit_buffer(session.atr_values, current_index)
         for pattern in self.confirmed_patterns:
             if pattern.state != "confirmed" or current_index <= int(pattern.confirmed_at or -1):
                 continue
@@ -1442,7 +1443,7 @@ class PureNecklineTracker:
                         "structure_exit_floor": floor,
                         "threshold_basis": threshold_basis,
                         "atr_buffer": buf,
-                        "atr_multiple": 1.0,
+                        "atr_multiple": PURE_NECKLINE_INVALIDATION_ATR_MULTIPLE,
                         "close": close_val,
                         "reason": "close_below_instance_frozen_boundary",
                     }
@@ -1780,7 +1781,8 @@ class PureNecklineTracker:
             "attempt_boundary_at_start": info["attempt"].boundary_at_start,
             "dynamic_structure_exit": build_main_bottom_dynamic_exit(
                 line, current_index, float(session.atr_values[current_index]), close_curr,
-                tick_size=self.tick_size),
+                tick_size=self.tick_size,
+                atr_multiple=PURE_NECKLINE_INVALIDATION_ATR_MULTIPLE),
         }
 
         pattern_id = f"{self.code}:pure_neckline_bottom:{first_p.index}-{last_p.index}:{current_index}"

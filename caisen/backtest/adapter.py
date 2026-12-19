@@ -13,7 +13,7 @@ import pandas as pd
 from ..pattern_engine.patterns import PATTERN_LABELS
 from ..pattern_engine.primitives import (
     CONFIRMED_STRUCTURE_EXIT_FLOOR_FRACTION,
-    MAIN_BOTTOM_INVALIDATION_ATR_MULTIPLE,
+    PURE_NECKLINE_INVALIDATION_ATR_MULTIPLE,
     build_main_bottom_dynamic_exit,
 )
 from .metrics import STARTING_CASH
@@ -200,8 +200,8 @@ def main_bottom_dynamic_exit_payload(
     date_to_index: Mapping[str, int] | None = None,
     signal: Mapping[str, Any] | None = None,
 ) -> dict[str, Any] | None:
-    """Resolve frozen main-bottom neckline, confirmation ATR/close, and floor metadata."""
-    if pattern.get("pattern_type") not in MAIN_BOTTOM_TYPES:
+    """Resolve frozen pure-neckline ATR-2.5 structure exit and floor metadata."""
+    if pattern.get("pattern_type") != "pure_neckline_bottom":
         return None
     breakout_map: Mapping[str, Any] = (
         breakout if breakout is not None
@@ -260,7 +260,7 @@ def main_bottom_dynamic_exit_payload(
         float(raw_close),
         tick_size=float(stored.get("tick_size") or 0.01),
         floor_fraction=float(stored.get("floor_fraction", CONFIRMED_STRUCTURE_EXIT_FLOOR_FRACTION)),
-        atr_multiple=float(stored.get("atr_multiple", MAIN_BOTTOM_INVALIDATION_ATR_MULTIPLE)),
+        atr_multiple=float(stored.get("atr_multiple", PURE_NECKLINE_INVALIDATION_ATR_MULTIPLE)),
     )
 
 
@@ -279,7 +279,7 @@ def measured_pattern_target(
     signal_date = str(signal.get("signal_date"))[:10]
     breakout = pattern_value(pattern, "neckline_breakout")
     exit_evidence: dict[str, Any] = {}
-    if pattern_type in MAIN_BOTTOM_TYPES:
+    if pattern_type == "pure_neckline_bottom":
         dynamic_exit = main_bottom_dynamic_exit_payload(
             pattern, breakout, bars, date_to_index, signal)
         if dynamic_exit is not None:

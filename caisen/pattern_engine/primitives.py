@@ -15,7 +15,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 INVALIDATION_ATR_MULTIPLE = 0.5
-MAIN_BOTTOM_INVALIDATION_ATR_MULTIPLE = 1.0
+PURE_NECKLINE_INVALIDATION_ATR_MULTIPLE = 2.5
 CONFIRMED_STRUCTURE_EXIT_FLOOR_FRACTION = 0.85
 
 _DAYS_IN_MONTH = (0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
@@ -39,11 +39,18 @@ def invalidation_atr_buffer(atr_values: Sequence[float] | NDArray[np.float64], i
     return INVALIDATION_ATR_MULTIPLE * previous_atr14(atr_values, index)
 
 
+def pure_neckline_structure_exit_buffer(
+    atr_values: Sequence[float] | NDArray[np.float64], index: int
+) -> float:
+    """Return causal 2.5 * previous ATR14 buffer for confirmed pure-neckline bottoms."""
+    return PURE_NECKLINE_INVALIDATION_ATR_MULTIPLE * previous_atr14(atr_values, index)
+
+
 def main_bottom_structure_exit_buffer(
     atr_values: Sequence[float] | NDArray[np.float64], index: int
 ) -> float:
-    """Return causal 1 * previous ATR14 buffer for confirmed main-bottom structures."""
-    return MAIN_BOTTOM_INVALIDATION_ATR_MULTIPLE * previous_atr14(atr_values, index)
+    """Backward-compatible alias for the pure-neckline structure-exit buffer."""
+    return pure_neckline_structure_exit_buffer(atr_values, index)
 
 
 def confirmed_structure_exit_floor(
@@ -97,9 +104,9 @@ def build_main_bottom_dynamic_exit(
     *,
     tick_size: float = 0.01,
     floor_fraction: float = CONFIRMED_STRUCTURE_EXIT_FLOOR_FRACTION,
-    atr_multiple: float = MAIN_BOTTOM_INVALIDATION_ATR_MULTIPLE,
+    atr_multiple: float = PURE_NECKLINE_INVALIDATION_ATR_MULTIPLE,
 ) -> dict[str, Any]:
-    """Build the frozen main-bottom structure-exit metadata shared by scan, plan, and backtest."""
+    """Build frozen pure-neckline structure-exit metadata shared by scan, plan, and backtest."""
     close = float(confirmation_close)
     return {
         "neckline": {"slope": float(neckline["slope"]), "intercept": float(neckline["intercept"])},

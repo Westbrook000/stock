@@ -466,7 +466,7 @@ export function formatInvalidationReference(pattern?: {
   const rule = typeof reference.buffer_rule === 'string' ? reference.buffer_rule : '';
   const atr = watchNumber(reference.atr14_previous);
   const buffer = watchNumber(reference.buffer);
-  const multiple = watchNumber(reference.atr_multiple) ?? (rule === 'previous_atr14' ? 1 : 0.5);
+  const multiple = watchNumber(reference.atr_multiple) ?? (rule === 'previous_atr14' ? 2.5 : 0.5);
   const multipleText = Number.isInteger(multiple) ? String(multiple) : String(Number(multiple.toFixed(3)));
   const dynamicFormula =
     rule === 'max_two_ticks_or_previous_atr14'

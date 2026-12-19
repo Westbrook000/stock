@@ -930,6 +930,24 @@ describe('confirmed neckline invalidation display', () => {
     expect(extension.points.at(-1)?.index).toBe(6);
   });
 
+  it('keeps boundary lines visible when their endpoint lies outside the initial viewport', () => {
+    const result = buildDetailChartOption({
+      data: { _bars: bars, timeframe: '1d', code: '000001' },
+      visibleCount: 4,
+      chartCenter: 2,
+      selectedPattern: lifecyclePattern,
+      geometryOverride: patternGeometry({ _bars: bars }, lifecyclePattern),
+    });
+    expect(result.last).toBeLessThan(9);
+    const dataZoom = result.option.dataZoom as Array<Record<string, unknown>>;
+    expect(dataZoom[0].filterMode).toBe('none');
+    expect(dataZoom[1].filterMode).toBe('none');
+    const series = result.option.series as Array<{ name?: string; data?: number[][] }>;
+    const extension = series.find((item) => item.name === '颈线 · 冻结后延伸');
+    expect(extension?.data?.[0]?.[0]).toBe(2);
+    expect(extension?.data?.at(-1)?.[0]).toBe(9);
+  });
+
   it('renames a confirmed main-bottom bottom reference instead of calling it structure invalidation', () => {
     const selected = {
       ...lifecyclePattern,

@@ -205,9 +205,14 @@ class _FixedRiskRewardStrategy(bt.Strategy):  # pyright: ignore[reportUntypedBas
             sessions_since_entry = len(self) - 1 - target_meta.get("entry_bar_offset", target_meta["entry_index"])
             rail_index = dynamic_exit["confirmation_index"] + 1 + sessions_since_entry
             previous_atr = float(self.previous_structure_atr or 0.0)
-            dynamic_price = _at(dynamic_exit["upper_rail"], rail_index) - flag_structure_exit_buffer(
-                previous_atr, dynamic_exit["tick_size"]
-            )
+            neckline = dynamic_exit.get("neckline")
+            if isinstance(neckline, dict):
+                atr_multiple = float(dynamic_exit.get("atr_multiple", 1.0))
+                dynamic_price = _at(neckline, rail_index) - atr_multiple * previous_atr
+            else:
+                dynamic_price = _at(dynamic_exit["upper_rail"], rail_index) - flag_structure_exit_buffer(
+                    previous_atr, dynamic_exit["tick_size"]
+                )
             structure_exit_floor = float(target_meta["entry_price"]) * (1.0 - STOP_FRACTION)
             structure_exit, threshold_basis = confirmed_structure_exit_threshold(
                 dynamic_price, structure_exit_floor

@@ -618,9 +618,15 @@ describe('DetailPage watch labels', () => {
                   boundary_kind: 'frozen_neckline',
                   boundary: 5.5777,
                   atr14_previous: 0.2768,
-                  buffer: 0.1384,
-                  threshold: 5.4393,
-                  buffer_rule: 'half_previous_atr14',
+                  atr_multiple: 1,
+                  buffer: 0.2768,
+                  dynamic_structure_exit_price: 5.3009,
+                  structure_exit_floor: 5.2,
+                  confirmation_close: 6.1176,
+                  floor_fraction: 0.85,
+                  threshold: 5.3009,
+                  threshold_basis: 'dynamic',
+                  buffer_rule: 'previous_atr14',
                 },
               },
             ],
@@ -720,7 +726,7 @@ describe('DetailPage watch labels', () => {
       '回调至突破K线低点附近：突破K线低点 9.700 · 容差 ±0.500（9.200–10.200） · 当前收盘 10.020，高于突破K线低点 0.320',
     );
     expect(matchedCard).toHaveTextContent(
-      '确认后失效参考：收盘跌破 5.44（冻结颈线 5.58 − 0.5×前日 ATR 0.28）',
+      '确认后失效参考：收盘跌破 5.30（max(冻结颈线 5.58 − 1×前日 ATR 0.28, 确认日收盘×0.85)，动态结构价生效）',
     );
     expect(matchedCard).not.toHaveTextContent('距水平');
 

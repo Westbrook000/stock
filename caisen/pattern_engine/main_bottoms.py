@@ -23,12 +23,15 @@ from caisen.research_config import current_recognition_experiment
 from caisen.pattern_engine.contracts import resolve_legacy_hook
 from caisen.schemas import Pattern, Pivot
 from caisen.pattern_engine.primitives import (
+    breakout_structure_exit_floor,
+    build_main_bottom_dynamic_exit,
     build_range_minimum_index as _build_range_minimum_index,
+    confirmed_structure_exit_threshold,
     date_text as _date_text,
-    invalidation_atr_buffer,
     line_coverage_prefixes as _line_coverage_prefixes,
     line_from_points as _line,
     line_value_at as _at,
+    main_bottom_structure_exit_buffer,
     range_minimum as _range_minimum,
     subtract_calendar_years_str as _subtract_calendar_years_str,
 )
@@ -1816,20 +1819,33 @@ def _make_main_pattern(bars, code, kind, timeframe, family, sequence, pivots,
         return None
 
     if breakout is not None:
+        breakout_index = int(breakout["index"])
+        if "dynamic_structure_exit" not in breakout:
+            breakout["dynamic_structure_exit"] = build_main_bottom_dynamic_exit(
+                neckline, breakout_index, float(atr_values[breakout_index]),
+                float(breakout["close"]), tick_size=tick_size)
         height = max(0.0, _at(neckline, first_trough.index) - _at(lower_boundary, first_trough.index))
         first_target = float(breakout["close"] + height)
         second_target = float(breakout["close"] + 2.0 * height)
         if first_target > 0 and second_target > 0:
             target_values = [first_target, second_target]
     if breakout is not None:
+        floor = breakout_structure_exit_floor(breakout)
         for index in range(breakout["index"] + 1, len(frame)):
             line_level = float(_at(neckline, index))
-            atr_buffer = invalidation_atr_buffer(atr_values, index)
-            if close[index] < line_level - atr_buffer:
+            atr_buffer = main_bottom_structure_exit_buffer(atr_values, index)
+            dynamic_price = line_level - atr_buffer
+            threshold, threshold_basis = confirmed_structure_exit_threshold(
+                dynamic_price, floor)
+            if close[index] < threshold:
                 neckline_invalidation = {
                     "date": _date_text(dates, index, date_strings), "index": int(index),
-                    "level": line_level, "threshold": line_level - atr_buffer,
-                    "atr_buffer": atr_buffer, "close": float(close[index]),
+                    "level": line_level, "boundary": line_level, "threshold": threshold,
+                    "dynamic_structure_exit_price": dynamic_price,
+                    "structure_exit_floor": floor,
+                    "threshold_basis": threshold_basis,
+                    "atr_buffer": atr_buffer, "atr_multiple": 1.0,
+                    "close": float(close[index]),
                     "reason": "close_below_instance_frozen_boundary",
                 }
                 break
@@ -2075,9 +2091,14 @@ def _make_main_pattern(bars, code, kind, timeframe, family, sequence, pivots,
             continue
         old_candidate = retired["candidate"]
         old_tests = old_candidate["tests"]
-        old_breakout = retired["breakout"]
+        old_breakout = dict(retired["breakout"])
         old_invalidation = retired["invalidation"]
         old_line = dict(old_candidate["line"])
+        if "dynamic_structure_exit" not in old_breakout:
+            old_index = int(old_breakout["index"])
+            old_breakout["dynamic_structure_exit"] = build_main_bottom_dynamic_exit(
+                old_line, old_index, float(atr_values[old_index]),
+                float(old_breakout["close"]), tick_size=tick_size)
         old_structure_frozen_index = max(int(old_candidate["frozen_index"]), int(structure_known_at))
         old_identity_dates = [pivot.date for pivot in sequence] + [
             _date_text(dates, item["pivot_index"], date_strings) for item in old_tests

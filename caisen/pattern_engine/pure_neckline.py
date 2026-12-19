@@ -15,10 +15,13 @@ from caisen.pattern_engine.compute_adapter import default_compute_kernel
 from caisen.indicators import volume_ratio
 from caisen.pattern_engine.primitives import (
     add_calendar_months_str as _add_calendar_months_str,
+    breakout_structure_exit_floor,
+    build_main_bottom_dynamic_exit,
+    confirmed_structure_exit_threshold,
     days_between_str as _days_between_str,
-    invalidation_atr_buffer,
     line_from_points as _line,
     line_value_at as _at,
+    main_bottom_structure_exit_buffer,
     mid_date_str as _mid_date_str,
     solve_high_tip_polygon_qp as _solve_high_tip_polygon_qp,
     weighted_median as _weighted_median,
@@ -1408,22 +1411,38 @@ class PureNecklineTracker:
         close_val = float(session.close_values[current_index])
         high_val = float(session.high_values[current_index])
         date_str = session.date_strings[current_index]
-        buf = invalidation_atr_buffer(session.atr_values, current_index)
+        buf = main_bottom_structure_exit_buffer(session.atr_values, current_index)
         for pattern in self.confirmed_patterns:
             if pattern.state != "confirmed" or current_index <= int(pattern.confirmed_at or -1):
                 continue
             line = pattern.neckline
             if line:
                 line_val = float(_at(line, current_index))
-                if close_val < line_val - buf:
+                breakout = next((item.get("value") for item in pattern.evidence
+                                 if item.get("code") == "neckline_breakout"), None)
+                fallback_close = None
+                if pattern.confirmed_at is not None:
+                    confirmed_at = int(pattern.confirmed_at)
+                    if 0 <= confirmed_at < len(session.close_values):
+                        fallback_close = float(session.close_values[confirmed_at])
+                floor = breakout_structure_exit_floor(breakout, fallback_close)
+                dynamic_price = line_val - buf
+                threshold, threshold_basis = confirmed_structure_exit_threshold(
+                    dynamic_price, floor)
+                if close_val < threshold:
                     pattern.state = "invalidated"
                     pattern.last_observed_date = date_str
                     inv_value = {
                         "date": date_str,
                         "index": int(current_index),
                         "level": line_val,
-                        "threshold": line_val - buf,
+                        "boundary": line_val,
+                        "threshold": threshold,
+                        "dynamic_structure_exit_price": dynamic_price,
+                        "structure_exit_floor": floor,
+                        "threshold_basis": threshold_basis,
                         "atr_buffer": buf,
+                        "atr_multiple": 1.0,
                         "close": close_val,
                         "reason": "close_below_instance_frozen_boundary",
                     }
@@ -1759,6 +1778,9 @@ class PureNecklineTracker:
             "attempt_started_at": info["attempt"].start_date,
             "attempt_started_index": info["attempt"].start_index,
             "attempt_boundary_at_start": info["attempt"].boundary_at_start,
+            "dynamic_structure_exit": build_main_bottom_dynamic_exit(
+                line, current_index, float(session.atr_values[current_index]), close_curr,
+                tick_size=self.tick_size),
         }
 
         pattern_id = f"{self.code}:pure_neckline_bottom:{first_p.index}-{last_p.index}:{current_index}"

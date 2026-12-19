@@ -6,11 +6,12 @@ from __future__ import annotations
 from collections import defaultdict
 import math
 import time
-from typing import Any, Mapping, Protocol, Sequence, TypedDict
+from typing import Any, Mapping, Protocol, Sequence, TypedDict, cast
 
 import pandas as pd
 
 from ..pattern_engine.patterns import PATTERN_LABELS
+from ..pattern_engine.primitives import build_main_bottom_dynamic_exit
 from .metrics import STARTING_CASH
 
 LOT_SIZE = 100
@@ -169,6 +170,96 @@ def fixed_20pct_target_payload(pattern: Mapping[str, Any], entry_price: float) -
     }
 
 
+def _causal_atr_at(bars: pd.DataFrame | None, index: int) -> float | None:
+    """Return causal Wilder ATR14 at a global bar index from the supplied bars."""
+    if bars is None or bars.empty or index < 0 or index >= len(bars):
+        return None
+    value: float | None = None
+    previous_close: float | None = None
+    rows = bars.iloc[: index + 1]
+    for row in rows.to_dict("records"):
+        high, low, close = float(row["high"]), float(row["low"]), float(row["close"])
+        true_range = max(
+            high - low,
+            abs(high - previous_close) if previous_close is not None else 0.0,
+            abs(low - previous_close) if previous_close is not None else 0.0,
+        )
+        value = true_range if value is None else value + (true_range - value) / 14.0
+        previous_close = close
+    return float(value) if value is not None and math.isfinite(value) else None
+
+
+def main_bottom_dynamic_exit_payload(
+    pattern: Mapping[str, Any],
+    breakout: Mapping[str, Any] | None = None,
+    bars: pd.DataFrame | None = None,
+    date_to_index: Mapping[str, int] | None = None,
+    signal: Mapping[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """Resolve frozen main-bottom neckline, confirmation ATR/close, and floor metadata."""
+    if pattern.get("pattern_type") not in MAIN_BOTTOM_TYPES:
+        return None
+    breakout_map: Mapping[str, Any] = (
+        breakout if breakout is not None
+        else pattern_value(pattern, "neckline_breakout")
+    )
+    stored_raw = breakout_map.get("dynamic_structure_exit")
+    stored: Mapping[str, Any] = (
+        cast(Mapping[str, Any], stored_raw) if isinstance(stored_raw, Mapping) else {}
+    )
+
+    def valid_line(value: Any) -> Mapping[str, Any] | None:
+        if not isinstance(value, Mapping):
+            return None
+        mapping = cast(Mapping[str, Any], value)
+        if mapping.get("slope") is None or mapping.get("intercept") is None:
+            return None
+        return mapping
+
+    line = valid_line(stored.get("neckline"))
+    if line is None:
+        line = valid_line(pattern.get("neckline"))
+    if line is None:
+        line = valid_line(pattern_value(pattern, "main_structure").get("neckline"))
+    if line is None:
+        line = valid_line(pattern_value(pattern, "neckline_selection").get("selected_line"))
+    if line is None:
+        return None
+    confirmation_date = str(pattern.get("confirmation_date") or (signal or {}).get("signal_date") or "")[:10]
+    raw_index: Any = stored.get("confirmation_index")
+    if raw_index is None and confirmation_date and date_to_index and confirmation_date in date_to_index:
+        raw_index = date_to_index[confirmation_date]
+    if raw_index is None:
+        raw_index = pattern.get("confirmed_at")
+    if raw_index is None:
+        raw_index = breakout_map.get("index")
+    try:
+        confirmation_index = int(raw_index)
+    except (TypeError, ValueError):
+        return None
+    raw_close: Any = stored.get("confirmation_close")
+    if raw_close is None:
+        raw_close = breakout_map.get("close")
+    if raw_close is None and bars is not None and 0 <= confirmation_index < len(bars):
+        raw_close = float(bars.iloc[confirmation_index]["close"])
+    if raw_close is None:
+        return None
+    raw_atr: Any = stored.get("confirmation_atr14")
+    if raw_atr is None and bars is not None:
+        raw_atr = _causal_atr_at(bars, confirmation_index)
+    if raw_atr is None or not math.isfinite(float(raw_atr)):
+        return None
+    return build_main_bottom_dynamic_exit(
+        line,
+        confirmation_index,
+        float(raw_atr),
+        float(raw_close),
+        tick_size=float(stored.get("tick_size") or 0.01),
+        floor_fraction=float(stored.get("floor_fraction", 0.85)),
+        atr_multiple=float(stored.get("atr_multiple", 1.0)),
+    )
+
+
 def measured_pattern_target(
     pattern: Mapping[str, Any],
     signal: Mapping[str, Any],
@@ -183,6 +274,12 @@ def measured_pattern_target(
         return None
     signal_date = str(signal.get("signal_date"))[:10]
     breakout = pattern_value(pattern, "neckline_breakout")
+    exit_evidence: dict[str, Any] = {}
+    if pattern_type in MAIN_BOTTOM_TYPES:
+        dynamic_exit = main_bottom_dynamic_exit_payload(
+            pattern, breakout, bars, date_to_index, signal)
+        if dynamic_exit is not None:
+            exit_evidence["dynamic_structure_exit"] = dynamic_exit
     if pattern_type == "support_spring":
         try:
             ref_entry = float(signal.get("entry_price") or 0.0)
@@ -256,6 +353,7 @@ def measured_pattern_target(
                 "status": "active",
                 "source_pattern_id": pattern.get("pattern_id"),
                 "method": "stored_frozen_pattern_measured_target",
+                **exit_evidence,
             }
     except (IndexError, TypeError, ValueError):
         pass
@@ -316,6 +414,7 @@ def measured_pattern_target(
         "status": "active",
         "source_pattern_id": pattern.get("pattern_id"),
         "method": "signal_close_plus_frozen_structure_height",
+        **exit_evidence,
     }
 
 

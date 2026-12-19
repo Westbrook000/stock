@@ -25,6 +25,7 @@ ORIGIN = "http://127.0.0.1:8301"
 ACCOUNT_COUNT = 1000
 MAX_SECONDS = 900
 ACCOUNT_CHECKS = {"cash_plus_position_equals_equity", "realized_pnl_matches_ending_equity"}
+BACKEND_PATHS = ("caisen", "scripts", "pyproject.toml", "uv.lock")
 
 
 class ReleaseError(RuntimeError):
@@ -51,6 +52,60 @@ def write_json(path, payload):
 def command(args, *, cwd=None, env=None):
     result = subprocess.run(args, cwd=cwd, env=env, check=True, capture_output=True, text=True)
     return result.stdout.strip()
+
+
+def resolve_ref(ref):
+    return command(["git", "rev-parse", "--verify", "--end-of-options", ref + "^{commit}"], cwd=REPO)
+
+
+def verify_ref_unchanged(ref, expected):
+    current = resolve_ref(ref)
+    require(current == expected, f"release ref {ref!r} moved during release: {expected} -> {current}")
+
+
+def backend_tree_identity(repo, commit):
+    identity = {}
+    for path in BACKEND_PATHS:
+        result = subprocess.run(
+            ["git", "rev-parse", "--verify", f"{commit}:{path}"],
+            cwd=repo, capture_output=True, text=True, check=False,
+        )
+        identity[path] = result.stdout.strip() if result.returncode == 0 else None
+    return identity
+
+
+def find_reusable_backtest(repo, release_root, candidate_commit, snapshot, profile, snapshot_root):
+    runs = release_root / "runs"
+    if not runs.is_dir():
+        return None
+    candidate_identity = backend_tree_identity(repo, candidate_commit)
+    receipts = sorted(runs.glob("*/release-receipt.json"),
+                      key=lambda path: path.stat().st_mtime, reverse=True)
+    for receipt_path in receipts:
+        try:
+            receipt = read_json(receipt_path)
+        except (OSError, ValueError):
+            continue
+        if receipt.get("status") != "passed":
+            continue
+        if receipt.get("strategy") != profile or receipt.get("snapshot") != snapshot:
+            continue
+        source_commit = receipt.get("commit")
+        if not isinstance(source_commit, str) or not re.fullmatch(r"[0-9a-f]{40}", source_commit):
+            continue
+        if backend_tree_identity(repo, source_commit) != candidate_identity:
+            continue
+        manifest_path = Path(str(receipt.get("backtest_manifest") or ""))
+        if not manifest_path.is_file():
+            continue
+        try:
+            evidence = verify_manifest(read_json(manifest_path), manifest_path, source_commit,
+                                       snapshot, profile, snapshot_root)
+        except (OSError, ValueError, KeyError, ReleaseError):
+            continue
+        return {"receipt": str(receipt_path), "commit": source_commit,
+                "manifest": str(manifest_path), "evidence": evidence}
+    return None
 
 
 def child_env(snapshot=None):
@@ -480,29 +535,42 @@ def switch_service(controller, running, previous, candidate, active_path, receip
 def perform_release(args, release_root, artifact_dir, receipt):
     python = sys.executable
     snapshot = args.snapshot_root.resolve()
-    ref = command(["git", "rev-parse", "--verify", "--end-of-options", args.ref + "^{commit}"], cwd=REPO)
+    ref = resolve_ref(args.ref)
     checkout = prepare_worktree(REPO, release_root, ref)
     target = read_candidate(python, checkout, snapshot, verify=args.manifest is not None)
     database = Path(os.environ.get("CAISEN_DB", str(REPO / "state" / "caisen.sqlite3"))).resolve()
     candidate = {"commit": ref, "checkout": str(checkout), "profile": target["profile"],
                  "snapshot_root": str(snapshot), "python": python, "database": str(database)}
     receipt.update(commit=ref, strategy=target["profile"], snapshot=target["snapshot"])
-    if args.manifest is None:
-        output = artifact_dir / "backtest"
-        cli = [python, "scripts/run_daily_research.py", "--snapshot-root", str(snapshot),
-               "--date-to", target["snapshot"]["date_to"], "--output", str(output),
-               "--workers", str(args.workers), "--recognizer", "boundary_first"]
-        with (artifact_dir / "backtest.log").open("w", encoding="utf-8") as log:
-            subprocess.run(cli, cwd=checkout, env=child_env(snapshot), stdout=log,
-                           stderr=subprocess.STDOUT, check=True)
-        manifest_path = output / "run-manifest.json"
+    force_backtest = bool(getattr(args, "force_backtest", False))
+    reused = None
+    if args.manifest is None and not force_backtest:
+        reused = find_reusable_backtest(REPO, release_root, ref, target["snapshot"],
+                                        target["profile"], snapshot)
+    if reused is not None:
+        manifest_path = Path(reused["manifest"])
+        receipt["backtest_reused_from"] = {
+            "receipt": reused["receipt"], "commit": reused["commit"], "manifest": reused["manifest"],
+        }
+        evidence = reused["evidence"]
     else:
-        manifest_path = args.manifest.resolve()
+        if args.manifest is None:
+            output = artifact_dir / "backtest"
+            cli = [python, "scripts/run_daily_research.py", "--snapshot-root", str(snapshot),
+                   "--date-to", target["snapshot"]["date_to"], "--output", str(output),
+                   "--workers", str(args.workers), "--recognizer", "boundary_first"]
+            with (artifact_dir / "backtest.log").open("w", encoding="utf-8") as log:
+                subprocess.run(cli, cwd=checkout, env=child_env(snapshot), stdout=log,
+                               stderr=subprocess.STDOUT, check=True)
+            manifest_path = output / "run-manifest.json"
+        else:
+            manifest_path = args.manifest.resolve()
+        evidence = verify_manifest(read_json(manifest_path), manifest_path, ref, target["snapshot"],
+                                   target["profile"], snapshot)
     receipt["backtest_manifest"] = str(manifest_path)
-    evidence = verify_manifest(read_json(manifest_path), manifest_path, ref, target["snapshot"], target["profile"],
-                               snapshot)
     receipt["backtest_evidence"] = evidence
     require(git_identity(checkout) == (ref, False), "candidate checkout changed during backtest")
+    verify_ref_unchanged(args.ref, ref)
     active_path = release_root / "active-service.json"
     previous = read_json(active_path) if active_path.is_file() else None
     controller = LocalService(artifact_dir, args.timeout, receipt)
@@ -547,6 +615,8 @@ def main(argv=None):
     parser.add_argument("--snapshot-root", type=Path, required=True, help="frozen backtest snapshot")
     parser.add_argument("--workers", type=int, choices=(1, 2, 4, 6, 8, 10), default=8)
     parser.add_argument("--manifest", type=Path, help="reuse matching successful run-manifest.json")
+    parser.add_argument("--force-backtest", action="store_true",
+                        help="run a fresh 1,000-account backtest even when the backend is unchanged")
     parser.add_argument("--state-dir", type=Path, default=REPO / "state" / "market-releases")
     parser.add_argument("--timeout", type=int, default=60, help="per-operation health or small scan timeout in seconds")
     parser.add_argument("--adopt-legacy-pid", type=int, help="explicitly replace the initial unmanaged serve.py listener")

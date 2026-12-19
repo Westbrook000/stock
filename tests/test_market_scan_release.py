@@ -466,3 +466,128 @@ def test_overlong_reused_result_never_queries_or_restarts_service(tmp_path, monk
     with pytest.raises(release.ReleaseError, match="exceeding 900s"):
         release.perform_release(args, tmp_path, tmp_path, {})
     assert (tmp_path / "daily-research.json").is_file()
+
+
+def test_backend_tree_identity_changes_only_for_backend_paths(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "caisen").mkdir()
+    (repo / "scripts").mkdir()
+    (repo / "frontend").mkdir()
+    (repo / "caisen" / "a.py").write_text("VALUE = 1\n")
+    (repo / "scripts" / "b.py").write_text("VALUE = 1\n")
+    (repo / "frontend" / "a.ts").write_text("export const value = 1;\n")
+    (repo / "pyproject.toml").write_text("[project]\nname = 'x'\n")
+    (repo / "uv.lock").write_text("version = 1\n")
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=repo, text=True).strip()
+
+    git("init", "-q")
+    git("add", ".")
+    git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "initial")
+    first = git("rev-parse", "HEAD")
+    (repo / "frontend" / "a.ts").write_text("export const value = 2;\n")
+    git("add", ".")
+    git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "frontend")
+    second = git("rev-parse", "HEAD")
+    (repo / "caisen" / "a.py").write_text("VALUE = 2\n")
+    git("add", ".")
+    git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "backend")
+    third = git("rev-parse", "HEAD")
+
+    assert release.backend_tree_identity(repo, first) == release.backend_tree_identity(repo, second)
+    assert release.backend_tree_identity(repo, first) != release.backend_tree_identity(repo, third)
+
+
+def test_find_reusable_backtest_requires_matching_backend_snapshot_profile_and_pass(tmp_path, monkeypatch):
+    doc = manifest(tmp_path)
+    manifest_path = tmp_path / "run-manifest.json"
+    manifest_path.write_text(json.dumps(doc))
+    release_root = tmp_path / "releases"
+    receipt_dir = release_root / "runs" / "r1"
+    receipt_dir.mkdir(parents=True)
+    receipt_path = receipt_dir / "release-receipt.json"
+    receipt = {
+        "status": "passed",
+        "commit": SHA,
+        "strategy": PROFILE.copy(),
+        "snapshot": doc["input_snapshot"],
+        "backtest_manifest": str(manifest_path),
+    }
+    receipt_path.write_text(json.dumps(receipt))
+    monkeypatch.setattr(release, "backend_tree_identity", lambda repo, commit: {"caisen": "same"})
+
+    reused = release.find_reusable_backtest(
+        tmp_path, release_root, "f" * 40, doc["input_snapshot"], PROFILE, tmp_path)
+    assert reused is not None
+    assert reused["commit"] == SHA
+    assert reused["evidence"]["account_count"] == 1000
+
+    for change in ("failed", "snapshot", "profile", "backend", "missing_manifest"):
+        receipt_path.write_text(json.dumps(receipt))
+        candidate_snapshot = doc["input_snapshot"]
+        candidate_profile = PROFILE
+        if change == "failed":
+            receipt_bad = {**receipt, "status": "failed"}
+            receipt_path.write_text(json.dumps(receipt_bad))
+        elif change == "snapshot":
+            candidate_snapshot = {**candidate_snapshot, "manifest_sha256": "c" * 64}
+        elif change == "profile":
+            candidate_profile = {**PROFILE, "cache_key": ["unified", False]}
+        elif change == "backend":
+            monkeypatch.setattr(release, "backend_tree_identity",
+                                lambda repo, commit: {"caisen": commit})
+        else:
+            receipt_bad = {**receipt, "backtest_manifest": str(tmp_path / "missing.json")}
+            receipt_path.write_text(json.dumps(receipt_bad))
+        assert release.find_reusable_backtest(
+            tmp_path, release_root, "f" * 40, candidate_snapshot, candidate_profile, tmp_path) is None
+        monkeypatch.setattr(release, "backend_tree_identity", lambda repo, commit: {"caisen": "same"})
+
+
+def test_release_ref_drift_is_rejected(monkeypatch):
+    current = {"value": SHA}
+    monkeypatch.setattr(release, "resolve_ref", lambda ref: current["value"])
+    release.verify_ref_unchanged("HEAD", SHA)
+    current["value"] = "c" * 40
+    with pytest.raises(release.ReleaseError, match="moved during release"):
+        release.verify_ref_unchanged("HEAD", SHA)
+
+
+def test_perform_release_reuses_backend_backtest_when_available(tmp_path, monkeypatch):
+    doc = manifest(tmp_path)
+    manifest_path = tmp_path / "run-manifest.json"
+    manifest_path.write_text(json.dumps(doc))
+    release_root = tmp_path / "releases"
+    receipt_dir = release_root / "runs" / "r1"
+    receipt_dir.mkdir(parents=True)
+    prior = {
+        "status": "passed",
+        "commit": SHA,
+        "strategy": PROFILE.copy(),
+        "snapshot": doc["input_snapshot"],
+        "backtest_manifest": str(manifest_path),
+    }
+    (receipt_dir / "release-receipt.json").write_text(json.dumps(prior))
+    monkeypatch.setattr(release, "REPO", tmp_path)
+    monkeypatch.setattr(release, "resolve_ref", lambda ref: SHA)
+    monkeypatch.setattr(release, "backend_tree_identity", lambda repo, commit: {"caisen": "same"})
+    monkeypatch.setattr(release, "prepare_worktree", lambda repo, root, commit: tmp_path)
+    monkeypatch.setattr(release, "read_candidate", lambda python, checkout, snapshot, verify=False: {
+        "profile": PROFILE, "snapshot": doc["input_snapshot"],
+    })
+    monkeypatch.setattr(release, "git_identity", lambda checkout: (SHA, False))
+    monkeypatch.setattr(release, "verify_ref_unchanged", lambda ref, expected: None)
+    monkeypatch.setattr(release, "listener_pid", lambda: None)
+    monkeypatch.setattr(release, "switch_service",
+                        lambda controller, running, previous, candidate, active_path, receipt: (
+                            receipt.update(service={"pid": 123}) or candidate))
+    args = SimpleNamespace(
+        ref="HEAD", snapshot_root=tmp_path, manifest=None, force_backtest=False,
+        workers=2, timeout=5, adopt_legacy_pid=None, legacy_commit=None,
+    )
+    receipt = {}
+    release.perform_release(args, release_root, tmp_path / "artifact", receipt)
+    assert receipt["backtest_reused_from"]["commit"] == SHA
+    assert receipt["backtest_evidence"]["account_count"] == 1000

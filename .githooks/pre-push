@@ -2,7 +2,18 @@
 set -eu
 
 repo_root="$(git rev-parse --show-toplevel)"
-cd "$repo_root"
+target_commit="$(git -C "$repo_root" rev-parse HEAD)"
+tmp_parent="$(mktemp -d "${TMPDIR:-/tmp}/caisen-prepush.XXXXXX")"
+worktree="$tmp_parent/tree"
+cleanup() {
+    git -C "$repo_root" worktree remove --force "$worktree" >/dev/null 2>&1 || true
+    rm -rf "$tmp_parent"
+    git -C "$repo_root" worktree prune >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+git -C "$repo_root" worktree add --detach "$worktree" "$target_commit" >/dev/null
+CAISEN_SOURCE_REPO="$repo_root" sh "$repo_root/scripts/bootstrap_worktree.sh" "$worktree"
+cd "$worktree"
 
 if [ -z "${PYTHON_BIN:-}" ]; then
     if [ -x .venv/bin/python ]; then
@@ -23,6 +34,37 @@ resolve_tool() {
         return 0
     fi
     return 1
+}
+
+release_already_published() {
+    "$PYTHON_BIN" - "$repo_root" "$target_commit" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+repo = Path(sys.argv[1])
+commit = sys.argv[2]
+state = repo / "state" / "market-releases"
+active_path = state / "active-service.json"
+if not active_path.is_file():
+    raise SystemExit(1)
+try:
+    active = json.loads(active_path.read_text(encoding="utf-8"))
+except (OSError, ValueError):
+    raise SystemExit(1)
+if active.get("commit") != commit:
+    raise SystemExit(1)
+receipts = sorted(state.glob("runs/*/release-receipt.json"),
+                  key=lambda path: path.stat().st_mtime, reverse=True)
+for receipt_path in receipts:
+    try:
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        continue
+    if receipt.get("status") == "passed" and receipt.get("commit") == commit:
+        raise SystemExit(0)
+raise SystemExit(1)
+PY
 }
 
 echo "[pre-push] 0/4 uv lock --check..."
@@ -54,6 +96,10 @@ if [ "${CAISEN_SKIP_RELEASE_GATE:-0}" = "1" ]; then
     echo "[pre-push] 4/4 market release check skipped (CAISEN_SKIP_RELEASE_GATE=1)."
     exit 0
 fi
+if release_already_published; then
+    echo "[pre-push] 4/4 market release check skipped (active service already at $target_commit)."
+    exit 0
+fi
 
 SNAPSHOT_ROOT="${CAISEN_RESEARCH_SNAPSHOT:-$(dirname "$repo_root")/caisen-backtest-snapshots/caisen-full1000-20261207-v1}"
 if [ ! -d "$SNAPSHOT_ROOT" ]; then
@@ -63,14 +109,18 @@ fi
 
 echo "[pre-push] 4/4 market release check (scripts/release_market_scan.py)..."
 if [ -n "${CAISEN_RELEASE_MANIFEST:-}" ]; then
-    "$PYTHON_BIN" scripts/release_market_scan.py \
-        --ref HEAD \
+    case "$CAISEN_RELEASE_MANIFEST" in
+        /*) manifest_arg="$CAISEN_RELEASE_MANIFEST" ;;
+        *) manifest_arg="$repo_root/$CAISEN_RELEASE_MANIFEST" ;;
+    esac
+    "$PYTHON_BIN" "$repo_root/scripts/release_market_scan.py" \
+        --ref "$target_commit" \
         --snapshot-root "$SNAPSHOT_ROOT" \
         --workers "${CAISEN_RELEASE_WORKERS:-8}" \
-        --manifest "$CAISEN_RELEASE_MANIFEST"
+        --manifest "$manifest_arg"
 else
-    "$PYTHON_BIN" scripts/release_market_scan.py \
-        --ref HEAD \
+    "$PYTHON_BIN" "$repo_root/scripts/release_market_scan.py" \
+        --ref "$target_commit" \
         --snapshot-root "$SNAPSHOT_ROOT" \
         --workers "${CAISEN_RELEASE_WORKERS:-8}"
 fi

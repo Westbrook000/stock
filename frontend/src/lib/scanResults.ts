@@ -15,8 +15,11 @@ export interface ScanResultsQueryParams {
 export interface BreakoutAttemptLike {
   state?: string | null;
   started_at?: string | null;
+  boundary?: number | null;
+  atr14_previous?: number | null;
   confirmed_at?: string | null;
   required_close?: number | null;
+  events?: Array<Record<string, unknown>> | null;
 }
 
 export interface ScanPatternLike {

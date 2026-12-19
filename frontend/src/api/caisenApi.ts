@@ -7,6 +7,7 @@ export type ScanCreateRequest = components['schemas']['ScanCreateRequest'];
 export type ScanCreateResponse = components['schemas']['ScanCreateResponse'];
 export type ScanRunItem = components['schemas']['ScanRunItem'];
 export type ScanListResponse = components['schemas']['ScanListResponse'];
+export type ScanBreakoutAttempt = components['schemas']['ScanBreakoutAttempt'];
 export type ScanPatternSummary = components['schemas']['ScanPatternSummary'];
 export type ScanResultRow = components['schemas']['ScanResultRow'];
 export type ScanResultsResponse = components['schemas']['ScanResultsResponse'];

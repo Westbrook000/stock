@@ -189,6 +189,261 @@ def test_scan_summary_keeps_compact_breakout_lifecycle_for_each_shape_and_period
     assert all("evidence" not in pattern for pattern in representatives)
 
 
+def test_scan_summary_projects_confirmed_neckline_breakout_fields() -> None:
+    pure_neckline = {
+        "pattern_id": "pure-d",
+        "pattern_type": "pure_neckline_bottom",
+        "timeframe": "1d",
+        "state": "confirmed",
+        "formed_at": "2026-10-01",
+        "confirmation_date": "2026-12-09",
+        "evidence": [
+            {"code": "main_structure", "value": {"role": "main", "signal_eligible": True}},
+            {
+                "code": "neckline_breakout",
+                "value": {
+                    "date": "2026-12-09",
+                    "index": 42,
+                    "close": 12.1,
+                    "frozen_neckline": 10.4,
+                    "neckline_at_confirmation": 10.8,
+                    "required_close": 11.8,
+                    "atr14_previous": 0.4,
+                    "attempt_started_at": "2026-12-05",
+                    "attempt_started_index": 38,
+                    "attempt_boundary_at_start": 10.2,
+                },
+            },
+        ],
+    }
+    triangle = {
+        "pattern_id": "triangle-d",
+        "pattern_type": "triangle_bottom",
+        "timeframe": "1d",
+        "state": "confirmed",
+        "formed_at": "2026-09-01",
+        "confirmation_date": "2026-12-10",
+        "evidence": [
+            {"code": "main_structure", "value": {"role": "main", "signal_eligible": True}},
+            {
+                "code": "neckline_breakout",
+                "value": {
+                    "date": "2026-12-10",
+                    "index": 50,
+                    "close": 22.4,
+                    "frozen_neckline": 20.1,
+                    "required_close": 20.9,
+                    "atr14_previous": 0.55,
+                    "candidate_id": "pair-1",
+                    "attempt_started_index": 47,
+                    "attempt_started_date": "2026-12-07",
+                    "attempt_events": [
+                        {
+                            "kind": "attempt_started",
+                            "index": 47,
+                            "date": "2026-12-07",
+                            "boundary": 20.0,
+                            "required_close": 20.9,
+                            "atr14_previous": 0.55,
+                        },
+                        {
+                            "kind": "confirmed",
+                            "index": 50,
+                            "date": "2026-12-10",
+                            "close": 22.4,
+                            "boundary": 20.1,
+                            "required_close": 20.9,
+                            "attempt_started_at": "2026-12-07",
+                        },
+                    ],
+                },
+            },
+        ],
+    }
+    representatives = list(
+        representative_patterns({"patterns": [pure_neckline, triangle]}, by_type=True)
+    )
+
+    by_id = {item["pattern_id"]: item for item in representatives}
+    assert set(by_id) == {"pure-d", "triangle-d"}
+    pure_attempt = by_id["pure-d"]["breakout_attempt"]
+    assert pure_attempt == {
+        "state": "confirmed",
+        "started_at": "2026-12-05",
+        "boundary": 10.4,
+        "atr14_previous": 0.4,
+        "required_close": 11.8,
+        "confirmed_at": "2026-12-09",
+    }
+    triangle_attempt = by_id["triangle-d"]["breakout_attempt"]
+    assert triangle_attempt["state"] == "confirmed"
+    assert triangle_attempt["started_at"] == "2026-12-07"
+    assert triangle_attempt["boundary"] == 20.1
+    assert triangle_attempt["atr14_previous"] == 0.55
+    assert triangle_attempt["required_close"] == 20.9
+    assert triangle_attempt["confirmed_at"] == "2026-12-10"
+    assert [event["kind"] for event in triangle_attempt["events"]] == [
+        "attempt_started",
+        "confirmed",
+    ]
+
+
+def test_scan_summary_projects_forming_neckline_breakout_attempts() -> None:
+    pure_forming = {
+        "pattern_id": "pure-forming",
+        "pattern_type": "pure_neckline_bottom",
+        "timeframe": "1d",
+        "state": "forming",
+        "formed_at": "2026-10-01",
+        "evidence": [
+            {"code": "main_structure", "value": {"role": "main"}},
+            {
+                "code": "neckline_breakout_attempt",
+                "value": {
+                    "candidate_id": "candidate-pure",
+                    "boundary_version": {"slope": 0.0, "intercept": 10.0},
+                    "started_at": "2026-12-08",
+                    "started_index": 40,
+                    "boundary_at_start": 10.0,
+                    "atr14_previous": 0.3,
+                    "required_close": 10.3,
+                    "state": "waiting",
+                    "events": [
+                        {
+                            "kind": "attempt_started",
+                            "index": 40,
+                            "date": "2026-12-08",
+                            "candidate_id": "candidate-pure",
+                            "boundary": 10.0,
+                            "required_close": 10.3,
+                            "atr14_previous": 0.3,
+                            "buffer": 0.3,
+                        }
+                    ],
+                },
+            },
+        ],
+    }
+    triangle_forming = {
+        "pattern_id": "triangle-forming",
+        "pattern_type": "triangle_bottom",
+        "timeframe": "1d",
+        "state": "forming",
+        "formed_at": "2026-09-01",
+        "evidence": [
+            {"code": "main_structure", "value": {"role": "main"}},
+            {
+                "code": "neckline_breakout_attempt",
+                "value": {
+                    "candidate_id": "candidate-triangle",
+                    "boundary_version": {"slope": 0.01, "intercept": 18.0},
+                    "started_at": "2026-12-09",
+                    "started_index": 45,
+                    "boundary_at_start": 18.45,
+                    "atr14_previous": 0.6,
+                    "required_close": 19.05,
+                    "state": "waiting",
+                    "events": [
+                        {
+                            "kind": "attempt_started",
+                            "index": 45,
+                            "date": "2026-12-09",
+                            "boundary": 18.45,
+                            "required_close": 19.05,
+                            "atr14_previous": 0.6,
+                        }
+                    ],
+                },
+            },
+        ],
+    }
+    representatives = list(
+        representative_patterns({"patterns": [pure_forming, triangle_forming]}, by_type=True)
+    )
+
+    by_id = {item["pattern_id"]: item for item in representatives}
+    assert set(by_id) == {"pure-forming", "triangle-forming"}
+    pure_attempt = by_id["pure-forming"]["breakout_attempt"]
+    assert pure_attempt["state"] == "waiting_confirmation"
+    assert pure_attempt["started_at"] == "2026-12-08"
+    assert pure_attempt["boundary"] == 10.0
+    assert pure_attempt["atr14_previous"] == 0.3
+    assert pure_attempt["required_close"] == 10.3
+    assert "confirmed_at" not in pure_attempt
+    triangle_attempt = by_id["triangle-forming"]["breakout_attempt"]
+    assert triangle_attempt["state"] == "waiting_confirmation"
+    assert triangle_attempt["started_at"] == "2026-12-09"
+    assert triangle_attempt["boundary"] == 18.45
+    assert triangle_attempt["atr14_previous"] == 0.6
+    assert triangle_attempt["required_close"] == 19.05
+
+
+def test_scan_summary_persists_breakout_attempt_fields_and_keeps_legacy_rows() -> None:
+    from caisen.scan_summary import scan_summary
+
+    repo = InMemoryStorageRepository()
+    with use_repository(repo):
+        create_scan_run("breakout-summary", {}, total=2)
+        save_scan_result(
+            "breakout-summary",
+            0,
+            scan_summary({
+                "summary_version": 2,
+                "code": "000001",
+                "kind": "stock",
+                "action": "CONSIDER_BUY",
+                "patterns": [
+                    {
+                        "pattern_id": "confirmed-pure",
+                        "pattern_type": "pure_neckline_bottom",
+                        "timeframe": "1d",
+                        "state": "confirmed",
+                        "confirmation_date": "2026-12-09",
+                        "breakout_attempt": {
+                            "state": "confirmed",
+                            "started_at": "2026-12-05",
+                            "boundary": 10.4,
+                            "atr14_previous": 0.4,
+                            "required_close": 11.8,
+                            "confirmed_at": "2026-12-09",
+                        },
+                    }
+                ],
+            }),
+        )
+        save_scan_result(
+            "breakout-summary",
+            1,
+            scan_summary({
+                "summary_version": 2,
+                "code": "000002",
+                "kind": "stock",
+                "action": "WATCH",
+                "patterns": [
+                    {
+                        "pattern_id": "legacy-pure",
+                        "pattern_type": "pure_neckline_bottom",
+                        "timeframe": "1d",
+                        "state": "forming",
+                        "formed_at": "2026-12-01",
+                    }
+                ],
+            }),
+        )
+        rows, total = query_scan_results("breakout-summary")
+
+    assert total == 2
+    assert rows[0]["patterns"][0]["breakout_attempt"] == {
+        "state": "confirmed",
+        "started_at": "2026-12-05",
+        "boundary": 10.4,
+        "atr14_previous": 0.4,
+        "required_close": 11.8,
+        "confirmed_at": "2026-12-09",
+    }
+    assert "breakout_attempt" not in rows[1]["patterns"][0]
+
+
 def test_store_uses_beijing_time() -> None:
     repo = InMemoryStorageRepository()
     with use_repository(repo):

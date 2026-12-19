@@ -20,7 +20,7 @@ from urllib.request import Request, urlopen
 from uuid import uuid4
 
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = Path(os.environ.get("CAISEN_RELEASE_REPO") or Path(__file__).resolve().parents[1]).resolve()
 ORIGIN = "http://127.0.0.1:8301"
 ACCOUNT_COUNT = 1000
 MAX_SECONDS = 900
@@ -72,6 +72,32 @@ def backend_tree_identity(repo, commit):
         )
         identity[path] = result.stdout.strip() if result.returncode == 0 else None
     return identity
+
+
+def release_already_published(release_root, commit):
+    release_root = Path(release_root)
+    active_path = release_root / "active-service.json"
+    if not active_path.is_file():
+        return False
+    try:
+        active = read_json(active_path)
+    except (OSError, ValueError):
+        return False
+    if active.get("commit") != commit:
+        return False
+    runs = release_root / "runs"
+    if not runs.is_dir():
+        return False
+    receipts = sorted(runs.glob("*/release-receipt.json"),
+                      key=lambda path: path.stat().st_mtime, reverse=True)
+    for receipt_path in receipts:
+        try:
+            receipt = read_json(receipt_path)
+        except (OSError, ValueError):
+            continue
+        if receipt.get("status") == "passed" and receipt.get("commit") == commit:
+            return True
+    return False
 
 
 def find_reusable_backtest(repo, release_root, candidate_commit, snapshot, profile, snapshot_root):
@@ -548,6 +574,10 @@ def perform_release(args, release_root, artifact_dir, receipt):
         reused = find_reusable_backtest(REPO, release_root, ref, target["snapshot"],
                                         target["profile"], snapshot)
     if reused is not None:
+        verified = read_candidate(python, checkout, snapshot, verify=True)
+        require(verified.get("profile") == target["profile"]
+                and verified.get("snapshot") == target["snapshot"],
+                "snapshot or recognition profile changed while checking reused backtest")
         manifest_path = Path(reused["manifest"])
         receipt["backtest_reused_from"] = {
             "receipt": reused["receipt"], "commit": reused["commit"], "manifest": reused["manifest"],
@@ -624,6 +654,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if (args.adopt_legacy_pid is None) != (args.legacy_commit is None):
         parser.error("--adopt-legacy-pid and --legacy-commit must be supplied together")
+    if args.force_backtest and args.manifest is not None:
+        parser.error("--force-backtest cannot be combined with --manifest")
     if args.timeout <= 0:
         parser.error("--timeout must be positive")
     release_root = args.state_dir.resolve()

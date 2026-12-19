@@ -27,6 +27,42 @@ function propertyName(name) {
   return null;
 }
 
+function stringLiteralValue(node) {
+  let current = node;
+  while (
+    ts.isAsExpression(current) ||
+    ts.isParenthesizedExpression(current) ||
+    (typeof ts.isSatisfiesExpression === 'function' && ts.isSatisfiesExpression(current))
+  ) {
+    current = current.expression;
+  }
+  return ts.isStringLiteral(current) || ts.isNoSubstitutionTemplateLiteral(current)
+    ? current.text
+    : null;
+}
+
+function isDataZoomConfig(node) {
+  let current = node.parent;
+  let checkedInlineObject = false;
+  while (current) {
+    if (ts.isPropertyAssignment(current) && propertyName(current.name) === 'dataZoom') {
+      return true;
+    }
+    if (!checkedInlineObject && ts.isObjectLiteralExpression(current)) {
+      checkedInlineObject = true;
+      const hasZoomType = current.properties.some(
+        (property) =>
+          ts.isPropertyAssignment(property) &&
+          propertyName(property.name) === 'type' &&
+          ['inside', 'slider'].includes(stringLiteralValue(property.initializer)),
+      );
+      if (hasZoomType) return true;
+    }
+    current = current.parent;
+  }
+  return false;
+}
+
 function findViolations(file) {
   const source = fs.readFileSync(file, 'utf8');
   const sourceFile = ts.createSourceFile(
@@ -41,8 +77,8 @@ function findViolations(file) {
     if (
       ts.isPropertyAssignment(node) &&
       propertyName(node.name) === 'filterMode' &&
-      ts.isStringLiteral(node.initializer) &&
-      node.initializer.text === 'none'
+      stringLiteralValue(node.initializer) === 'none' &&
+      isDataZoomConfig(node)
     ) {
       const position = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
       violations.push({

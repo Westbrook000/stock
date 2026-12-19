@@ -574,9 +574,13 @@ def test_perform_release_reuses_backend_backtest_when_available(tmp_path, monkey
     monkeypatch.setattr(release, "resolve_ref", lambda ref: SHA)
     monkeypatch.setattr(release, "backend_tree_identity", lambda repo, commit: {"caisen": "same"})
     monkeypatch.setattr(release, "prepare_worktree", lambda repo, root, commit: tmp_path)
-    monkeypatch.setattr(release, "read_candidate", lambda python, checkout, snapshot, verify=False: {
-        "profile": PROFILE, "snapshot": doc["input_snapshot"],
-    })
+    candidate_verify = []
+
+    def fake_candidate(python, checkout, snapshot, verify=False):
+        candidate_verify.append(verify)
+        return {"profile": PROFILE, "snapshot": doc["input_snapshot"]}
+
+    monkeypatch.setattr(release, "read_candidate", fake_candidate)
     monkeypatch.setattr(release, "git_identity", lambda checkout: (SHA, False))
     monkeypatch.setattr(release, "verify_ref_unchanged", lambda ref, expected: None)
     monkeypatch.setattr(release, "listener_pid", lambda: None)
@@ -591,3 +595,60 @@ def test_perform_release_reuses_backend_backtest_when_available(tmp_path, monkey
     release.perform_release(args, release_root, tmp_path / "artifact", receipt)
     assert receipt["backtest_reused_from"]["commit"] == SHA
     assert receipt["backtest_evidence"]["account_count"] == 1000
+    assert candidate_verify == [False, True]
+
+
+def test_release_already_published_requires_active_commit_and_passed_receipt(tmp_path):
+    state = tmp_path / "releases"
+    runs = state / "runs" / "r1"
+    runs.mkdir(parents=True)
+    (state / "active-service.json").write_text(json.dumps({"commit": SHA}))
+    receipt_path = runs / "release-receipt.json"
+    receipt_path.write_text(json.dumps({"status": "passed", "commit": SHA}))
+    assert release.release_already_published(state, SHA)
+    assert not release.release_already_published(state, "c" * 40)
+    receipt_path.write_text(json.dumps({"status": "failed", "commit": SHA}))
+    assert not release.release_already_published(state, SHA)
+    (state / "active-service.json").write_text(json.dumps({"commit": "c" * 40}))
+    receipt_path.write_text(json.dumps({"status": "passed", "commit": SHA}))
+    assert not release.release_already_published(state, SHA)
+
+
+def test_force_backtest_and_manifest_are_mutually_exclusive(tmp_path):
+    with pytest.raises(SystemExit) as error:
+        release.main([
+            "--ref", "HEAD",
+            "--snapshot-root", str(tmp_path),
+            "--manifest", str(tmp_path / "run-manifest.json"),
+            "--force-backtest",
+        ])
+    assert error.value.code == 2
+
+
+def test_perform_release_ref_drift_fails_before_switching_service(tmp_path, monkeypatch):
+    doc = manifest(tmp_path)
+    manifest_path = tmp_path / "run-manifest.json"
+    manifest_path.write_text(json.dumps(doc))
+    monkeypatch.setattr(release, "REPO", tmp_path)
+    monkeypatch.setattr(release, "resolve_ref", lambda ref: SHA)
+    monkeypatch.setattr(release, "prepare_worktree", lambda repo, root, commit: tmp_path)
+    monkeypatch.setattr(release, "read_candidate", lambda python, checkout, snapshot, verify=False: {
+        "profile": PROFILE, "snapshot": doc["input_snapshot"],
+    })
+    monkeypatch.setattr(release, "git_identity", lambda checkout: (SHA, False))
+    monkeypatch.setattr(release, "listener_pid", lambda: None)
+    switched = []
+    monkeypatch.setattr(release, "switch_service",
+                        lambda *args, **kwargs: switched.append(True))
+
+    def moved(ref, expected):
+        raise release.ReleaseError(f"release ref {ref!r} moved during release")
+
+    monkeypatch.setattr(release, "verify_ref_unchanged", moved)
+    args = SimpleNamespace(
+        ref="HEAD", snapshot_root=tmp_path, manifest=manifest_path, force_backtest=False,
+        workers=2, timeout=5, adopt_legacy_pid=None, legacy_commit=None,
+    )
+    with pytest.raises(release.ReleaseError, match="moved during release"):
+        release.perform_release(args, tmp_path / "releases", tmp_path / "artifact", {})
+    assert switched == []

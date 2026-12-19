@@ -76,23 +76,6 @@ function necklinePattern(bars: ChartBar[]): PatternLike {
           independent_tests: [],
         },
       },
-      {
-        code: 'joint_lifecycle',
-        value: {
-          instance_id: 'instance-1',
-          boundary_version_id: 'boundary-1',
-          line_known_at: bars[2].date,
-          boundary: { slope: 0, intercept: 10 },
-          events: [
-            {
-              kind: 'confirmed',
-              date: bars[3].date,
-              instance_id: 'instance-1',
-              boundary_version_id: 'boundary-1',
-            },
-          ],
-        },
-      },
     ],
   };
 }

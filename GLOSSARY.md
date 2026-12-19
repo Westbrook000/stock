@@ -116,6 +116,38 @@ _Avoid_: all-in compounding account, shared capital pool
 A large-scale bottom reversal skeleton — strictly limited to Pure Neckline Bottom (`pure_neckline_bottom`) and Converging Triangle Bottom (`triangle_bottom`) — that receives display and thumbnail priority in market views without suppressing enclosed independent patterns.
 _Avoid_: parent bottom, suppressing structure, w_bottom/inverse_head_shoulders main bottom
 
+**Market Scan Watch Signal**:
+An observational, non-plan market-scan signal attached to the `WATCH` action for a bullish buy-candidate pattern, carrying one or more independent labels and never creating a `selected_plan` or backtest entry.
+_Avoid_: buy plan, executable order signal, strong buy
+
+**Pending Breakout Confirmation Watch**:
+A **Market Scan Watch Signal** whose close is strictly above the frozen boundary but still strictly below the **Frozen Confirmation Price** for an active breakout attempt.
+_Avoid_: weak breakout buy, near-breakout buy plan
+
+**Post-Breakout Pullback Watch**:
+A **Market Scan Watch Signal** for a confirmed pattern whose candle range returns to the proximity band of either the frozen boundary or the confirmation bar's low while close remains at or above the frozen boundary and the pattern has neither invalidated nor reached its active measured target.
+_Avoid_: retest order, pullback buy plan, second-chance confirmation
+
+**Below-Boundary Proximity Watch**:
+A **Market Scan Watch Signal** for an unconfirmed forming pattern whose close sits below its frozen boundary within the proximity band.
+_Avoid_: near-boundary buy, pre-breakout plan
+
+**Watch Proximity Band**:
+The symmetric price interval around a frozen boundary or confirmation-bar low with half-width `max(2 ticks, 0.5 * previous ATR14)` used to judge whether a candle has returned near that level.
+_Avoid_: retest tolerance, fixed-percent pullback zone
+
+**Breakout Confirmation Bar Low**:
+The low of the bar whose close first reaches the **Frozen Confirmation Price** and confirms the breakout attempt.
+_Avoid_: crossing-bar low, breakout-leg low, prior low
+
+**Invalidation Reference**:
+The causal threshold calculated on the observed bar at which a confirmed pattern becomes invalid, equal to its projected boundary minus the rule's ATR buffer; it does not describe a trade stop loss.
+_Avoid_: pattern.invalidation field, structure bottom reference, stop loss
+
+**Structure Bottom Reference**:
+A confirmed **Main Structure**'s bottom support price retained for structural context, distinct from its **Invalidation Reference**.
+_Avoid_: structure invalidation line, neckline invalidation
+
 ## Proposed terminology
 
 **下飘旗形 (Bull Flag)**:

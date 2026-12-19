@@ -12,6 +12,45 @@ export interface ChartWheelIntent {
   delta: number;
 }
 
+export const CHART_RANGE_PRESETS = [60, 120, 250, 500] as const;
+
+export function chartVisibleBarsForPreset(
+  timeframe: string,
+  total: number,
+  preset: string | number,
+): number {
+  if (total <= 0) return 0;
+  const value = Number(preset) || 120;
+  const requested = timeframe === '1w' ? Math.max(13, Math.round(value / 5)) : value;
+  return Math.min(total, Math.floor(requested));
+}
+
+export function chartVisibleCount(
+  rangePreset: string,
+  timeframe: string,
+  total: number,
+  customWindowBars: number,
+): number {
+  if (total <= 0) return 0;
+  if (rangePreset === 'all') return total;
+  if (rangePreset === 'custom') {
+    return Math.min(total, Math.max(1, Math.floor(customWindowBars)));
+  }
+  return chartVisibleBarsForPreset(timeframe, total, rangePreset);
+}
+
+export function chartRangePresetForCount(
+  count: number,
+  total: number,
+  timeframe: string,
+): string {
+  if (count >= total) return 'all';
+  const matched = CHART_RANGE_PRESETS.find(
+    (preset) => chartVisibleBarsForPreset(timeframe, total, preset) === count,
+  );
+  return matched === undefined ? 'custom' : String(matched);
+}
+
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }

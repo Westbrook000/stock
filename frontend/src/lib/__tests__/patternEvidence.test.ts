@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { patternName } from '../patternCatalog';
-import { evidenceLabel, isInternalEvidence } from '../patternEvidence';
+import {
+  evidenceLabel,
+  formatWatchLabelDetail,
+  isInternalEvidence,
+  watchLabelClass,
+  watchLabels,
+} from '../patternEvidence';
 
 describe('patternEvidence', () => {
   it('renders concise Chinese pattern quality evidence using observed dates before confirmation', () => {
@@ -115,5 +121,200 @@ describe('patternEvidence', () => {
         value: { _cache: [1, 2] },
       }),
     ).toBe(true);
+  });
+});
+
+describe('watch labels', () => {
+  it('keeps all watch labels, formats their details, and gives each kind a distinct color', () => {
+    const watch = {
+      pattern_type: 'pure_neckline_bottom',
+      timeframe: '1d',
+      boundary: 10,
+      distance_atr: 0.02,
+      labels: [
+        {
+          label_kind: 'pullback_to_neckline',
+          label: '回调至颈线附近',
+          level: 10,
+          tolerance: 0.5,
+          distance_atr: 0.02,
+        },
+        {
+          label_kind: 'pullback_to_breakout_bar_low',
+          label: '回调至突破K线低点附近',
+          level: 9.7,
+          tolerance: 0.5,
+          distance_atr: 0.32,
+        },
+      ],
+    };
+    const labels = watchLabels(watch);
+    expect(labels.map((label) => label.label_kind)).toEqual([
+      'pullback_to_neckline',
+      'pullback_to_breakout_bar_low',
+    ]);
+    expect(formatWatchLabelDetail(labels[0], 10.02)).toBe(
+      '颈线 10.000 · 容差 ±0.500（9.500–10.500） · 当前收盘 10.020，高于颈线 0.020',
+    );
+    expect(formatWatchLabelDetail(labels[1], 9.38)).toBe(
+      '突破K线低点 9.700 · 容差 ±0.500（9.200–10.200） · 当前收盘 9.380，低于突破K线低点 0.320',
+    );
+
+    const kinds = [
+      'pending_breakout_confirmation',
+      'pullback_to_neckline',
+      'pullback_to_breakout_bar_low',
+      'below_boundary_proximity',
+    ];
+    expect(new Set(kinds.map((kind) => watchLabelClass(kind))).size).toBe(4);
+  });
+
+  it('falls back to a legacy label when historical watch rows have no labels array', () => {
+    expect(watchLabels({
+      pattern_type: 'pure_neckline_bottom',
+      boundary: 10,
+      distance_atr: 0.5,
+    })).toEqual([
+      {
+        label_kind: 'below_boundary_proximity',
+        label: '颈线下2ATR内接近',
+        level: 10,
+        distance_atr: 0.5,
+      },
+    ]);
+    expect(watchLabels({ pattern_type: 'support_spring', boundary: 10 })[0].label_kind).toBe(
+      'pending_breakout_confirmation',
+    );
+  });
+});
+
+describe('watch price hints', () => {
+  it('formats pending confirmation and below-boundary hints with concrete prices and no ATR wording', () => {
+    expect(
+      formatWatchLabelDetail(
+        {
+          label_kind: 'pending_breakout_confirmation',
+          label: '站上颈线待确认',
+          level: 10,
+          required_close: 10.8,
+        },
+        10.3,
+      ),
+    ).toBe('冻结边界 10.000 · 确认价 10.800 · 当前收盘 10.300，距确认价 0.500');
+    expect(
+      formatWatchLabelDetail(
+        {
+          label_kind: 'below_boundary_proximity',
+          label: '颈线下2ATR内接近',
+          level: 7.195,
+        },
+        6.73,
+      ),
+    ).toBe('冻结边界 7.195 · 当前收盘 6.730，低于边界 0.465');
+    expect(
+      formatWatchLabelDetail(
+        {
+          label_kind: 'pullback_to_neckline',
+          label: '回调至颈线附近',
+          level: 10,
+          tolerance: 0.5,
+        },
+        undefined,
+      ),
+    ).toBe('颈线 10.000 · 容差 ±0.500（9.500–10.500）');
+    expect(
+      formatWatchLabelDetail(
+        {
+          label_kind: 'pullback_to_neckline',
+          label: '回调至颈线附近',
+          level: 10,
+          tolerance: 0.5,
+        },
+        10,
+      ),
+    ).toBe('颈线 10.000 · 容差 ±0.500（9.500–10.500） · 当前收盘 10.000，与颈线持平');
+    expect(
+      formatWatchLabelDetail({ label_kind: 'pullback_to_breakout_bar_low', level: 9.7 }, 9.8),
+    ).not.toContain('ATR');
+  });
+});
+
+describe('formatInvalidationReference', () => {
+  it('formats confirmed main-bottom invalidation reference with concrete prices', async () => {
+    const { formatInvalidationReference } = await import('../patternEvidence');
+    const text = formatInvalidationReference({
+      timeframe: '1w',
+      evidence: [
+        {
+          code: 'invalidation_reference',
+          value: {
+            boundary_kind: 'frozen_neckline',
+            boundary: 5.577681858493427,
+            atr14_previous: 0.2767657530379925,
+            buffer: 0.13838287651899625,
+            threshold: 5.439298981974431,
+            buffer_rule: 'half_previous_atr14',
+          },
+        },
+      ],
+    });
+    expect(text).toBe('确认后失效参考：收盘跌破 5.44（冻结颈线 5.58 − 0.5×前周 ATR 0.28）');
+
+    expect(
+      formatInvalidationReference({
+        timeframe: '1d',
+        evidence: [
+          {
+            code: 'invalidation_reference',
+            value: {
+              boundary_kind: 'breakdown_min_low',
+              boundary: 9.5,
+              atr14_previous: 0.2,
+              buffer: 0.1,
+              threshold: 9.4,
+              buffer_rule: 'half_previous_atr14',
+            },
+          },
+        ],
+      }),
+    ).toBe('确认后失效参考：收盘跌破 9.40（破底最低 9.50 − 0.5×前日 ATR 0.20）');
+
+    expect(
+      formatInvalidationReference({
+        timeframe: '1d',
+        evidence: [
+          {
+            code: 'invalidation_reference',
+            value: {
+              boundary_kind: 'structure_exit_price',
+              boundary: 11.4724,
+              threshold: 11.4724,
+              buffer: 0,
+              buffer_rule: 'fixed_structure_exit',
+            },
+          },
+        ],
+      }),
+    ).toBe('确认后失效参考：收盘跌破 11.47（结构退出价 11.47）');
+    expect(formatInvalidationReference({ evidence: [] })).toBe('');
+
+    expect(
+      formatInvalidationReference({
+        timeframe: '1w',
+        evidence: [
+          {
+            code: 'invalidation_reference',
+            value: {
+              boundary_kind: 'dynamic_structure_exit',
+              boundary: 12.5,
+              atr14_previous: null,
+              buffer: 0.02,
+              threshold: 12.48,
+              buffer_rule: 'max_two_ticks_or_previous_atr14',
+            },
+          },
+        ],
+      }),
+    ).toBe('确认后失效参考：收盘跌破 12.48（动态上轨 12.50 − max(2跳, 前周 ATR)）');
   });
 });

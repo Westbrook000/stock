@@ -12,6 +12,7 @@ import {
 } from '../api/caisenApi';
 import { ActionPill } from '../components/ActionPill';
 import { DetailAlertBanner } from '../components/DetailAlertBanner';
+import { WatchLabelPills } from '../components/WatchLabelPills';
 import {
   UNIFIED_FLAG_EXPERIMENTS,
   formatNumber,
@@ -27,6 +28,8 @@ import {
   type PatternLike,
 } from '../lib/patternChart';
 import {
+  chartRangePresetForCount,
+  chartVisibleCount,
   dataZoomToViewport,
   panChartViewport,
   resolveChartWheelIntent,
@@ -35,9 +38,11 @@ import {
 } from '../lib/chartViewport';
 import { buildDetailAlerts } from '../lib/detailAlerts';
 import {
+  formatInvalidationReference,
   formatTradePlanLines,
-  formatWatchSummary,
+  formatWatchLabelDetail,
   patternEndSummary,
+  watchLabels,
   type TradePlanLike,
   type WatchLike,
 } from '../lib/patternEvidence';
@@ -47,14 +52,6 @@ import { JOB_TERMINAL_STATUSES } from '../lib/jobs';
 import { formatRefreshSummary, type RefreshJobLike } from '../lib/refreshReport';
 import { isTerminalPattern } from '../lib/scanFilters';
 import type { ScanRestoreLocationState, ScanReturnLocationState } from '../lib/scanReturn';
-
-function chartVisibleCount(value: string, timeframe: string, total: number, customBars: number): number {
-  if (total <= 0) return 0;
-  if (value === 'all') return total;
-  if (value === 'custom') return Math.min(total, customBars);
-  const preset = Number(value) || 120;
-  return Math.min(total, timeframe === '1w' ? Math.max(13, Math.round(preset / 5)) : preset);
-}
 
 function isSelectedMain(pattern: PatternLike): boolean {
   return (
@@ -138,6 +135,8 @@ export function DetailPage() {
   const chartPatternRef = useRef<HTMLParagraphElement | null>(null);
   const chartInstanceRef = useRef<echarts.ECharts | null>(null);
   const latestChartModelRef = useRef<ReturnType<typeof buildDetailChartOption> | null>(null);
+  const timeframeRef = useRef(timeframe);
+  timeframeRef.current = timeframe;
 
   const analysisQuery = useQuery({
     queryKey: ['analysis', code, kind, timeframe, experiment],
@@ -173,6 +172,21 @@ export function DetailPage() {
     () => patterns.filter((pattern) => isTerminalPattern(pattern)),
     [patterns],
   );
+  const watchByPattern = useMemo(() => {
+    const entries = new Map<string, WatchLike>();
+    for (const rawWatch of data?.decision?.watch ?? []) {
+      const watch: WatchLike = rawWatch;
+      if (!watch.pattern_id) continue;
+      const key = `${watch.pattern_id}|${watch.timeframe ?? ''}`;
+      if (!entries.has(key)) entries.set(key, watch);
+    }
+    return entries;
+  }, [data]);
+  const watchForPattern = (pattern: { pattern_id?: string; timeframe?: string }) => {
+    if (!pattern.pattern_id) return undefined;
+    const timeframe = pattern.timeframe ?? data?.timeframe ?? '';
+    return watchByPattern.get(`${pattern.pattern_id}|${timeframe}`);
+  };
 
   // Determine the selected pattern
   const selectedPattern = useMemo(() => {
@@ -368,11 +382,9 @@ export function DetailPage() {
         // The React state update below still applies the new viewport.
       }
       const count = next.end - next.start + 1;
-      const presets = [60, 120, 250, 500];
-      const matchedPreset = presets.find((preset) => preset === count);
       setCustomWindowBars(count);
       setChartCenter((next.start + next.end + 1) / 2);
-      setRangePreset(count >= total ? 'all' : matchedPreset ? String(matchedPreset) : 'custom');
+      setRangePreset(chartRangePresetForCount(count, total, timeframeRef.current));
     };
     container.addEventListener('wheel', handleWheel, { passive: false });
     return () => container.removeEventListener('wheel', handleWheel);
@@ -540,16 +552,14 @@ export function DetailPage() {
       customWindowBars,
     );
     const nextCount = Math.max(
-      Math.min(20, allBars.length),
+      Math.min(10, allBars.length),
       Math.min(
         allBars.length,
         Math.round(currentVisible * (direction === 'in' ? 0.7 : 1 / 0.7)),
       ),
     );
     setCustomWindowBars(nextCount);
-    const presets = [60, 120, 250, 500];
-    const nearest = presets.find((v) => v === nextCount);
-    setRangePreset(nextCount >= allBars.length ? 'all' : nearest ? String(nearest) : 'custom');
+    setRangePreset(chartRangePresetForCount(nextCount, allBars.length, timeframe));
   };
 
   const completedSelected = completedPatterns.some(
@@ -812,6 +822,7 @@ export function DetailPage() {
               <PatternCard
                 key={p.pattern_id || `${p.pattern_type}-${p.formed_at}`}
                 pattern={p}
+                watch={watchForPattern(p)}
                 selected={p.pattern_id === selectedPattern?.pattern_id}
                 onSelect={() => handleShowPattern(p)}
               />
@@ -836,6 +847,7 @@ export function DetailPage() {
                     <PatternCard
                       key={p.pattern_id || `${p.pattern_type}-${p.formed_at}`}
                       pattern={p}
+                      watch={watchForPattern(p)}
                       selected={p.pattern_id === selectedPattern?.pattern_id}
                       onSelect={() => handleShowPattern(p)}
                     />
@@ -890,11 +902,6 @@ function DecisionCard({ decision }: { decision: AnalysisResponse['decision'] }) 
           : '没有通过确认的计划'}
       </div>
       <div>原因：{reasons}</div>
-      {decision.action === 'WATCH' && decision.watch?.[0] && (
-        <div className="text-xs text-amber-800">
-          {formatWatchSummary(decision.watch[0] as unknown as WatchLike)}
-        </div>
-      )}
       {planLines && (
         <div className="mt-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-700 space-y-1">
           <div>
@@ -911,6 +918,7 @@ function DecisionCard({ decision }: { decision: AnalysisResponse['decision'] }) 
 
 function PatternCard({
   pattern,
+  watch,
   selected,
   onSelect,
 }: {
@@ -921,6 +929,7 @@ function PatternCard({
     data_version?: string;
     flags?: string[];
   };
+  watch?: WatchLike | null;
   selected: boolean;
   onSelect: () => void;
 }) {
@@ -931,6 +940,9 @@ function PatternCard({
   const evidenceSections = buildPatternEvidenceSections(pattern);
   const planLines = formatTradePlanLines(pattern.trade_plan);
   const formationLine = formatPatternStatusLine(pattern);
+  const invalidationReference =
+    pattern.state === 'confirmed' ? formatInvalidationReference(pattern) : '';
+  const watchLabelItems = watch ? watchLabels(watch) : [];
 
   return (
     <article
@@ -956,6 +968,26 @@ function PatternCard({
             </span>
           </div>
           <div className="text-xs text-slate-500">{formationLine}</div>
+          {invalidationReference && (
+            <div className="text-xs text-slate-600">{invalidationReference}</div>
+          )}
+          {watchLabelItems.length > 0 && (
+            <div className="space-y-1.5 rounded-lg border border-amber-100 bg-amber-50/50 px-2.5 py-2">
+              <WatchLabelPills labels={watchLabelItems} />
+              {watchLabelItems.map((label, index) => {
+                const detail = formatWatchLabelDetail(label, watch?.close);
+                return (
+                  <div
+                    key={`${label.label_kind ?? 'watch-label'}-${index}`}
+                    className="text-xs text-slate-700"
+                  >
+                    <strong className="font-medium text-slate-800">{label.label}</strong>
+                    {detail ? `：${detail}` : ''}
+                  </div>
+                );
+              })}
+            </div>
+          )}
           {pattern.flags?.includes('ambiguous_structure') && (
             <div className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900">
               <strong>候选形态有重叠，暂不生成买卖计划</strong>

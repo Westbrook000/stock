@@ -84,6 +84,7 @@ export interface PatternLike {
   formation_end?: string | null;
   formation_bars?: number | null;
   confirmation_date?: string | null;
+  last_observed_date?: string | null;
   chart_offset?: number;
   invalidation?: number | null;
   key_points?: Record<string, unknown>;
@@ -578,7 +579,7 @@ export function patternGeometry(
           event.boundary_version_id === lifecycle?.boundary_version_id,
       )
       .filter((event) =>
-        ['confirmed', 'expired', 'invalidated', 'target_reached'].includes(event.kind ?? ''),
+        ['expired', 'invalidated', 'target_reached'].includes(event.kind ?? ''),
       )
       .map((event) => {
         const d = event.occurred_at || event.date;
@@ -588,17 +589,45 @@ export function patternGeometry(
 
     const lifecycleEnd = lifecycleEndIndices.length ? Math.max(...lifecycleEndIndices) : undefined;
     const lifecycleTerminalDate =
-      lifecycle?.confirmed_at ||
       lifecycle?.expired_at ||
       lifecycle?.invalidated_at ||
       lifecycle?.target_reached_at;
+    const terminalEvidenceCodes = [
+      'neckline_invalidation',
+      'structure_invalidation',
+      'neckline_projection_invalidation',
+      'structure_window_invalidation',
+      'target_reached',
+      'followthrough_confirmed',
+    ];
+    const terminalEvidenceIndices = terminalEvidenceCodes
+      .map((code) => {
+        const value = asRecord(evidence.find((item) => item.code === code)?.value);
+        return typeof value?.date === 'string' ? byDate.get(value.date) : undefined;
+      })
+      .filter((index): index is number => Number.isInteger(index));
+    const terminalEvidenceEnd = terminalEvidenceIndices.length
+      ? Math.max(...terminalEvidenceIndices)
+      : undefined;
+    const lastObservedIndex =
+      typeof pattern.last_observed_date === 'string'
+        ? byDate.get(pattern.last_observed_date)
+        : undefined;
+    const isTerminal = ['expired', 'invalidated', 'target_reached', 'followthrough_confirmed'].includes(
+      pattern.state ?? '',
+    );
+    const confirmedFallback = pattern.confirmation_date
+      ? byDate.get(pattern.confirmation_date)
+      : typeof mainStructure.observed_date === 'string'
+        ? byDate.get(mainStructure.observed_date)
+        : undefined;
     const eventEnd = lifecycle
-      ? lifecycleEnd ?? (lifecycleTerminalDate ? byDate.get(lifecycleTerminalDate) : undefined)
-      : pattern.confirmation_date
-        ? byDate.get(pattern.confirmation_date)
-        : typeof mainStructure.observed_date === 'string'
-          ? byDate.get(mainStructure.observed_date)
-          : undefined;
+      ? lifecycleEnd ??
+        (lifecycleTerminalDate ? byDate.get(lifecycleTerminalDate) : undefined) ??
+        (isTerminal ? terminalEvidenceEnd ?? lastObservedIndex ?? confirmedFallback : undefined)
+      : isTerminal
+        ? terminalEvidenceEnd ?? lastObservedIndex ?? confirmedFallback
+        : undefined;
     const projectedEnd = eventEnd ?? bars.length - 1;
     const priceAt = (index: number) => Number(selectedLine.slope) * (index - offset) + Number(selectedLine.intercept);
     const makeSegment = (
@@ -877,6 +906,23 @@ export function patternGeometry(
   };
 }
 
+function denseBoundaryPoints(points: ChartPoint[]): ChartPoint[] {
+  if (points.length !== 2) return points;
+  const [first, second] = points;
+  if (!Number.isFinite(first.index) || !Number.isFinite(second.index)
+      || !Number.isFinite(first.price) || !Number.isFinite(second.price)
+      || first.index === second.index) {
+    return points;
+  }
+  const left = first.index < second.index ? first : second;
+  const right = first.index < second.index ? second : first;
+  const span = right.index - left.index;
+  return Array.from({ length: span + 1 }, (_, offset) => ({
+    index: left.index + offset,
+    price: left.price + ((right.price - left.price) * offset) / span,
+  }));
+}
+
 export function visibleBoundaryPoints(
   points: ChartPoint[],
   first: number,
@@ -1010,7 +1056,7 @@ export function buildDetailChartOption({
       series.push({
         type: 'line',
         name: label,
-        data: boundary.points.map((p) => [p.index, p.price]),
+        data: denseBoundaryPoints(boundary.points).map((p) => [p.index, p.price]),
         showSymbol: false,
         lineStyle: {
           type: boundary.type || 'solid',
@@ -1051,9 +1097,18 @@ export function buildDetailChartOption({
       selectedPattern.evidence?.find((item) => item.code === 'flag_breakout')?.value,
     );
     const dynamicExit = flagBreakout?.dynamic_structure_exit;
+    const mainStructure = asRecord(
+      selectedPattern.evidence?.find((item) => item.code === 'main_structure')?.value,
+    );
+    const supportLower = Number(mainStructure?.support_lower);
+    const isBottomReferenceLine =
+      ['pure_neckline_bottom', 'triangle_bottom'].includes(selectedPattern.pattern_type) &&
+      selectedPattern.state === 'confirmed' &&
+      Number.isFinite(supportLower) &&
+      Math.abs(Number(selectedPattern.invalidation) - supportLower) < 1e-9;
     if (!dynamicExit && Number.isFinite(selectedPattern.invalidation) && selectedPattern.invalidation != null) {
       levels.push({
-        name: '结构失效参考',
+        name: isBottomReferenceLine ? '结构底部参考' : '结构失效参考',
         yAxis: Number(selectedPattern.invalidation),
         label: { formatter: '{b} {c}', fontSize: 10 },
         lineStyle: { color: '#c04d48', type: 'dashed' },

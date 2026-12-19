@@ -205,6 +205,46 @@ def encode_mini_bars(bars):
     return base64.b64encode(encoded).decode("ascii")
 
 
+_WATCH_ITEM_FIELDS = (
+    "pattern_id", "pattern_type", "timeframe", "observed_date", "boundary",
+    "close", "previous_atr", "distance_atr",
+)
+_WATCH_LABEL_FIELDS = (
+    "label_kind", "label", "level", "distance_atr", "tolerance", "required_close",
+    "pullback_level", "confirmation_date",
+)
+
+
+def _finite_field(value: Any) -> bool:
+    return not (isinstance(value, float) and not math.isfinite(value))
+
+
+def _project_watch_items(items: Any) -> list[dict[str, Any]]:
+    projected_items: list[dict[str, Any]] = []
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        projected = {
+            key: item[key] for key in _WATCH_ITEM_FIELDS
+            if item.get(key) is not None and _finite_field(item[key])
+        }
+        labels = []
+        for label in item.get("labels") or []:
+            if not isinstance(label, dict):
+                continue
+            compact = {
+                key: label[key] for key in _WATCH_LABEL_FIELDS
+                if label.get(key) is not None and _finite_field(label[key])
+            }
+            if compact:
+                labels.append(compact)
+        if labels:
+            projected["labels"] = labels
+        if projected:
+            projected_items.append(projected)
+    return projected_items
+
+
 def scan_summary(row) -> dict[str, Any]:
     version = 2 if row.get("summary_version") == 2 else 1
     data: dict[str, Any] = {"summary_version": version}
@@ -229,10 +269,7 @@ def scan_summary(row) -> dict[str, Any]:
         if isinstance(target, (int, float)) and math.isfinite(target):
             data["selected_plan"]["targets"] = [target]
     if row.get("action") == "WATCH" and row.get("watch"):
-        item = row["watch"][0]
-        data["watch"] = [{key:item[key] for key in (
-            "timeframe", "pattern_type", "observed_date", "boundary", "distance_atr") if item.get(key) is not None
-            and (not isinstance(item[key], float) or math.isfinite(item[key]))}]
+        data["watch"] = _project_watch_items(row["watch"])
     encoded = (row.get("mini_candles_u8") if row.get("summary_version") in (1, 2)
                else encode_mini_bars(row.get("mini_bars") or []))
     if encoded:

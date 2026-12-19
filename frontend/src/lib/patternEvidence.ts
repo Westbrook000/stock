@@ -1,4 +1,4 @@
-import { PATTERN_NAMES, formatNumber, reasonLabel } from './patternCatalog';
+import { formatNumber, reasonLabel } from './patternCatalog';
 import type { EvidenceEntry } from './patternChart';
 
 type AnyRecord = Record<string, unknown>;
@@ -375,24 +375,202 @@ export function patternEndSummary(pattern: {
   return '';
 }
 
+export interface WatchLabelLike {
+  label_kind?: string | null;
+  label?: string | null;
+  level?: number | null;
+  distance_atr?: number | null;
+  tolerance?: number | null;
+  required_close?: number | null;
+  pullback_level?: string | null;
+  confirmation_date?: string | null;
+}
+
 export interface WatchLike {
+  pattern_id?: string | null;
   timeframe?: string | null;
   pattern_type?: string | null;
   observed_date?: string | null;
   boundary?: number | null;
+  close?: number | null;
+  previous_atr?: number | null;
   distance_atr?: number | null;
+  labels?: WatchLabelLike[] | null;
 }
 
-export function formatWatchSummary(watch?: WatchLike | null): string {
-  if (!watch) return '';
-  const period = watch.timeframe === '1w' ? '周线' : '日线';
-  const shape =
-    watch.pattern_type === 'triangle_top'
-      ? '收敛三角形'
-      : (watch.pattern_type && PATTERN_NAMES[watch.pattern_type]) || '形态';
-  const boundaryLabel = watch.pattern_type === 'support_spring' ? '确认门槛' : '冻结边界';
-  const distLabel = watch.pattern_type === 'support_spring' ? '距确认' : '距边界';
-  return `${shape} · ${period} · ${watch.observed_date || ''} · ${boundaryLabel} ${formatNumber(watch.boundary, 3)} · ${distLabel} ${formatNumber(watch.distance_atr)} ATR`;
+export const WATCH_LABEL_NAMES: Record<string, string> = {
+  pending_breakout_confirmation: '站上颈线待确认',
+  pullback_to_neckline: '回调至颈线附近',
+  pullback_to_breakout_bar_low: '回调至突破K线低点附近',
+  below_boundary_proximity: '颈线下2ATR内接近',
+};
+
+export const WATCH_LABEL_CLASSES: Record<string, string> = {
+  pending_breakout_confirmation: 'bg-sky-50 text-sky-800 border-sky-200',
+  pullback_to_neckline: 'bg-violet-50 text-violet-800 border-violet-200',
+  pullback_to_breakout_bar_low: 'bg-teal-50 text-teal-800 border-teal-200',
+  below_boundary_proximity: 'bg-amber-50 text-amber-800 border-amber-200',
+};
+
+export function watchLabelClass(kind?: string | null): string {
+  return WATCH_LABEL_CLASSES[kind ?? ''] ?? 'bg-slate-100 text-slate-700 border-slate-200';
+}
+
+export function watchLabels(watch?: WatchLike | null): WatchLabelLike[] {
+  if (!watch) return [];
+  const labels = (watch.labels ?? []).filter(
+    (label): label is WatchLabelLike => Boolean(label && label.label_kind),
+  );
+  if (labels.length > 0) return labels;
+  const fallbackKind =
+    watch.pattern_type === 'support_spring'
+      ? 'pending_breakout_confirmation'
+      : 'below_boundary_proximity';
+  return [
+    {
+      label_kind: fallbackKind,
+      label: WATCH_LABEL_NAMES[fallbackKind],
+      level: watch.boundary ?? undefined,
+      distance_atr: watch.distance_atr ?? undefined,
+    },
+  ];
+}
+
+const INVALIDATION_BOUNDARY_NAMES: Record<string, string> = {
+  frozen_neckline: '冻结颈线',
+  breakdown_min_low: '破底最低',
+  frozen_upper_rail: '冻结上轨',
+  structure_exit_price: '结构退出价',
+  dynamic_structure_exit: '动态上轨',
+  consolidation_low: '整理低点',
+};
+
+export function formatInvalidationReference(pattern?: {
+  timeframe?: string | null;
+  evidence?: Array<{ code?: string; value?: unknown }>;
+} | null): string {
+  if (!pattern) return '';
+  const reference = asRecord(
+    pattern.evidence?.find((item) => item.code === 'invalidation_reference')?.value,
+  );
+  if (!reference) return '';
+  const threshold = watchNumber(reference.threshold);
+  if (threshold === null) return '';
+  const boundary = watchNumber(reference.boundary);
+  if (boundary === null) {
+    return `确认后失效参考：收盘跌破 ${formatNumber(threshold)}`;
+  }
+  const boundaryKind = typeof reference.boundary_kind === 'string' ? reference.boundary_kind : '';
+  const boundaryName = INVALIDATION_BOUNDARY_NAMES[boundaryKind] ?? '边界';
+  const periodLabel = pattern.timeframe === '1w' ? '前周' : '前日';
+  const rule = typeof reference.buffer_rule === 'string' ? reference.buffer_rule : '';
+  const atr = watchNumber(reference.atr14_previous);
+  const buffer = watchNumber(reference.buffer);
+  const multiple = watchNumber(reference.atr_multiple) ?? 0.5;
+  const multipleText = Number.isInteger(multiple) ? String(multiple) : String(Number(multiple.toFixed(3)));
+  let formula = `${boundaryName} ${formatNumber(boundary)}`;
+  if (rule === 'fixed_structure_exit' || buffer === 0) {
+    formula = `${boundaryName} ${formatNumber(boundary)}`;
+  } else if (rule === 'max_two_ticks_or_previous_atr14') {
+    const atrText = atr === null ? '' : ` ${formatNumber(atr)}`;
+    formula = `${boundaryName} ${formatNumber(boundary)} − max(2跳, ${periodLabel} ATR${atrText})`;
+  } else if (atr !== null) {
+    formula = `${boundaryName} ${formatNumber(boundary)} − ${multipleText}×${periodLabel} ATR ${formatNumber(atr)}`;
+  }
+  return `确认后失效参考：收盘跌破 ${formatNumber(threshold)}（${formula}）`;
+}
+
+function watchNumber(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function formatWatchPrice(value: number): string {
+  return formatNumber(value, 3);
+}
+
+function formatCloseAgainstLevel(close: number, level: number, levelName: string): string {
+  const difference = close - level;
+  if (Math.abs(difference) < 0.0005) {
+    return `当前收盘 ${formatWatchPrice(close)}，与${levelName}持平`;
+  }
+  return `当前收盘 ${formatWatchPrice(close)}，${difference > 0 ? '高于' : '低于'}${levelName} ${formatWatchPrice(Math.abs(difference))}`;
+}
+
+function formatPullbackHint(
+  label: WatchLabelLike,
+  close: number | null,
+  levelName: string,
+): string {
+  const parts: string[] = [];
+  const level = watchNumber(label.level);
+  const tolerance = watchNumber(label.tolerance);
+  if (level !== null) parts.push(`${levelName} ${formatWatchPrice(level)}`);
+  if (level !== null && tolerance !== null) {
+    parts.push(
+      `容差 ±${formatWatchPrice(tolerance)}（${formatWatchPrice(level - tolerance)}–${formatWatchPrice(level + tolerance)}）`,
+    );
+  }
+  if (close !== null && level !== null) {
+    parts.push(formatCloseAgainstLevel(close, level, levelName));
+  }
+  return parts.join(' · ');
+}
+
+export function formatWatchLabelDetail(label: WatchLabelLike, close?: number | null): string {
+  const labelKind = label.label_kind ?? '';
+  const closeValue = watchNumber(close);
+  const level = watchNumber(label.level);
+  if (labelKind === 'pullback_to_neckline') {
+    return formatPullbackHint(label, closeValue, '颈线');
+  }
+  if (labelKind === 'pullback_to_breakout_bar_low') {
+    return formatPullbackHint(label, closeValue, '突破K线低点');
+  }
+  if (labelKind === 'pending_breakout_confirmation') {
+    const parts: string[] = [];
+    const requiredClose = watchNumber(label.required_close);
+    if (level !== null) parts.push(`冻结边界 ${formatWatchPrice(level)}`);
+    if (requiredClose !== null) parts.push(`确认价 ${formatWatchPrice(requiredClose)}`);
+    if (closeValue !== null) {
+      if (requiredClose !== null) {
+        const gap = requiredClose - closeValue;
+        parts.push(
+          gap > 0
+            ? `当前收盘 ${formatWatchPrice(closeValue)}，距确认价 ${formatWatchPrice(gap)}`
+            : `当前收盘 ${formatWatchPrice(closeValue)}，已达到确认价`,
+        );
+      } else if (level !== null) {
+        parts.push(formatCloseAgainstLevel(closeValue, level, '冻结边界'));
+      } else {
+        parts.push(`当前收盘 ${formatWatchPrice(closeValue)}`);
+      }
+    }
+    return parts.join(' · ');
+  }
+  if (labelKind === 'below_boundary_proximity') {
+    const parts: string[] = [];
+    if (level !== null) parts.push(`冻结边界 ${formatWatchPrice(level)}`);
+    if (closeValue !== null) {
+      parts.push(
+        level !== null
+          ? formatCloseAgainstLevel(closeValue, level, '边界')
+          : `当前收盘 ${formatWatchPrice(closeValue)}`,
+      );
+    }
+    return parts.join(' · ');
+  }
+  const parts: string[] = [];
+  const tolerance = watchNumber(label.tolerance);
+  const requiredClose = watchNumber(label.required_close);
+  if (level !== null) parts.push(`价位 ${formatWatchPrice(level)}`);
+  if (requiredClose !== null) parts.push(`确认价 ${formatWatchPrice(requiredClose)}`);
+  if (tolerance !== null) parts.push(`容差 ±${formatWatchPrice(tolerance)}`);
+  if (closeValue !== null && level !== null) {
+    parts.push(formatCloseAgainstLevel(closeValue, level, '该价位'));
+  }
+  return parts.join(' · ');
 }
 
 export interface TradePlanLike {

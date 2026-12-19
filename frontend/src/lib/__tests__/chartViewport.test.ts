@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  chartRangePresetForCount,
+  chartVisibleCount,
   dataZoomToViewport,
   panChartViewport,
   resolveChartWheelIntent,
@@ -70,5 +72,20 @@ describe('chart viewport interaction helpers', () => {
     const all = viewportForWindow(500, 500, null);
     expect(viewportToDataZoom(all, 500)).toEqual({ start: 0, end: 100 });
     expect(dataZoomToViewport(0, 100, 500)).toEqual({ start: 0, end: 499 });
+  });
+});
+
+describe('chart range preset matching', () => {
+  it('keeps weekly custom counts instead of collapsing to a smaller preset window', () => {
+    expect(chartVisibleCount('60', '1w', 355, 120)).toBe(13);
+    expect(chartVisibleCount('120', '1w', 355, 120)).toBe(24);
+    expect(chartRangePresetForCount(60, 355, '1w')).toBe('custom');
+    expect(chartVisibleCount('custom', '1w', 355, 60)).toBe(60);
+
+    expect(chartRangePresetForCount(13, 355, '1w')).toBe('60');
+    expect(chartRangePresetForCount(24, 355, '1w')).toBe('120');
+    expect(chartVisibleCount('120', '1w', 355, 120)).toBe(24);
+    expect(chartRangePresetForCount(60, 355, '1d')).toBe('60');
+    expect(chartRangePresetForCount(355, 355, '1w')).toBe('all');
   });
 });

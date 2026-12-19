@@ -453,3 +453,183 @@ describe('DetailPage optimization behaviors', () => {
     expect(screen.getByText('支撑底价').closest('details')).not.toHaveAttribute('open');
   });
 });
+
+describe('DetailPage watch labels', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('renders every colored watch label with level and tolerance details', async () => {
+    const bars = makeBars(20);
+    const response = {
+      code: '000001',
+      kind: 'stock',
+      timeframe: '1d',
+      _bars: bars,
+      _chart_offset: 0,
+      chart_is_preview: false,
+      strategy_version: 'daily_four_patterns_measured_target_v2',
+      target_method: 'signal_pattern_first_measured_target',
+      display_derivation_version: 'v1',
+      recognition_experiment: 'baseline',
+      timeframe_comparison: {
+        requested: '1d',
+        other_timeframe: '1w',
+        other_confirmed_patterns: [],
+        conflict: false,
+      },
+      patterns: [],
+      decision: {
+        action: 'WATCH',
+        explanation: '观察',
+        reason_codes: [
+          'post_breakout_pullback_to_neckline',
+          'post_breakout_pullback_to_breakout_low',
+        ],
+        patterns: [
+          {
+            pattern_id: 'w-1',
+            code: '000001',
+            kind: 'stock',
+            pattern_type: 'pure_neckline_bottom',
+            direction: 'bullish',
+            state: 'confirmed',
+            timeframe: '1d',
+            formed_at: '2025-01-02',
+            confirmation_date: '2025-01-10',
+            neckline: { slope: 0, intercept: 10 },
+            key_points: {
+              pivot_1_index: 2,
+              pivot_1_date: bars[2].date,
+              pivot_1: 9.5,
+              pivot_2_index: 8,
+              pivot_2_date: bars[8].date,
+              pivot_2: 10,
+              first_trough_index: 2,
+              latest_anchor_index: 8,
+            },
+            evidence: [
+              {
+                code: 'invalidation_reference',
+                value: {
+                  boundary_kind: 'frozen_neckline',
+                  boundary: 5.5777,
+                  atr14_previous: 0.2768,
+                  buffer: 0.1384,
+                  threshold: 5.4393,
+                  buffer_rule: 'half_previous_atr14',
+                },
+              },
+            ],
+          },
+          {
+            pattern_id: 'w-2',
+            code: '000001',
+            kind: 'stock',
+            pattern_type: 'pure_neckline_bottom',
+            direction: 'bullish',
+            state: 'confirmed',
+            timeframe: '1d',
+            formed_at: '2025-01-02',
+            confirmation_date: '2025-01-11',
+            neckline: { slope: 0, intercept: 10.5 },
+            key_points: {
+              pivot_1_index: 3,
+              pivot_1_date: bars[3].date,
+              pivot_1: 9.5,
+              pivot_2_index: 9,
+              pivot_2_date: bars[9].date,
+              pivot_2: 10.5,
+              first_trough_index: 3,
+              latest_anchor_index: 9,
+            },
+            evidence: [],
+          },
+        ],
+        timeframe_conflict: false,
+        rank: { confirmed_timeframes: 0 },
+        watch: [
+          {
+            pattern_id: 'w-1',
+            pattern_type: 'pure_neckline_bottom',
+            timeframe: '1d',
+            observed_date: '2025-01-20',
+            boundary: 10,
+            close: 10.02,
+            distance_atr: 0.02,
+            labels: [
+              {
+                label_kind: 'pullback_to_neckline',
+                label: '回调至颈线附近',
+                level: 10,
+                tolerance: 0.5,
+                distance_atr: 0.02,
+              },
+              {
+                label_kind: 'pullback_to_breakout_bar_low',
+                label: '回调至突破K线低点附近',
+                level: 9.7,
+                tolerance: 0.5,
+                distance_atr: 0.32,
+              },
+            ],
+          },
+        ],
+      },
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/v1/analysis')) {
+          return { ok: true, status: 200, text: async () => JSON.stringify(response) };
+        }
+        if (url.includes('/api/v1/health')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ status: 'ok', rule_version: 'test', research_snapshot_date: '2026-01-01' }),
+          };
+        }
+        return { ok: false, status: 404, text: async () => '{"detail":"not found"}' };
+      }),
+    );
+
+    renderDetail();
+
+    await waitFor(() => {
+      expect(screen.getAllByText('查看识别依据')).toHaveLength(2);
+    });
+    const pullbackNeckline = screen.getByText('回调至颈线附近', { selector: 'span' });
+    const pullbackLow = screen.getByText('回调至突破K线低点附近', { selector: 'span' });
+    expect(pullbackNeckline).toHaveAttribute('data-label-kind', 'pullback_to_neckline');
+    expect(pullbackNeckline.className).toContain('bg-violet-50');
+    expect(pullbackLow).toHaveAttribute('data-label-kind', 'pullback_to_breakout_bar_low');
+    expect(pullbackLow.className).toContain('bg-teal-50');
+
+    const matchedCard = pullbackNeckline.closest('article');
+    expect(matchedCard).not.toBeNull();
+    expect(matchedCard).toBe(pullbackLow.closest('article'));
+    expect(matchedCard).toHaveTextContent(
+      '回调至颈线附近：颈线 10.000 · 容差 ±0.500（9.500–10.500） · 当前收盘 10.020，高于颈线 0.020',
+    );
+    expect(matchedCard).toHaveTextContent(
+      '回调至突破K线低点附近：突破K线低点 9.700 · 容差 ±0.500（9.200–10.200） · 当前收盘 10.020，高于突破K线低点 0.320',
+    );
+    expect(matchedCard).toHaveTextContent(
+      '确认后失效参考：收盘跌破 5.44（冻结颈线 5.58 − 0.5×前日 ATR 0.28）',
+    );
+    expect(matchedCard).not.toHaveTextContent('距水平');
+
+    const decisionCard = screen.getByText(/原因：/).closest('section');
+    expect(decisionCard).not.toBeNull();
+    expect(decisionCard?.querySelector('[data-label-kind]')).toBeNull();
+    expect(decisionCard).not.toHaveTextContent('容差');
+    expect(decisionCard).not.toHaveTextContent('颈线 10.000');
+    const cards = screen.getAllByRole('article');
+    expect(cards).toHaveLength(2);
+    const unmatchedCard = cards.find((card) => card !== matchedCard);
+    expect(unmatchedCard).not.toHaveTextContent('回调至颈线附近');
+    expect(unmatchedCard).not.toHaveTextContent('回调至突破K线低点附近');
+  });
+});

@@ -6,6 +6,7 @@ from collections import OrderedDict
 from copy import deepcopy
 from bisect import bisect_left
 from dataclasses import replace
+import math
 import time
 from typing import Any, List
 
@@ -2249,6 +2250,114 @@ def recognize_daily_history(bars, code, kind, trade_start=None, progress_callbac
     raise RuntimeError("unexpected streamed recognition bar")
 
 
+def _invalidation_reference(pattern, session, last_index, last_date):
+    """Build the causal threshold that would invalidate a confirmed pattern on the observed bar."""
+    if pattern.state != "confirmed":
+        return None
+    evidence = {item.get("code"): item.get("value") for item in pattern.evidence
+                if isinstance(item, dict)}
+    structure = evidence.get("main_structure")
+    if isinstance(structure, dict) and structure.get("terminal_state"):
+        return None
+    previous_atr = None
+    if last_index > 0 and last_index - 1 < len(session.atr_values):
+        value = float(session.atr_values[last_index - 1])
+        if math.isfinite(value) and value > 0:
+            previous_atr = value
+    family = pattern.pattern_type
+
+    def half_atr_reference(boundary, boundary_kind):
+        if previous_atr is None or boundary is None or not math.isfinite(boundary):
+            return None
+        buffer = invalidation_atr_buffer(session.atr_values, last_index)
+        return {
+            "boundary_kind": boundary_kind,
+            "boundary": float(boundary),
+            "atr14_previous": previous_atr,
+            "atr_multiple": 0.5,
+            "buffer": float(buffer),
+            "threshold": float(boundary - buffer),
+            "buffer_rule": "half_previous_atr14",
+        }
+
+    if family in {"pure_neckline_bottom", "triangle_bottom"}:
+        line = pattern.neckline
+        if not isinstance(line, dict):
+            return None
+        reference = half_atr_reference(_at(line, last_index), "frozen_neckline")
+    elif family == "support_spring":
+        boundary = pattern.invalidation
+        if boundary is None:
+            reclaim = evidence.get("spring_reclaim") or {}
+            breakdown = evidence.get("spring_breakdown") or {}
+            boundary = (reclaim.get("breakdown_min_low")
+                        if isinstance(reclaim, dict) else None)
+            if boundary is None and isinstance(breakdown, dict):
+                boundary = breakdown.get("breakdown_min_low")
+        reference = half_atr_reference(
+            float(boundary) if boundary is not None else None, "breakdown_min_low")
+    elif family == "triangle_top":
+        line = pattern.neckline
+        if not isinstance(line, dict):
+            return None
+        coordinate_index = last_index + int(session.coordinate_offset)
+        reference = half_atr_reference(_at(line, coordinate_index), "frozen_upper_rail")
+    elif family == "bull_flag":
+        breakout = evidence.get("flag_breakout") or {}
+        geometry = evidence.get("flag_geometry") or {}
+        key_points = pattern.key_points or {}
+        coordinate_index = (last_index + int(session.coordinate_offset)
+                            if key_points.get("pivot_scale") == "flag_v2" else last_index)
+        dynamic_exit = breakout.get("dynamic_structure_exit") if isinstance(breakout, dict) else None
+        structure_exit = breakout.get("structure_exit_price") if isinstance(breakout, dict) else None
+        if isinstance(dynamic_exit, dict) and isinstance(dynamic_exit.get("upper_rail"), dict):
+            boundary = _at(dynamic_exit["upper_rail"], coordinate_index)
+            tick_size = float(dynamic_exit.get("tick_size") or session.tick_size)
+            buffer = flag_structure_exit_buffer(previous_atr or 0.0, tick_size)
+            reference = {
+                "boundary_kind": "dynamic_structure_exit",
+                "boundary": float(boundary),
+                "atr14_previous": previous_atr,
+                "atr_multiple": 1.0,
+                "buffer": float(buffer),
+                "threshold": float(boundary - buffer),
+                "buffer_rule": "max_two_ticks_or_previous_atr14",
+            }
+        elif structure_exit is not None:
+            threshold = float(structure_exit)
+            reference = {
+                "boundary_kind": "structure_exit_price",
+                "boundary": threshold,
+                "atr14_previous": previous_atr,
+                "atr_multiple": 0.0,
+                "buffer": 0.0,
+                "threshold": threshold,
+                "buffer_rule": "fixed_structure_exit",
+            }
+        else:
+            boundary = pattern.invalidation
+            if boundary is None and isinstance(breakout, dict):
+                boundary = breakout.get("pullback_low")
+            if boundary is None and isinstance(geometry, dict):
+                boundary = geometry.get("pullback_low")
+            if boundary is None:
+                boundary = key_points.get("pullback_low", key_points.get("pivot_5"))
+            if boundary is None and isinstance(pattern.neckline, dict):
+                boundary = _at(pattern.neckline, coordinate_index)
+            reference = half_atr_reference(
+                float(boundary) if boundary is not None else None, "consolidation_low")
+    else:
+        reference = None
+    if reference is None:
+        return None
+    reference.update({
+        "as_of": last_date,
+        "trigger": "close_below_threshold",
+        "rule_version": "invalidation_reference_v1",
+    })
+    return reference
+
+
 def _daily_history_replay(bars, code, kind, trade_start=None, progress_callback=None,
                           recognizer="boundary_first", performance=None, tick_size=None,
                           timeframe="1d", scan_pattern_types=None, *, flag_pole_accounts=None,
@@ -2385,6 +2494,15 @@ def _daily_history_replay(bars, code, kind, trade_start=None, progress_callback=
     patterns = sorted(patterns_by_instance.values(),
                       key=lambda pattern: (pattern.formed_at, pattern.pattern_type, pattern.pattern_id),
                       reverse=True)
+    last_index = len(frame) - 1
+    for pattern in patterns:
+        pattern.evidence = [
+            item for item in pattern.evidence
+            if not (isinstance(item, dict) and item.get("code") == "invalidation_reference")
+        ]
+        reference = _invalidation_reference(pattern, session, last_index, dates[-1])
+        if reference is not None:
+            pattern.evidence.append({"code": "invalidation_reference", "value": reference})
     elapsed = time.perf_counter() - started - broker_seconds
     final_performance = {**session.performance,
                          "confirmed_instances": sum(len(item.get("pattern_ids", []))

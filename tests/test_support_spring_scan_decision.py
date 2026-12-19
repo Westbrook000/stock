@@ -84,8 +84,12 @@ def test_support_spring_watch_requires_close_above_floor_after_breakdown():
         watch_patterns_by_timeframe={"1d": forming_above, "1w": []},
     )
     assert dec_watch["action"] == "WATCH"
+    assert dec_watch["reason_codes"] == ["pending_breakout_confirmation"]
     assert dec_watch["watch"][0]["pattern_type"] == "support_spring"
     assert dec_watch["watch"][0]["close"] > 10.0
+    assert [label["label_kind"] for label in dec_watch["watch"][0]["labels"]] == [
+        "pending_breakout_confirmation"]
+    assert dec_watch["watch"][0]["labels"][0]["label"] == "站上颈线待确认"
 
 
 def test_support_spring_consider_buy_fixed_20pct_plan_and_invalidation_exclusion():

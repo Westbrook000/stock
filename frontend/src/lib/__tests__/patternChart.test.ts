@@ -168,7 +168,7 @@ describe('patternChart geometry', () => {
     ).toBe(true);
     expect(
       sg.boundaries.some(
-        (item) => item.name === '冻结颈线延伸' && item.points[0].index === 131 && item.points[1].index === 150,
+        (item) => item.name === '冻结颈线延伸' && item.points[0].index === 131 && item.points[1].index === 299,
       ),
     ).toBe(true);
     expect(sg.boundaries.some((item) => item.name === '备选压力线 2')).toBe(true);
@@ -752,7 +752,7 @@ describe('detailChart option builder', () => {
     expect((series[0].data as unknown[]).length).toBe(8);
     expect((series.find((s) => s.name === '成交量')?.data as unknown[]).length).toBe(8);
     const boundary = series.find((s) => s.name === '颈线');
-    expect(JSON.stringify(boundary?.data)).toBe('[[2,20],[6,18]]');
+    expect(JSON.stringify(boundary?.data)).toBe('[[2,20],[3,19.5],[4,19],[5,18.5],[6,18]]');
     const xAxis = res.option.xAxis as Array<{ data: string[] }>;
     expect(xAxis[0].data).toEqual(bars.map((item) => item.date));
     const dataZoom = res.option.dataZoom as Array<Record<string, unknown>>;
@@ -835,5 +835,171 @@ describe('detailChart option builder', () => {
     expect(series.map((item) => item.name)).toEqual(['K线', '成交量']);
     const title = res.option.title as { text?: string };
     expect(title.text).not.toMatch(/未核验/);
+  });
+});
+
+describe('confirmed neckline invalidation display', () => {
+  const bars = makeUtcBars(10, 2025, 10);
+  const lifecyclePattern: PatternLike = {
+    pattern_type: 'pure_neckline_bottom',
+    state: 'confirmed',
+    key_points: {
+      pivot_1_index: 0,
+      pivot_1_date: bars[0].date,
+      pivot_1: 9,
+      pivot_2_index: 2,
+      pivot_2_date: bars[2].date,
+      pivot_2: 10,
+      first_trough_index: 0,
+      latest_anchor_index: 2,
+    },
+    neckline: { slope: 0, intercept: 10 },
+    confirmation_date: bars[3].date,
+    evidence: [
+      { code: 'main_structure', value: { role: 'main', support_lower: 8, support_upper: 10 } },
+      {
+        code: 'neckline_selection',
+        value: {
+          selected_line: { slope: 0, intercept: 10 },
+          line_frozen_at: bars[2].date,
+          freeze_date: bars[2].date,
+          structure_known_at: bars[2].date,
+          effective_start_date: bars[0].date,
+          coverage: { start_index: 0, end_index: 2, end_date: bars[2].date },
+          independent_tests: [],
+        },
+      },
+      {
+        code: 'joint_lifecycle',
+        value: {
+          instance_id: 'instance-1',
+          boundary_version_id: 'boundary-1',
+          line_known_at: bars[2].date,
+          boundary: { slope: 0, intercept: 10 },
+          events: [
+            {
+              kind: 'confirmed',
+              date: bars[3].date,
+              instance_id: 'instance-1',
+              boundary_version_id: 'boundary-1',
+            },
+          ],
+        },
+      },
+    ],
+  };
+
+  it('extends the frozen neckline past confirmation to the latest available bar', () => {
+    const geometry = patternGeometry({ _bars: bars }, lifecyclePattern);
+    const extension = geometry.boundaries.find((boundary) => boundary.name.includes('颈线延伸'))!;
+    expect(extension.points.at(-1)?.index).toBe(9);
+  });
+
+  it('stops the extension at a terminal event date', () => {
+    const terminal = {
+      ...lifecyclePattern,
+      state: 'invalidated',
+      evidence: [
+        ...(lifecyclePattern.evidence ?? []),
+        {
+          code: 'joint_lifecycle',
+          value: {
+            ...(lifecyclePattern.evidence![2].value as Record<string, unknown>),
+            events: [
+              ...((lifecyclePattern.evidence![2].value as { events: unknown[] }).events),
+              {
+                kind: 'invalidated',
+                date: bars[6].date,
+                instance_id: 'instance-1',
+                boundary_version_id: 'boundary-1',
+              },
+            ],
+          },
+        },
+      ],
+    };
+    const normalized = {
+      ...terminal,
+      evidence: [
+        ...(lifecyclePattern.evidence ?? []).slice(0, 2),
+        terminal.evidence![3],
+      ],
+    };
+    const geometry = patternGeometry({ _bars: bars }, normalized);
+    const extension = geometry.boundaries.find((boundary) => boundary.name.includes('颈线延伸'))!;
+    expect(extension.points.at(-1)?.index).toBe(6);
+  });
+
+  it('keeps boundary lines visible without disabling dataZoom filtering', () => {
+    const result = buildDetailChartOption({
+      data: { _bars: bars, timeframe: '1d', code: '000001' },
+      visibleCount: 4,
+      chartCenter: 2,
+      selectedPattern: lifecyclePattern,
+      geometryOverride: patternGeometry({ _bars: bars }, lifecyclePattern),
+    });
+    expect(result.last).toBeLessThan(9);
+    const dataZoom = result.option.dataZoom as Array<Record<string, unknown>>;
+    expect(dataZoom[0].filterMode).not.toBe('none');
+    expect(dataZoom[1].filterMode).not.toBe('none');
+    const series = result.option.series as Array<{ name?: string; data?: number[][] }>;
+    const extension = series.find((item) => item.name === '颈线 · 冻结后延伸');
+    expect(extension?.data?.map((point) => point[0])).toEqual([2, 3, 4, 5, 6, 7, 8, 9]);
+  });
+
+  it('renames a confirmed main-bottom bottom reference instead of calling it structure invalidation', () => {
+    const selected = {
+      ...lifecyclePattern,
+      invalidation: 8,
+    };
+    const result = buildDetailChartOption({
+      data: { _bars: bars, timeframe: '1d', code: '000001' },
+      visibleCount: 10,
+      chartCenter: null,
+      selectedPattern: selected,
+      geometryOverride: patternGeometry({ _bars: bars }, selected),
+    });
+    const series = result.option.series as Array<Record<string, unknown>>;
+    const markLine = series[0].markLine as { data: Array<{ name?: string; yAxis: number }> };
+    expect(markLine.data.find((item) => item.yAxis === 8)?.name).toBe('结构底部参考');
+  });
+
+  it('stops terminal patterns without terminal lifecycle events at last observed date', () => {
+    const terminal = {
+      ...lifecyclePattern,
+      state: 'target_reached',
+      last_observed_date: bars[6].date,
+    };
+    const geometry = patternGeometry({ _bars: bars }, terminal);
+    const extension = geometry.boundaries.find((boundary) => boundary.name.includes('颈线延伸'))!;
+    expect(extension.points.at(-1)?.index).toBe(6);
+  });
+
+  it('extends active patterns without lifecycle evidence to the latest bar', () => {
+    const noLifecycle = {
+      ...lifecyclePattern,
+      evidence: lifecyclePattern.evidence!.filter((item) => item.code !== 'joint_lifecycle'),
+    };
+    const geometry = patternGeometry({ _bars: bars }, noLifecycle);
+    const extension = geometry.boundaries.find((boundary) => boundary.name.includes('颈线延伸'))!;
+    expect(extension.points.at(-1)?.index).toBe(9);
+  });
+
+  it('keeps structure invalidation label when confirmed triangle invalidation is not the bottom reference', () => {
+    const triangle = {
+      ...lifecyclePattern,
+      pattern_type: 'triangle_bottom',
+      invalidation: 9.2,
+    };
+    const result = buildDetailChartOption({
+      data: { _bars: bars, timeframe: '1d', code: '000001' },
+      visibleCount: 10,
+      chartCenter: null,
+      selectedPattern: triangle as PatternLike,
+      geometryOverride: patternGeometry({ _bars: bars }, triangle as PatternLike),
+    });
+    const series = result.option.series as Array<Record<string, unknown>>;
+    const markLine = series[0].markLine as { data: Array<{ name?: string; yAxis: number }> };
+    expect(markLine.data.find((item) => item.yAxis === 9.2)?.name).toBe('结构失效参考');
   });
 });

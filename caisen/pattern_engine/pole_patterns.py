@@ -2444,20 +2444,27 @@ class PolePatternTracker:
             channel = entry["channel"]
             attempt = entry["confirmation_attempt"]
             needs_refit = entry.get("needs_refit", False)
+            confirmed_entry = bool(
+                entry.get("confirmed_pattern_id")
+                or int(entry.get("confirmation_count", 0) or 0) > 0
+            )
+            upper = lower = 0.0
+            if channel is not None:
+                upper = channel.slope * index + channel.upper_intercept
+                lower = channel.lower_slope * index + channel.lower_intercept
             reason = None
             if not valid_bar:
                 reason = "invalid_bar"
-            elif elapsed > self.flag_max_bars:
-                reason = "flag_max_duration"
-            elif (pole.hi0_price - low) / pole.pole_height > self.max_retrace + 1e-12:
-                reason = "flag_max_retracement"
-            if channel is not None and reason is None:
-                upper = channel.slope * index + channel.upper_intercept
-                lower = channel.lower_slope * index + channel.lower_intercept
-                if upper <= lower + 1e-12:
-                    reason = "flag_rails_intersected"
-                elif close < lower - buffer:
-                    reason = "flag_lower_rail_breakdown"
+            elif not confirmed_entry:
+                if elapsed > self.flag_max_bars:
+                    reason = "flag_max_duration"
+                elif (pole.hi0_price - low) / pole.pole_height > self.max_retrace + 1e-12:
+                    reason = "flag_max_retracement"
+                if channel is not None and reason is None:
+                    if upper <= lower + 1e-12:
+                        reason = "flag_rails_intersected"
+                    elif close < lower - buffer:
+                        reason = "flag_lower_rail_breakdown"
             if reason is not None:
                 self.active_peaks.pop(peak)
                 if needs_refit and entry.get("confirmed_pattern_id") in session.flag_instances:

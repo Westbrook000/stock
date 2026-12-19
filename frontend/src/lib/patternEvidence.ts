@@ -468,6 +468,21 @@ export function formatInvalidationReference(pattern?: {
   const buffer = watchNumber(reference.buffer);
   const multiple = watchNumber(reference.atr_multiple) ?? 0.5;
   const multipleText = Number.isInteger(multiple) ? String(multiple) : String(Number(multiple.toFixed(3)));
+  const dynamicFormula =
+    rule === 'max_two_ticks_or_previous_atr14'
+      ? `${boundaryName} ${formatNumber(boundary)} − max(2跳, ${periodLabel} ATR${atr === null ? '' : ` ${formatNumber(atr)}`})`
+      : atr !== null && buffer !== 0
+        ? `${boundaryName} ${formatNumber(boundary)} − ${multipleText}×${periodLabel} ATR ${formatNumber(atr)}`
+        : `${boundaryName} ${formatNumber(boundary)}`;
+  const dynamicThreshold = watchNumber(reference.dynamic_structure_exit_price);
+  const structureFloor = watchNumber(reference.structure_exit_floor);
+  if (dynamicThreshold !== null && structureFloor !== null) {
+    const fraction = watchNumber(reference.floor_fraction) ?? 0.85;
+    const fractionText = String(Number(fraction.toFixed(4)));
+    const basis = reference.threshold_basis === 'floor' ? '固定底线生效' : '动态结构价生效';
+    const formula = `max(${dynamicFormula}, 确认日收盘×${fractionText})`;
+    return `确认后失效参考：收盘跌破 ${formatNumber(threshold)}（${formula}，${basis}）`;
+  }
   let formula = `${boundaryName} ${formatNumber(boundary)}`;
   if (rule === 'fixed_structure_exit' || buffer === 0) {
     formula = `${boundaryName} ${formatNumber(boundary)}`;

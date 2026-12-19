@@ -6,7 +6,10 @@ import pandas as pd
 from .backtest import (STOP_FRACTION, STRATEGY_VERSION, SUPPORT_SPRING_TARGET_METHOD,
                              TARGET_METHOD, _select_measured_target, _signal_global_index)
 from .pattern_engine.patterns import _at
-from .pattern_engine.primitives import flag_structure_exit_buffer
+from .pattern_engine.primitives import (
+    confirmed_structure_exit_threshold,
+    flag_structure_exit_buffer,
+)
 
 BUY_CANDIDATE_PATTERN_TYPES = frozenset({
     'triangle_bottom', 'pure_neckline_bottom', 'bull_flag',
@@ -98,18 +101,36 @@ def build_trade_plan(pattern, entry_price, cash=100000, lot_size=100, bars=None,
     dynamic_exit = (evidence.get('flag_breakout') or {}).get('dynamic_structure_exit')
     exit_plan = {}
     if dynamic_exit:
+        floor_fraction = float(dynamic_exit.get('floor_fraction', 0.85))
+        confirmation_close = dynamic_exit.get('confirmation_close')
+        if confirmation_close is None:
+            confirmation_close = (evidence.get('flag_breakout') or {}).get('close')
+        structure_exit_floor = dynamic_exit.get('structure_exit_floor')
+        if structure_exit_floor is None and confirmation_close is not None:
+            structure_exit_floor = float(confirmation_close) * floor_fraction
+        dynamic_plan = {
+            'upper_rail': dynamic_exit['upper_rail'],
+            'tick_size': dynamic_exit['tick_size'],
+        }
+        if structure_exit_floor is not None:
+            dynamic_plan['structure_exit_floor'] = float(structure_exit_floor)
+            dynamic_plan['floor_fraction'] = floor_fraction
+        if confirmation_close is not None:
+            dynamic_plan['confirmation_close'] = float(confirmation_close)
         exit_plan = {
             'structure_exit_basis': 'close_below_projected_entry_upper_rail_minus_previous_atr_or_two_ticks',
-            'dynamic_structure_exit': {
-                'upper_rail': dynamic_exit['upper_rail'],
-                'tick_size': dynamic_exit['tick_size'],
-            },
+            'dynamic_structure_exit': dynamic_plan,
         }
         if latest is not None and str(confirmation_date)[:10] == latest:
             next_price = _at(dynamic_exit['upper_rail'], dynamic_exit['confirmation_index'] + 1)
             next_buffer = flag_structure_exit_buffer(dynamic_exit['confirmation_atr14'],
                                                      dynamic_exit['tick_size'])
-            exit_plan['dynamic_structure_exit']['next_session_price'] = next_price - next_buffer
+            dynamic_next = next_price - next_buffer
+            threshold, basis = confirmed_structure_exit_threshold(
+                dynamic_next, structure_exit_floor)
+            dynamic_plan['next_session_dynamic_price'] = dynamic_next
+            dynamic_plan['next_session_price'] = threshold
+            dynamic_plan['next_session_threshold_basis'] = basis
     elif structure_exit is not None:
         exit_plan = {'structure_exit_price': structure_exit,
                      'structure_exit_basis': 'close_below_buffered_frozen_breakout_support'}

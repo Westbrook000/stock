@@ -85,6 +85,18 @@ def test_scan_and_replay_share_the_confirmed_rail_and_dynamic_exit_close():
     assert event["reason"] == "close_below_dynamic_structure_exit"
     assert event["date"] == trade["structure_exit_signal_date"]
     assert event["threshold"] == pytest.approx(trade["structure_exit_signal_price"])
+    assert event["dynamic_structure_exit_price"] == pytest.approx(
+        trade["structure_exit_signal_dynamic_price"]
+    )
+    assert event["structure_exit_floor"] == pytest.approx(11.9 * 0.85)
+    assert trade["structure_exit_signal_floor"] == pytest.approx(trade["entry_price"] * 0.92)
+    assert event["threshold_basis"] == trade["structure_exit_signal_threshold_basis"] == "dynamic"
+    assert event["threshold"] == pytest.approx(
+        max(event["dynamic_structure_exit_price"], event["structure_exit_floor"])
+    )
+    assert trade["structure_exit_signal_price"] == pytest.approx(
+        max(trade["structure_exit_signal_dynamic_price"], trade["structure_exit_signal_floor"])
+    )
 
 
 def test_entry_day_target_touch_precedes_target_order_activation():

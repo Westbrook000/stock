@@ -149,7 +149,7 @@ The confirmed-pattern exit price recomputed bar by bar from the frozen boundary'
 _Avoid_: frozen confirmation price, forming boundary, fixed stop loss
 
 **Structure Exit Floor**:
-The fixed percentage floor that keeps a confirmed pattern's structure exit threshold from declining indefinitely: confirmation close × `0.85` in market scan and recognition, and actual entry fill price × `0.92` (the 8% protective stop level) in fixed backtests.
+The fixed percentage floor that keeps a confirmed pattern's structure exit threshold from declining indefinitely: confirmation close × `0.85` in market scan/recognition and trade plans, and actual entry fill price × `0.92` (the 8% protective stop level) in fixed backtests.
 _Avoid_: forming support, measured target, trailing stop
 
 **Confirmed Structure Exit Threshold**:

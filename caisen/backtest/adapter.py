@@ -11,7 +11,11 @@ from typing import Any, Mapping, Protocol, Sequence, TypedDict, cast
 import pandas as pd
 
 from ..pattern_engine.patterns import PATTERN_LABELS
-from ..pattern_engine.primitives import build_main_bottom_dynamic_exit
+from ..pattern_engine.primitives import (
+    CONFIRMED_STRUCTURE_EXIT_FLOOR_FRACTION,
+    MAIN_BOTTOM_INVALIDATION_ATR_MULTIPLE,
+    build_main_bottom_dynamic_exit,
+)
 from .metrics import STARTING_CASH
 
 LOT_SIZE = 100
@@ -255,8 +259,8 @@ def main_bottom_dynamic_exit_payload(
         float(raw_atr),
         float(raw_close),
         tick_size=float(stored.get("tick_size") or 0.01),
-        floor_fraction=float(stored.get("floor_fraction", 0.85)),
-        atr_multiple=float(stored.get("atr_multiple", 1.0)),
+        floor_fraction=float(stored.get("floor_fraction", CONFIRMED_STRUCTURE_EXIT_FLOOR_FRACTION)),
+        atr_multiple=float(stored.get("atr_multiple", MAIN_BOTTOM_INVALIDATION_ATR_MULTIPLE)),
     )
 
 

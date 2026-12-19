@@ -213,7 +213,8 @@ class _FixedRiskRewardStrategy(bt.Strategy):  # pyright: ignore[reportUntypedBas
                 dynamic_price = _at(dynamic_exit["upper_rail"], rail_index) - flag_structure_exit_buffer(
                     previous_atr, dynamic_exit["tick_size"]
                 )
-            structure_exit_floor = float(target_meta["entry_price"]) * (1.0 - STOP_FRACTION)
+            stop_fraction = float(self.p.stop_fraction)  # pyright: ignore[reportAttributeAccessIssue]
+            structure_exit_floor = float(target_meta["entry_price"]) * (1.0 - stop_fraction)
             structure_exit, threshold_basis = confirmed_structure_exit_threshold(
                 dynamic_price, structure_exit_floor
             )

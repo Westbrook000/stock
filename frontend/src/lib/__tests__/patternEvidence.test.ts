@@ -4,6 +4,7 @@ import {
   evidenceLabel,
   formatWatchLabelDetail,
   isInternalEvidence,
+  patternEndSummary,
   watchLabelClass,
   watchLabels,
 } from '../patternEvidence';
@@ -121,6 +122,31 @@ describe('patternEvidence', () => {
         value: { _cache: [1, 2] },
       }),
     ).toBe(true);
+  });
+});
+
+describe('patternEndSummary', () => {
+  it('describes the confirmed structure-exit threshold instead of the legacy 0.5 ATR copy', () => {
+    const text = patternEndSummary({
+      state: 'invalidated',
+      evidence: [
+        {
+          code: 'joint_lifecycle',
+          value: {
+            events: [
+              {
+                kind: 'invalidated',
+                date: '2026-12-10',
+                occurred_at: '2026-12-10',
+                reason: 'close_below_instance_frozen_boundary',
+              },
+            ],
+          },
+        },
+      ],
+    });
+    expect(text).toBe('失效 2026-12-10 · 收盘跌破冻结颈线结构退出阈值');
+    expect(text).not.toContain('−0.5 ATR');
   });
 });
 

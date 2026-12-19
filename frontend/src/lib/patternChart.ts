@@ -906,6 +906,23 @@ export function patternGeometry(
   };
 }
 
+function denseBoundaryPoints(points: ChartPoint[]): ChartPoint[] {
+  if (points.length !== 2) return points;
+  const [first, second] = points;
+  if (!Number.isFinite(first.index) || !Number.isFinite(second.index)
+      || !Number.isFinite(first.price) || !Number.isFinite(second.price)
+      || first.index === second.index) {
+    return points;
+  }
+  const left = first.index < second.index ? first : second;
+  const right = first.index < second.index ? second : first;
+  const span = right.index - left.index;
+  return Array.from({ length: span + 1 }, (_, offset) => ({
+    index: left.index + offset,
+    price: left.price + ((right.price - left.price) * offset) / span,
+  }));
+}
+
 export function visibleBoundaryPoints(
   points: ChartPoint[],
   first: number,
@@ -1039,7 +1056,7 @@ export function buildDetailChartOption({
       series.push({
         type: 'line',
         name: label,
-        data: boundary.points.map((p) => [p.index, p.price]),
+        data: denseBoundaryPoints(boundary.points).map((p) => [p.index, p.price]),
         showSymbol: false,
         lineStyle: {
           type: boundary.type || 'solid',
@@ -1163,7 +1180,6 @@ export function buildDetailChartOption({
         xAxisIndex: [0, 1],
         start: zoomRange.start,
         end: zoomRange.end,
-        filterMode: 'none',
         zoomOnMouseWheel: false,
         moveOnMouseMove: true,
         moveOnMouseWheel: false,
@@ -1174,7 +1190,6 @@ export function buildDetailChartOption({
         xAxisIndex: [0, 1],
         start: zoomRange.start,
         end: zoomRange.end,
-        filterMode: 'none',
         bottom: 2,
         height: 17,
         show: true,

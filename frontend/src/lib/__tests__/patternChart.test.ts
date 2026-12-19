@@ -752,7 +752,7 @@ describe('detailChart option builder', () => {
     expect((series[0].data as unknown[]).length).toBe(8);
     expect((series.find((s) => s.name === '成交量')?.data as unknown[]).length).toBe(8);
     const boundary = series.find((s) => s.name === '颈线');
-    expect(JSON.stringify(boundary?.data)).toBe('[[2,20],[6,18]]');
+    expect(JSON.stringify(boundary?.data)).toBe('[[2,20],[3,19.5],[4,19],[5,18.5],[6,18]]');
     const xAxis = res.option.xAxis as Array<{ data: string[] }>;
     expect(xAxis[0].data).toEqual(bars.map((item) => item.date));
     const dataZoom = res.option.dataZoom as Array<Record<string, unknown>>;
@@ -930,7 +930,7 @@ describe('confirmed neckline invalidation display', () => {
     expect(extension.points.at(-1)?.index).toBe(6);
   });
 
-  it('keeps boundary lines visible when their endpoint lies outside the initial viewport', () => {
+  it('keeps boundary lines visible without disabling dataZoom filtering', () => {
     const result = buildDetailChartOption({
       data: { _bars: bars, timeframe: '1d', code: '000001' },
       visibleCount: 4,
@@ -940,12 +940,11 @@ describe('confirmed neckline invalidation display', () => {
     });
     expect(result.last).toBeLessThan(9);
     const dataZoom = result.option.dataZoom as Array<Record<string, unknown>>;
-    expect(dataZoom[0].filterMode).toBe('none');
-    expect(dataZoom[1].filterMode).toBe('none');
+    expect(dataZoom[0].filterMode).not.toBe('none');
+    expect(dataZoom[1].filterMode).not.toBe('none');
     const series = result.option.series as Array<{ name?: string; data?: number[][] }>;
     const extension = series.find((item) => item.name === '颈线 · 冻结后延伸');
-    expect(extension?.data?.[0]?.[0]).toBe(2);
-    expect(extension?.data?.at(-1)?.[0]).toBe(9);
+    expect(extension?.data?.map((point) => point[0])).toEqual([2, 3, 4, 5, 6, 7, 8, 9]);
   });
 
   it('renames a confirmed main-bottom bottom reference instead of calling it structure invalidation', () => {

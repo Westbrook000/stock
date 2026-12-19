@@ -94,6 +94,16 @@ class ScanListResponse(_ExtensibleModel):
     page_size: int
 
 
+class ScanBreakoutAttempt(_ExtensibleModel):
+    state: Optional[str] = None
+    started_at: Optional[str] = None
+    boundary: Optional[float] = None
+    atr14_previous: Optional[float] = None
+    required_close: Optional[float] = None
+    confirmed_at: Optional[str] = None
+    events: Optional[List[Dict[str, Any]]] = None
+
+
 class ScanPatternSummary(_PatternContractModel):
     pattern_id: Optional[str] = None
     pattern_type: str
@@ -106,6 +116,7 @@ class ScanPatternSummary(_PatternContractModel):
     selected_main: Optional[bool] = None
     evidence: List[Dict[str, Any]] = []
     thumbnail: Optional[Dict[str, Any]] = None
+    breakout_attempt: Optional[ScanBreakoutAttempt] = None
 
 
 class ScanSelectedPlan(_ExtensibleModel):

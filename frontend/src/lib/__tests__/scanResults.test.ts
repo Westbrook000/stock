@@ -89,7 +89,22 @@ describe('scanResults helpers', () => {
         },
       }),
     ).toBe('待确认 · 首次越界 2026-12-08 · 冻结确认价 10.500');
+    expect(
+      breakoutStatus({
+        breakout_attempt: {
+          state: 'confirmed',
+          confirmed_at: '2026-12-09',
+          required_close: 11.8,
+        },
+      }),
+    ).toBe('已确认 · 2026-12-09 · 冻结确认价 11.800');
     expect(breakoutStatus({ breakout_attempt: { state: 'cancelled' } })).toBe('尝试已取消');
+    expect(
+      breakoutStatus({
+        breakout_attempt: { state: 'waiting_confirmation', required_close: null },
+      }),
+    ).toBe('待确认 · 首次越界 日期未记录 · 冻结确认价 —');
+    expect(breakoutStatus({})).toBe('');
   });
 
   it('compact candle coordinates decode in OHLC drawing order', () => {

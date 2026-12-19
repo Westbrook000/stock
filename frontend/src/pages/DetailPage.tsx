@@ -28,6 +28,8 @@ import {
   type PatternLike,
 } from '../lib/patternChart';
 import {
+  chartRangePresetForCount,
+  chartVisibleCount,
   dataZoomToViewport,
   panChartViewport,
   resolveChartWheelIntent,
@@ -49,14 +51,6 @@ import { JOB_TERMINAL_STATUSES } from '../lib/jobs';
 import { formatRefreshSummary, type RefreshJobLike } from '../lib/refreshReport';
 import { isTerminalPattern } from '../lib/scanFilters';
 import type { ScanRestoreLocationState, ScanReturnLocationState } from '../lib/scanReturn';
-
-function chartVisibleCount(value: string, timeframe: string, total: number, customBars: number): number {
-  if (total <= 0) return 0;
-  if (value === 'all') return total;
-  if (value === 'custom') return Math.min(total, customBars);
-  const preset = Number(value) || 120;
-  return Math.min(total, timeframe === '1w' ? Math.max(13, Math.round(preset / 5)) : preset);
-}
 
 function isSelectedMain(pattern: PatternLike): boolean {
   return (
@@ -140,6 +134,8 @@ export function DetailPage() {
   const chartPatternRef = useRef<HTMLParagraphElement | null>(null);
   const chartInstanceRef = useRef<echarts.ECharts | null>(null);
   const latestChartModelRef = useRef<ReturnType<typeof buildDetailChartOption> | null>(null);
+  const timeframeRef = useRef(timeframe);
+  timeframeRef.current = timeframe;
 
   const analysisQuery = useQuery({
     queryKey: ['analysis', code, kind, timeframe, experiment],
@@ -385,11 +381,9 @@ export function DetailPage() {
         // The React state update below still applies the new viewport.
       }
       const count = next.end - next.start + 1;
-      const presets = [60, 120, 250, 500];
-      const matchedPreset = presets.find((preset) => preset === count);
       setCustomWindowBars(count);
       setChartCenter((next.start + next.end + 1) / 2);
-      setRangePreset(count >= total ? 'all' : matchedPreset ? String(matchedPreset) : 'custom');
+      setRangePreset(chartRangePresetForCount(count, total, timeframeRef.current));
     };
     container.addEventListener('wheel', handleWheel, { passive: false });
     return () => container.removeEventListener('wheel', handleWheel);
@@ -557,16 +551,14 @@ export function DetailPage() {
       customWindowBars,
     );
     const nextCount = Math.max(
-      Math.min(20, allBars.length),
+      Math.min(10, allBars.length),
       Math.min(
         allBars.length,
         Math.round(currentVisible * (direction === 'in' ? 0.7 : 1 / 0.7)),
       ),
     );
     setCustomWindowBars(nextCount);
-    const presets = [60, 120, 250, 500];
-    const nearest = presets.find((v) => v === nextCount);
-    setRangePreset(nextCount >= allBars.length ? 'all' : nearest ? String(nearest) : 'custom');
+    setRangePreset(chartRangePresetForCount(nextCount, allBars.length, timeframe));
   };
 
   const completedSelected = completedPatterns.some(

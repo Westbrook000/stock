@@ -466,13 +466,16 @@ export function formatInvalidationReference(pattern?: {
   const rule = typeof reference.buffer_rule === 'string' ? reference.buffer_rule : '';
   const atr = watchNumber(reference.atr14_previous);
   const buffer = watchNumber(reference.buffer);
+  const multiple = watchNumber(reference.atr_multiple) ?? 0.5;
+  const multipleText = Number.isInteger(multiple) ? String(multiple) : String(Number(multiple.toFixed(3)));
   let formula = `${boundaryName} ${formatNumber(boundary)}`;
   if (rule === 'fixed_structure_exit' || buffer === 0) {
     formula = `${boundaryName} ${formatNumber(boundary)}`;
   } else if (rule === 'max_two_ticks_or_previous_atr14') {
-    formula = `${boundaryName} ${formatNumber(boundary)} − max(2跳, ${periodLabel} ATR ${formatNumber(atr)})`;
+    const atrText = atr === null ? '' : ` ${formatNumber(atr)}`;
+    formula = `${boundaryName} ${formatNumber(boundary)} − max(2跳, ${periodLabel} ATR${atrText})`;
   } else if (atr !== null) {
-    formula = `${boundaryName} ${formatNumber(boundary)} − 0.5×${periodLabel} ATR ${formatNumber(atr)}`;
+    formula = `${boundaryName} ${formatNumber(boundary)} − ${multipleText}×${periodLabel} ATR ${formatNumber(atr)}`;
   }
   return `确认后失效参考：收盘跌破 ${formatNumber(threshold)}（${formula}）`;
 }

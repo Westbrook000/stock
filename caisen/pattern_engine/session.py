@@ -2341,7 +2341,7 @@ def _invalidation_reference(pattern, session, last_index, last_date):
             if boundary is None and isinstance(geometry, dict):
                 boundary = geometry.get("pullback_low")
             if boundary is None:
-                boundary = key_points.get("pullback_low")
+                boundary = key_points.get("pullback_low", key_points.get("pivot_5"))
             if boundary is None and isinstance(pattern.neckline, dict):
                 boundary = _at(pattern.neckline, coordinate_index)
             reference = half_atr_reference(

@@ -297,5 +297,24 @@ describe('formatInvalidationReference', () => {
       }),
     ).toBe('确认后失效参考：收盘跌破 11.47（结构退出价 11.47）');
     expect(formatInvalidationReference({ evidence: [] })).toBe('');
+
+    expect(
+      formatInvalidationReference({
+        timeframe: '1w',
+        evidence: [
+          {
+            code: 'invalidation_reference',
+            value: {
+              boundary_kind: 'dynamic_structure_exit',
+              boundary: 12.5,
+              atr14_previous: null,
+              buffer: 0.02,
+              threshold: 12.48,
+              buffer_rule: 'max_two_ticks_or_previous_atr14',
+            },
+          },
+        ],
+      }),
+    ).toBe('确认后失效参考：收盘跌破 12.48（动态上轨 12.50 − max(2跳, 前周 ATR)）');
   });
 });

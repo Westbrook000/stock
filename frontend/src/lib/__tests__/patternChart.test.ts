@@ -168,7 +168,7 @@ describe('patternChart geometry', () => {
     ).toBe(true);
     expect(
       sg.boundaries.some(
-        (item) => item.name === '冻结颈线延伸' && item.points[0].index === 131 && item.points[1].index === 150,
+        (item) => item.name === '冻结颈线延伸' && item.points[0].index === 131 && item.points[1].index === 299,
       ),
     ).toBe(true);
     expect(sg.boundaries.some((item) => item.name === '备选压力线 2')).toBe(true);
@@ -945,5 +945,44 @@ describe('confirmed neckline invalidation display', () => {
     const series = result.option.series as Array<Record<string, unknown>>;
     const markLine = series[0].markLine as { data: Array<{ name?: string; yAxis: number }> };
     expect(markLine.data.find((item) => item.yAxis === 8)?.name).toBe('结构底部参考');
+  });
+
+  it('stops terminal patterns without terminal lifecycle events at last observed date', () => {
+    const terminal = {
+      ...lifecyclePattern,
+      state: 'target_reached',
+      last_observed_date: bars[6].date,
+    };
+    const geometry = patternGeometry({ _bars: bars }, terminal);
+    const extension = geometry.boundaries.find((boundary) => boundary.name.includes('颈线延伸'))!;
+    expect(extension.points.at(-1)?.index).toBe(6);
+  });
+
+  it('extends active patterns without lifecycle evidence to the latest bar', () => {
+    const noLifecycle = {
+      ...lifecyclePattern,
+      evidence: lifecyclePattern.evidence!.filter((item) => item.code !== 'joint_lifecycle'),
+    };
+    const geometry = patternGeometry({ _bars: bars }, noLifecycle);
+    const extension = geometry.boundaries.find((boundary) => boundary.name.includes('颈线延伸'))!;
+    expect(extension.points.at(-1)?.index).toBe(9);
+  });
+
+  it('keeps structure invalidation label when confirmed triangle invalidation is not the bottom reference', () => {
+    const triangle = {
+      ...lifecyclePattern,
+      pattern_type: 'triangle_bottom',
+      invalidation: 9.2,
+    };
+    const result = buildDetailChartOption({
+      data: { _bars: bars, timeframe: '1d', code: '000001' },
+      visibleCount: 10,
+      chartCenter: null,
+      selectedPattern: triangle as PatternLike,
+      geometryOverride: patternGeometry({ _bars: bars }, triangle as PatternLike),
+    });
+    const series = result.option.series as Array<Record<string, unknown>>;
+    const markLine = series[0].markLine as { data: Array<{ name?: string; yAxis: number }> };
+    expect(markLine.data.find((item) => item.yAxis === 9.2)?.name).toBe('结构失效参考');
   });
 });

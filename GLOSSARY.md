@@ -140,6 +140,14 @@ _Avoid_: retest tolerance, fixed-percent pullback zone
 The low of the bar whose close first reaches the **Frozen Confirmation Price** and confirms the breakout attempt.
 _Avoid_: crossing-bar low, breakout-leg low, prior low
 
+**Invalidation Reference**:
+The causal threshold calculated on the observed bar at which a confirmed pattern becomes invalid, equal to its projected boundary minus the rule's ATR buffer; it does not describe a trade stop loss.
+_Avoid_: pattern.invalidation field, structure bottom reference, stop loss
+
+**Structure Bottom Reference**:
+A confirmed **Main Structure**'s bottom support price retained for structural context, distinct from its **Invalidation Reference**.
+_Avoid_: structure invalidation line, neckline invalidation
+
 ## Proposed terminology
 
 **下飘旗形 (Bull Flag)**:

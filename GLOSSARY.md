@@ -141,8 +141,20 @@ The low of the bar whose close first reaches the **Frozen Confirmation Price** a
 _Avoid_: crossing-bar low, breakout-leg low, prior low
 
 **Invalidation Reference**:
-The causal threshold calculated on the observed bar at which a confirmed pattern becomes invalid, equal to its projected boundary minus the rule's ATR buffer; it does not describe a trade stop loss.
+The causal threshold calculated on the observed bar at which a confirmed pattern becomes invalid: its projected boundary minus the rule's ATR buffer, or the **Confirmed Structure Exit Threshold** when a **Structure Exit Floor** applies; it does not describe a trade stop loss.
 _Avoid_: pattern.invalidation field, structure bottom reference, stop loss
+
+**Dynamic Structure Exit**:
+The confirmed-pattern exit price recomputed bar by bar from the frozen boundary's projection minus its causal ATR buffer: the frozen upper-rail projection minus `max(2 ticks, 1 × previous ATR14)` for a confirmed **下飘旗形 (Bull Flag)**, and the frozen neckline projection minus `1 × previous ATR14` for a confirmed **Main Structure**.
+_Avoid_: frozen confirmation price, forming boundary, fixed stop loss
+
+**Structure Exit Floor**:
+The fixed percentage floor that keeps a confirmed pattern's structure exit threshold from declining indefinitely: confirmation close × `0.85` in market scan and recognition, and actual entry fill price × `0.92` (the 8% protective stop level) in fixed backtests.
+_Avoid_: forming support, measured target, trailing stop
+
+**Confirmed Structure Exit Threshold**:
+The greater of a confirmed pattern's **Dynamic Structure Exit** and its **Structure Exit Floor** (`max(dynamic, floor)`). A close strictly below this threshold invalidates the pattern in market scan/recognition or schedules a next-session-open structure exit in fixed backtests, recording which component binds.
+_Avoid_: forming boundary, frozen confirmation price, trade stop loss
 
 **Structure Bottom Reference**:
 A confirmed **Main Structure**'s bottom support price retained for structural context, distinct from its **Invalidation Reference**.

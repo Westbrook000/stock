@@ -452,6 +452,90 @@ describe('DetailPage optimization behaviors', () => {
     expect(screen.getByText('支撑底价').closest('details')).toBe(summaries[1].closest('details'));
     expect(screen.getByText('支撑底价').closest('details')).not.toHaveAttribute('open');
   });
+
+  it('renders confirmed bull flag max-threshold invalidation reference with floor basis', async () => {
+    const bars = makeBars(30);
+    const flag = {
+      pattern_id: 'flag-floor',
+      code: '001313',
+      kind: 'stock',
+      timeframe: '1d',
+      pattern_type: 'bull_flag',
+      direction: 'bullish',
+      state: 'confirmed',
+      formed_at: bars[2].date,
+      formation_start: bars[2].date,
+      formation_end: bars[10].date,
+      formation_bars: 9,
+      confirmation_date: bars[12].date,
+      key_points: {
+        pivot_1_index: 2,
+        pivot_1_date: bars[2].date,
+        pivot_1: 6.43,
+        pivot_2_index: 6,
+        pivot_2_date: bars[6].date,
+        pivot_2: 8.78,
+        pivot_3_index: 9,
+        pivot_3_date: bars[9].date,
+        pivot_3: 8.13,
+        latest_anchor_index: 10,
+      },
+      neckline: { slope: 0, intercept: 8.78 },
+      evidence: [
+        {
+          code: 'flag_geometry',
+          value: {
+            pole_lo0_date: bars[2].date,
+            pole_hi0_date: bars[6].date,
+            known_at: bars[10].date,
+            pole_bars: 5,
+            pole_gain_pct: 0.3,
+            pole_er: 0.8,
+            flag_bars: 4,
+            correction_ratio: 0.25,
+            channel_width_ratio: 0.2,
+            max_wick_pierce_atr: 0.4,
+          },
+        },
+        {
+          code: 'invalidation_reference',
+          value: {
+            boundary_kind: 'dynamic_structure_exit',
+            boundary: 9.75,
+            atr14_previous: 0.1,
+            buffer: 0.1,
+            dynamic_structure_exit_price: 9.65,
+            structure_exit_floor: 10.115,
+            confirmation_close: 11.9,
+            floor_fraction: 0.85,
+            threshold: 10.115,
+            threshold_basis: 'floor',
+            buffer_rule: 'max_two_ticks_or_previous_atr14',
+          },
+        },
+      ],
+    };
+    stubAnalysis(
+      analysisPayload({
+        data_quality: { quality_status: 'usable' },
+        patterns: [flag],
+        decision: {
+          ...analysisPayload().decision,
+          patterns: [flag],
+        },
+      }),
+    );
+
+    renderDetail('/detail?code=001313&kind=stock&timeframe=1d&pattern_id=flag-floor');
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          '确认后失效参考：收盘跌破 10.12（max(动态上轨 9.75 − max(2跳, 前日 ATR 0.10), 确认日收盘×0.85)，固定底线生效）',
+        ),
+      ).toBeInTheDocument();
+    });
+  });
 });
 
 describe('DetailPage watch labels', () => {

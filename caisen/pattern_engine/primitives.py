@@ -35,6 +35,16 @@ def flag_structure_exit_buffer(previous_atr: float, tick_size: float) -> float:
     return max(2.0 * float(tick_size), float(previous_atr))
 
 
+def confirmed_structure_exit_threshold(
+    dynamic_price: float, floor_price: float | None
+) -> tuple[float, str]:
+    """Return max(dynamic structure exit, fixed floor) and which side binds."""
+    dynamic = float(dynamic_price)
+    if floor_price is not None and float(floor_price) > dynamic:
+        return float(floor_price), "floor"
+    return dynamic, "dynamic"
+
+
 def line_from_points(
     p1: tuple[int | float, float],
     p2: tuple[int | float, float],

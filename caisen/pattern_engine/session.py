@@ -24,6 +24,7 @@ from caisen.pattern_engine.main_bottoms import (
 )
 from caisen.pattern_engine.patterns import PATTERN_LABELS
 from caisen.pattern_engine.primitives import (
+    confirmed_structure_exit_threshold,
     flag_structure_exit_buffer,
     invalidation_atr_buffer,
     line_from_points as _line,
@@ -37,6 +38,21 @@ from caisen.research_config import recognition_context_snapshot
 ENGINE_VERSION = "caisen-joint-pattern-session-v14-triangle-first-upper-touch"
 BOUNDARY_FIRST_ENGINE_VERSION = ENGINE_VERSION
 SOURCE_RULE_VERSION = str(MAIN_RULES.get("source_rule_version", "unknown"))
+CONFIRMED_FLAG_STRUCTURE_EXIT_FLOOR_FRACTION = 0.85
+
+
+def _flag_structure_exit_floor(dynamic_exit, breakout):
+    floor = dynamic_exit.get("structure_exit_floor")
+    if floor is not None:
+        return float(floor)
+    confirmation_close = dynamic_exit.get("confirmation_close")
+    if confirmation_close is None and isinstance(breakout, dict):
+        confirmation_close = breakout.get("close")
+    if confirmation_close is None:
+        return None
+    fraction = float(dynamic_exit.get(
+        "floor_fraction", CONFIRMED_FLAG_STRUCTURE_EXIT_FLOOR_FRACTION))
+    return float(confirmation_close) * fraction
 
 
 class DailyRecognitionSession:
@@ -1108,12 +1124,15 @@ class DailyRecognitionSession:
             breakout = next(item["value"] for item in pattern.evidence
                             if item.get("code") == "flag_breakout")
             if breakout.get("structure_exit_price") is not None:
+                confirmation_close = float(breakout.get("close", self.close_values[-1]))
                 breakout["dynamic_structure_exit"] = {
                     "upper_rail": deepcopy(pattern.neckline),
                     "confirmation_index": int(pattern.confirmed_at),
                     "confirmation_atr14": self.atr_values[-1],
-                    "confirmation_close": self.close_values[-1],
+                    "confirmation_close": confirmation_close,
                     "tick_size": self.tick_size,
+                    "structure_exit_floor": confirmation_close * CONFIRMED_FLAG_STRUCTURE_EXIT_FLOOR_FRACTION,
+                    "floor_fraction": CONFIRMED_FLAG_STRUCTURE_EXIT_FLOOR_FRACTION,
                 }
         flag_lifecycle = next(item["value"] for item in pattern.evidence
                               if item.get("code") == "flag_lifecycle")
@@ -1359,23 +1378,38 @@ class DailyRecognitionSession:
             structure_exit = breakout.get("structure_exit_price")
             buf = 0.0 if structure_exit is not None else invalidation_atr_buffer(self.atr_values, index)
             dynamic_exit = breakout.get("dynamic_structure_exit")
+            dynamic_threshold = None
+            structure_exit_floor = None
+            threshold_basis = None
             if dynamic_exit:
                 boundary = _at(dynamic_exit["upper_rail"], coord_index)
                 buf = flag_structure_exit_buffer(self.atr_values[index - 1], dynamic_exit["tick_size"])
+                dynamic_threshold = float(boundary) - float(buf)
+                structure_exit_floor = _flag_structure_exit_floor(dynamic_exit, breakout)
+                threshold, threshold_basis = confirmed_structure_exit_threshold(
+                    dynamic_threshold, structure_exit_floor)
+            else:
+                threshold = float(boundary) - float(buf) if boundary is not None else None
             target_live = not dynamic_exit or coord_index > int(pattern.confirmed_at) + 1
             if (structure_exit is not None and target_live and target is not None
                     and float(row["high"]) >= float(target)):
                 pattern.state = "target_reached"
                 event = {"date": date, "kind": "target_reached", "price": float(target),
                          "high": float(row["high"])}
-            elif boundary is not None and float(row["close"]) < boundary - buf:
+            elif threshold is not None and float(row["close"]) < threshold:
                 pattern.state = "invalidated"
                 event = {"date": date, "kind": "invalidated", "boundary": boundary,
                          "reason": ("close_below_dynamic_structure_exit" if dynamic_exit else
                                     "close_below_fixed_structure_exit" if structure_exit is not None
                                     else "close_below_consolidation_low"),
-                         "threshold": boundary - buf, "atr_buffer": buf,
+                         "threshold": threshold, "atr_buffer": buf,
                          "close": float(row["close"])}
+                if dynamic_exit:
+                    event.update({
+                        "dynamic_structure_exit_price": dynamic_threshold,
+                        "structure_exit_floor": structure_exit_floor,
+                        "threshold_basis": threshold_basis,
+                    })
                 if not dynamic_exit:
                     pattern.invalidation = boundary
             else:
@@ -2314,13 +2348,27 @@ def _invalidation_reference(pattern, session, last_index, last_date):
             boundary = _at(dynamic_exit["upper_rail"], coordinate_index)
             tick_size = float(dynamic_exit.get("tick_size") or session.tick_size)
             buffer = flag_structure_exit_buffer(previous_atr or 0.0, tick_size)
+            dynamic_threshold = float(boundary) - float(buffer)
+            floor = _flag_structure_exit_floor(dynamic_exit, breakout)
+            threshold, threshold_basis = confirmed_structure_exit_threshold(
+                dynamic_threshold, floor)
+            confirmation_close = dynamic_exit.get("confirmation_close")
+            if confirmation_close is None and isinstance(breakout, dict):
+                confirmation_close = breakout.get("close")
             reference = {
                 "boundary_kind": "dynamic_structure_exit",
                 "boundary": float(boundary),
                 "atr14_previous": previous_atr,
                 "atr_multiple": 1.0,
                 "buffer": float(buffer),
-                "threshold": float(boundary - buffer),
+                "dynamic_structure_exit_price": dynamic_threshold,
+                "structure_exit_floor": floor,
+                "confirmation_close": (float(confirmation_close)
+                                       if confirmation_close is not None else None),
+                "floor_fraction": float(dynamic_exit.get(
+                    "floor_fraction", CONFIRMED_FLAG_STRUCTURE_EXIT_FLOOR_FRACTION)),
+                "threshold": float(threshold),
+                "threshold_basis": threshold_basis,
                 "buffer_rule": "max_two_ticks_or_previous_atr14",
             }
         elif structure_exit is not None:

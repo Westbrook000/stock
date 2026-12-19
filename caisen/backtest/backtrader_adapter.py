@@ -11,7 +11,7 @@ import backtrader as bt  # pyright: ignore[reportMissingTypeStubs]
 import pandas as pd
 
 from ..pattern_engine.patterns import _at  # pyright: ignore[reportPrivateUsage]
-from ..pattern_engine.primitives import flag_structure_exit_buffer
+from ..pattern_engine.primitives import confirmed_structure_exit_threshold, flag_structure_exit_buffer
 from .adapter import (
     LOT_SIZE,
     STARTING_CASH,
@@ -198,12 +198,19 @@ class _FixedRiskRewardStrategy(bt.Strategy):  # pyright: ignore[reportUntypedBas
         close = float(self.data.close[0])
         structure_exit = target_meta.get("structure_exit_price")
         dynamic_exit = target_meta.get("dynamic_structure_exit")
+        dynamic_price = None
+        structure_exit_floor = None
+        threshold_basis = None
         if dynamic_exit:
             sessions_since_entry = len(self) - 1 - target_meta.get("entry_bar_offset", target_meta["entry_index"])
             rail_index = dynamic_exit["confirmation_index"] + 1 + sessions_since_entry
             previous_atr = float(self.previous_structure_atr or 0.0)
-            structure_exit = _at(dynamic_exit["upper_rail"], rail_index) - flag_structure_exit_buffer(
+            dynamic_price = _at(dynamic_exit["upper_rail"], rail_index) - flag_structure_exit_buffer(
                 previous_atr, dynamic_exit["tick_size"]
+            )
+            structure_exit_floor = float(target_meta["entry_price"]) * (1.0 - STOP_FRACTION)
+            structure_exit, threshold_basis = confirmed_structure_exit_threshold(
+                dynamic_price, structure_exit_floor
             )
             high, low = float(self.data.high[0]), float(self.data.low[0])
             previous_close = float(self.previous_structure_close or close)
@@ -218,6 +225,9 @@ class _FixedRiskRewardStrategy(bt.Strategy):  # pyright: ignore[reportUntypedBas
                         "structure_exit_signal_date": today,
                         "structure_exit_signal_price": structure_exit,
                         "structure_exit_signal_close": close,
+                        "structure_exit_signal_dynamic_price": dynamic_price,
+                        "structure_exit_signal_floor": structure_exit_floor,
+                        "structure_exit_signal_threshold_basis": threshold_basis,
                     }
                 )
             return

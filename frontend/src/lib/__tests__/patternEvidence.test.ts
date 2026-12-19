@@ -316,5 +316,57 @@ describe('formatInvalidationReference', () => {
         ],
       }),
     ).toBe('确认后失效参考：收盘跌破 12.48（动态上轨 12.50 − max(2跳, 前周 ATR)）');
+
+    expect(
+      formatInvalidationReference({
+        timeframe: '1d',
+        evidence: [
+          {
+            code: 'invalidation_reference',
+            value: {
+              boundary_kind: 'dynamic_structure_exit',
+              boundary: 9.75,
+              atr14_previous: 0.1,
+              buffer: 0.1,
+              dynamic_structure_exit_price: 9.65,
+              structure_exit_floor: 10.115,
+              confirmation_close: 11.9,
+              floor_fraction: 0.85,
+              threshold: 10.115,
+              threshold_basis: 'floor',
+              buffer_rule: 'max_two_ticks_or_previous_atr14',
+            },
+          },
+        ],
+      }),
+    ).toBe(
+      '确认后失效参考：收盘跌破 10.12（max(动态上轨 9.75 − max(2跳, 前日 ATR 0.10), 确认日收盘×0.85)，固定底线生效）',
+    );
+
+    expect(
+      formatInvalidationReference({
+        timeframe: '1d',
+        evidence: [
+          {
+            code: 'invalidation_reference',
+            value: {
+              boundary_kind: 'dynamic_structure_exit',
+              boundary: 11.53,
+              atr14_previous: 0.24,
+              buffer: 0.24,
+              dynamic_structure_exit_price: 11.29,
+              structure_exit_floor: 10.115,
+              confirmation_close: 11.9,
+              floor_fraction: 0.85,
+              threshold: 11.29,
+              threshold_basis: 'dynamic',
+              buffer_rule: 'max_two_ticks_or_previous_atr14',
+            },
+          },
+        ],
+      }),
+    ).toBe(
+      '确认后失效参考：收盘跌破 11.29（max(动态上轨 11.53 − max(2跳, 前日 ATR 0.24), 确认日收盘×0.85)，动态结构价生效）',
+    );
   });
 });

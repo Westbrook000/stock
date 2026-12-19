@@ -177,6 +177,18 @@ def test_openapi_schema_exposes_all_v1_routes_and_pydantic_models() -> None:
         pattern_props = components[model_name]["properties"]
         assert "parent_id" not in pattern_props
         assert "execution_suppressed" not in pattern_props
+    assert "breakout_attempt" in components["ScanPatternSummary"]["properties"]
+    attempt_props = components["ScanBreakoutAttempt"]["properties"]
+    for field in (
+        "state",
+        "started_at",
+        "boundary",
+        "atr14_previous",
+        "required_close",
+        "confirmed_at",
+        "events",
+    ):
+        assert field in attempt_props
     assert "nested_in_main_bottom" not in components["TradePlan"]["properties"].get(
         "reason_codes", {}
     ).get("items", {}).get("enum", [])

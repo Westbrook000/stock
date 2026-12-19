@@ -35,11 +35,17 @@ def _breakout_attempt(pattern):
     evidence = pattern.get("evidence") or []
     values = {item.get("code"): item.get("value") for item in evidence if isinstance(item, dict)}
     lifecycle = values.get("flag_lifecycle") or values.get("triangle_breakout_attempt") or {}
+    neckline_attempt = values.get("neckline_breakout_attempt") or {}
     breakout = values.get("flag_breakout") or values.get("neckline_breakout") or {}
     structure = values.get("main_structure") or {}
     attempt = structure.get("breakout_attempt") or structure.get("confirmation_attempt") or {}
-    events = (lifecycle.get("events") or breakout.get("attempt_events")
-              or attempt.get("events") or [])
+    lifecycle = lifecycle if isinstance(lifecycle, dict) else {}
+    neckline_attempt = neckline_attempt if isinstance(neckline_attempt, dict) else {}
+    breakout = breakout if isinstance(breakout, dict) else {}
+    structure = structure if isinstance(structure, dict) else {}
+    attempt = attempt if isinstance(attempt, dict) else {}
+    events = (lifecycle.get("events") or neckline_attempt.get("events")
+              or breakout.get("attempt_events") or attempt.get("events") or [])
     if not isinstance(events, list):
         events = []
     allowed = ("kind", "date", "boundary", "required_close", "atr14_previous",
@@ -52,19 +58,52 @@ def _breakout_attempt(pattern):
             if compact:
                 compact_events.append(compact)
     latest = compact_events[-1] if compact_events else {}
-    state = lifecycle.get("state") or attempt.get("state")
+    state = lifecycle.get("state") or neckline_attempt.get("state") or attempt.get("state")
     if state == "waiting":
         state = "waiting_confirmation"
     if state in (None, "none") and latest:
         state = {"attempt_started": "waiting_confirmation", "confirmed": "confirmed",
                  "attempt_cancelled": "cancelled", "attempt_expired": "expired",
                  "structure_invalidated": "invalidated"}.get(latest.get("kind"))
-    started_at = lifecycle.get("attempt_started_at", attempt.get("start_date"))
-    boundary = lifecycle.get("frozen_boundary", attempt.get("boundary_at_start"))
-    atr = lifecycle.get("atr14_previous", attempt.get("atr_reference"))
-    required = lifecycle.get("required_close", attempt.get("required_close"))
+    started_at = next((value for value in (
+        lifecycle.get("attempt_started_at"),
+        neckline_attempt.get("started_at"),
+        neckline_attempt.get("attempt_started_at"),
+        attempt.get("start_date"),
+        attempt.get("started_at"),
+        breakout.get("attempt_started_at"),
+        breakout.get("attempt_started_date"),
+    ) if value is not None), None)
+    boundary = next((value for value in (
+        lifecycle.get("frozen_boundary"),
+        neckline_attempt.get("boundary_at_start"),
+        neckline_attempt.get("frozen_boundary"),
+        neckline_attempt.get("frozen_neckline"),
+        attempt.get("boundary_at_start"),
+        attempt.get("boundary"),
+        breakout.get("frozen_neckline"),
+        breakout.get("frozen_boundary"),
+        breakout.get("attempt_boundary_at_start"),
+        breakout.get("boundary"),
+    ) if value is not None), None)
+    atr = next((value for value in (
+        lifecycle.get("atr14_previous"),
+        neckline_attempt.get("atr14_previous"),
+        attempt.get("atr_reference"),
+        attempt.get("atr14_previous"),
+        breakout.get("atr14_previous"),
+    ) if value is not None), None)
+    required = next((value for value in (
+        lifecycle.get("required_close"),
+        neckline_attempt.get("required_close"),
+        attempt.get("required_close"),
+        breakout.get("required_close"),
+    ) if value is not None), None)
     if started_at is None:
-        started_at = latest.get("date") if latest.get("kind") == "attempt_started" else None
+        started_event = next((event for event in reversed(compact_events)
+                              if event.get("kind") == "attempt_started"), None)
+        if started_event is not None:
+            started_at = started_event.get("date")
     if boundary is None:
         boundary = latest.get("boundary")
     if atr is None:
@@ -74,8 +113,10 @@ def _breakout_attempt(pattern):
     if not state and not compact_events and not breakout:
         return None
     result = {"state": state or ("confirmed" if pattern.get("state") == "confirmed" else "none")}
-    confirmation_date = breakout.get("date") or next(
-        (event.get("date") for event in reversed(compact_events) if event.get("kind") == "confirmed"), None)
+    confirmation_date = (breakout.get("date")
+                         or neckline_attempt.get("confirmed_at")
+                         or next((event.get("date") for event in reversed(compact_events)
+                                  if event.get("kind") == "confirmed"), None))
     for key, value in (("started_at", started_at), ("boundary", boundary),
                        ("atr14_previous", atr), ("required_close", required),
                        ("confirmed_at", confirmation_date)):

@@ -164,13 +164,20 @@ export function DetailPage() {
     });
   }, [data]);
 
+  const visiblePatterns = useMemo(
+    () =>
+      data
+        ? patterns.filter((pattern) => pattern.timeframe === data.timeframe)
+        : [],
+    [data, patterns],
+  );
   const activePatterns = useMemo(
-    () => patterns.filter((pattern) => !isTerminalPattern(pattern)),
-    [patterns],
+    () => visiblePatterns.filter((pattern) => !isTerminalPattern(pattern)),
+    [visiblePatterns],
   );
   const completedPatterns = useMemo(
-    () => patterns.filter((pattern) => isTerminalPattern(pattern)),
-    [patterns],
+    () => visiblePatterns.filter((pattern) => isTerminalPattern(pattern)),
+    [visiblePatterns],
   );
   const watchByPattern = useMemo(() => {
     const entries = new Map<string, WatchLike>();

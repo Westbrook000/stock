@@ -297,3 +297,57 @@ def test_postgres_scan_runs_jsonb_queries_and_api_end_to_end(
 
     bt_resp = api.list_daily_backtests(page=1)
     assert bt_resp["items"][0]["job_id"] == "pg-bt-1"
+
+
+def test_postgres_watch_label_filter_matches_the_same_scoped_watch_entry(
+    pg_repo: PostgresStorageRepository,
+) -> None:
+    store.create_scan_run("pg-scope", {"kinds": ["stock"]}, total=2, rule_version="v1")
+    store.save_scan_result(
+        "pg-scope",
+        0,
+        {
+            "code": "000001",
+            "kind": "stock",
+            "action": "WATCH",
+            "patterns": [
+                {"pattern_type": "pure_neckline_bottom", "timeframe": "1d"},
+                {"pattern_type": "support_spring", "timeframe": "1w"},
+            ],
+            "watch": [{
+                "pattern_type": "support_spring",
+                "timeframe": "1w",
+                "labels": [{"label_kind": "pending_breakout_confirmation"}],
+            }],
+        },
+    )
+    store.save_scan_result(
+        "pg-scope",
+        1,
+        {
+            "code": "000002",
+            "kind": "stock",
+            "action": "WATCH",
+            "patterns": [{"pattern_type": "pure_neckline_bottom", "timeframe": "1w"}],
+            "watch": [{
+                "pattern_type": "pure_neckline_bottom",
+                "timeframe": "1w",
+                "labels": [{"label_kind": "pending_breakout_confirmation"}],
+            }],
+        },
+    )
+    rows, total = store.query_scan_results(
+        "pg-scope",
+        pattern_types=["pure_neckline_bottom"],
+        watch_label_kinds=["pending_breakout_confirmation"],
+    )
+    assert total == 1
+    assert [row["code"] for row in rows] == ["000002"]
+
+    spring_rows, spring_total = store.query_scan_results(
+        "pg-scope",
+        pattern_types=["support_spring"],
+        watch_label_kinds=["pending_breakout_confirmation"],
+    )
+    assert spring_total == 1
+    assert [row["code"] for row in spring_rows] == ["000001"]

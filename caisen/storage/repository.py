@@ -263,6 +263,25 @@ def normalize_scan_result_row(row: dict[str, Any]) -> tuple[dict[str, Any], list
     return summarized, patterns, payload
 
 
+def watch_item_label_kinds(raw_item: Any) -> set[str]:
+    """Return effective label kinds displayed for one saved watch entry."""
+    item = as_str_dict(raw_item)
+    if item is None:
+        return set()
+    labels = as_any_list(item.get("labels"))
+    explicit: set[str] = set()
+    for raw_label in labels or []:
+        label = as_str_dict(raw_label)
+        kind = label.get("label_kind") if label is not None else None
+        if isinstance(kind, str) and kind:
+            explicit.add(kind)
+    if explicit:
+        return explicit
+    if item.get("pattern_type") == "support_spring":
+        return {"pending_breakout_confirmation"}
+    return {"below_boundary_proximity"}
+
+
 def scan_result_watch_label_kinds(action: str, watch: Any) -> set[str]:
     """Return effective watch label kinds displayed for a saved scan row."""
     if action != "WATCH":
@@ -272,22 +291,7 @@ def scan_result_watch_label_kinds(action: str, watch: Any) -> set[str]:
         return set()
     kinds: set[str] = set()
     for raw_item in watch_items:
-        item = as_str_dict(raw_item)
-        if item is None:
-            continue
-        labels = as_any_list(item.get("labels"))
-        explicit: set[str] = set()
-        for raw_label in labels or []:
-            label = as_str_dict(raw_label)
-            kind = label.get("label_kind") if label is not None else None
-            if isinstance(kind, str) and kind:
-                explicit.add(kind)
-        if explicit:
-            kinds.update(explicit)
-        elif item.get("pattern_type") == "support_spring":
-            kinds.add("pending_breakout_confirmation")
-        else:
-            kinds.add("below_boundary_proximity")
+        kinds.update(watch_item_label_kinds(raw_item))
     return kinds
 
 

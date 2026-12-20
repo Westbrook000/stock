@@ -619,12 +619,27 @@ class PostgresStorageRepository:
                 label_clauses.append(
                     or_(explicit, fallback) if fallback is not None else explicit
                 )
+            scope_clauses: list[Any] = []
+            if patterns:
+                scope_clauses.append(
+                    func.coalesce(
+                        watch_elem.c.value.op("->>")("pattern_type"),
+                        "",
+                    ).in_(patterns)
+                )
+            if periods:
+                scope_clauses.append(
+                    func.coalesce(
+                        watch_elem.c.value.op("->>")("timeframe"),
+                        "",
+                    ).in_(periods)
+                )
             conditions.append(
                 and_(
                     ScanResultRow.action == "WATCH",
                     select(text("1"))
                     .select_from(watch_elem)
-                    .where(or_(*label_clauses))
+                    .where(and_(*(scope_clauses + [or_(*label_clauses)])))
                     .exists(),
                 )
             )

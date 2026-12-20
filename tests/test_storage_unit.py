@@ -271,6 +271,98 @@ def test_scan_results_filter_by_watch_labels_with_or_within_group_and_and_across
         assert response["total"] == 3
 
 
+
+
+def test_scan_results_watch_label_filter_matches_the_same_scoped_watch_entry() -> None:
+    repo = InMemoryStorageRepository()
+    with use_repository(repo):
+        store.create_scan_run("scan-scope", {}, total=3)
+        rows = [
+            {
+                "code": "000001",
+                "kind": "stock",
+                "action": "WATCH",
+                "patterns": [
+                    {"pattern_type": "pure_neckline_bottom", "timeframe": "1d"},
+                    {"pattern_type": "support_spring", "timeframe": "1w"},
+                ],
+                "watch": [{
+                    "pattern_type": "support_spring",
+                    "timeframe": "1w",
+                    "labels": [{"label_kind": "pending_breakout_confirmation"}],
+                }],
+            },
+            {
+                "code": "000002",
+                "kind": "stock",
+                "action": "WATCH",
+                "patterns": [
+                    {"pattern_type": "support_spring", "timeframe": "1d"},
+                    {"pattern_type": "pure_neckline_bottom", "timeframe": "1w"},
+                ],
+                "watch": [
+                    {
+                        "pattern_type": "support_spring",
+                        "timeframe": "1d",
+                        "labels": [{"label_kind": "pending_breakout_confirmation"}],
+                    },
+                    {
+                        "pattern_type": "pure_neckline_bottom",
+                        "timeframe": "1w",
+                        "labels": [{"label_kind": "below_boundary_proximity"}],
+                    },
+                ],
+            },
+            {
+                "code": "000003",
+                "kind": "stock",
+                "action": "WATCH",
+                "patterns": [{"pattern_type": "pure_neckline_bottom", "timeframe": "1w"}],
+                "watch": [{
+                    "pattern_type": "pure_neckline_bottom",
+                    "timeframe": "1w",
+                    "labels": [{"label_kind": "pending_breakout_confirmation"}],
+                }],
+            },
+        ]
+        for ordinal, row in enumerate(rows):
+            store.save_scan_result("scan-scope", ordinal, row)
+
+        matched, total = store.query_scan_results(
+            "scan-scope",
+            pattern_types=["pure_neckline_bottom"],
+            watch_label_kinds=["pending_breakout_confirmation"],
+        )
+        assert total == 1
+        assert [row["code"] for row in matched] == ["000003"]
+
+        with_period, period_total = store.query_scan_results(
+            "scan-scope",
+            pattern_types=["pure_neckline_bottom"],
+            timeframes=["1w"],
+            watch_label_kinds=["pending_breakout_confirmation"],
+        )
+        assert period_total == 1
+        assert [row["code"] for row in with_period] == ["000003"]
+
+        spring, spring_total = store.query_scan_results(
+            "scan-scope",
+            pattern_types=["support_spring"],
+            watch_label_kinds=["pending_breakout_confirmation"],
+        )
+        assert spring_total == 2
+        assert [row["code"] for row in spring] == ["000001", "000002"]
+
+        assert store.query_scan_results(
+            "scan-scope",
+            watch_label_kinds=["pending_breakout_confirmation"],
+        )[1] == 3
+        assert store.query_scan_results(
+            "scan-scope",
+            pattern_types=["pure_neckline_bottom"],
+        )[1] == 3
+
+
 def test_api_reads_scans_and_backtests_from_repository() -> None:
     repo = InMemoryStorageRepository()
     with use_repository(repo):

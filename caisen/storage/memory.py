@@ -17,8 +17,8 @@ from .repository import (
     is_legacy_scan_job,
     is_scan_failure,
     normalize_scan_result_row,
-    scan_result_watch_label_kinds,
     payload_to_dict,
+    watch_item_label_kinds,
     validate_lifecycle_event_batch,
 )
 
@@ -375,11 +375,24 @@ class InMemoryStorageRepository:
                 if not matched_pattern:
                     continue
             if labels_filter:
-                labels = scan_result_watch_label_kinds(
-                    row["action"],
-                    row["payload"].get("watch"),
-                )
-                if not (labels & labels_filter):
+                if row["action"] != "WATCH":
+                    continue
+                matched_watch = False
+                for raw_watch in as_any_list(row["payload"].get("watch")) or []:
+                    watch_item = as_str_dict(raw_watch)
+                    if watch_item is None:
+                        continue
+                    if (
+                        patterns_filter
+                        and watch_item.get("pattern_type") not in patterns_filter
+                    ):
+                        continue
+                    if periods_filter and watch_item.get("timeframe") not in periods_filter:
+                        continue
+                    if watch_item_label_kinds(watch_item) & labels_filter:
+                        matched_watch = True
+                        break
+                if not matched_watch:
                     continue
             filtered.append(row)
 

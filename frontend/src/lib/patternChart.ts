@@ -114,6 +114,12 @@ export interface PatternGeometryResult {
   last: number;
 }
 
+const ATR14_PERIOD = 14;
+const PURE_NECKLINE_DYNAMIC_EXIT_ATR_MULTIPLE = 2.5;
+const TRIANGLE_BOTTOM_INVALIDATION_ATR_MULTIPLE = 0.5;
+const CONFIRMED_STRUCTURE_EXIT_FLOOR_FRACTION = 0.85;
+const DYNAMIC_STRUCTURE_EXIT_NAME = '动态结构退出价';
+
 const POINT_LABELS: Record<string, string[]> = {
   bull_flag: ['推动起点', '前高', '整理低点1', '整理高点', '整理低点2'],
   bear_flag: ['推动起点', '前低', '整理高点1', '整理低点', '整理高点2'],
@@ -793,26 +799,12 @@ export function patternGeometry(
             const price = upper.slope * railIndex + upper.intercept - Math.max(2 * tickSize, atr);
             dynPoints.push({ index, price });
             const bar = bars[index];
-            const high = Number(bar.high ?? bar.close);
-            const low = Number(bar.low ?? bar.close);
-            const close = Number(bar.close);
-            const trueRange = Math.max(
-              high - low,
-              Math.abs(high - previousClose),
-              Math.abs(low - previousClose),
-            );
-            atr += (trueRange - atr) / 14;
-            previousClose = close;
+            atr = advanceAtr14(atr, bar, previousClose);
+            previousClose = Number(bar.close);
           }
         }
         if (dynPoints.length) {
-          boundaries.push({
-            name: '动态结构退出价',
-            color: '#b45309',
-            width: 2,
-            type: 'dashed',
-            points: dynPoints,
-          });
+          boundaries.push(dynamicExitBoundary(dynPoints));
         }
       } else if (Number.isFinite(flagBreakout?.structure_exit_price)) {
         const attemptIdx =
@@ -925,7 +917,65 @@ export function patternGeometry(
 
 
 
-const MAIN_BOTTOM_DYNAMIC_EXIT_NAME = '动态结构退出价';
+function trueRangeAt(bar: ChartBar, previousClose: number): number {
+  const high = Number(bar.high ?? bar.close);
+  const low = Number(bar.low ?? bar.close);
+  return Math.max(
+    high - low,
+    Math.abs(high - previousClose),
+    Math.abs(low - previousClose),
+  );
+}
+
+function advanceAtr14(atr: number, bar: ChartBar, previousClose: number): number {
+  return atr + (trueRangeAt(bar, previousClose) - atr) / ATR14_PERIOD;
+}
+
+function dynamicExitBoundary(points: ChartPoint[]): BoundarySegment {
+  return {
+    name: DYNAMIC_STRUCTURE_EXIT_NAME,
+    color: '#b45309',
+    width: 2,
+    type: 'dashed',
+    points,
+  };
+}
+
+function rollAtrToConfirmation(
+  bars: ChartBar[],
+  byDate: Map<string, number>,
+  breakout: AnyRecord,
+  confirmationIndex: number,
+  offset: number,
+  previousAtr: number,
+): number | null {
+  const attemptStartDate =
+    typeof breakout.attempt_started_date === 'string'
+      ? breakout.attempt_started_date
+      : typeof breakout.attempt_started_at === 'string'
+        ? breakout.attempt_started_at
+        : undefined;
+  const attemptStartLocal = Number(breakout.attempt_started_index ?? breakout.started_index);
+  let start = attemptStartDate ? byDate.get(attemptStartDate) : undefined;
+  if (start === undefined && Number.isFinite(attemptStartLocal)) {
+    start = attemptStartLocal + offset;
+  }
+  if (start === undefined || start < 0 || start > confirmationIndex) {
+    start = confirmationIndex;
+  }
+  const beforeBar = bars[start - 1];
+  let previousClose = beforeBar
+    ? Number(beforeBar.close)
+    : Number(bars[start]?.close ?? bars[confirmationIndex].close);
+  let atr = previousAtr;
+  for (let index = start; index <= confirmationIndex; index++) {
+    const bar = bars[index];
+    if (!bar) return null;
+    atr = advanceAtr14(atr, bar, previousClose);
+    previousClose = Number(bar.close);
+  }
+  return atr;
+}
 
 function buildMainBottomDynamicExit(
   bars: ChartBar[],
@@ -954,38 +1004,57 @@ function buildMainBottomDynamicExit(
       ? dynamic?.confirmation_close ?? breakout.close ?? confirmationBar.close
       : breakout.close ?? confirmationBar.close,
   );
-  const confirmationLow = Number(confirmationBar.low ?? confirmationBar.close);
-  const confirmationHigh = Number(confirmationBar.high ?? confirmationBar.close);
-  const previousBar = bars[confirmationIndex - 1];
-  const priorClose = previousBar ? Number(previousBar.close) : confirmationClose;
-  const confirmationTr = Math.max(
-    confirmationHigh - confirmationLow,
-    Math.abs(confirmationHigh - priorClose),
-    Math.abs(confirmationLow - priorClose),
-  );
+  if (!Number.isFinite(confirmationClose)) return null;
 
-  let atr: number;
+  let atr: number | null;
   let atrMultiple: number;
-  let floor = Number.NEGATIVE_INFINITY;
+  let floor: number | null = null;
   let confirmationLocalIndex: number;
   if (isPureNeckline) {
-    if (!dynamic) return null;
-    atr = Number(dynamic.confirmation_atr14 ?? breakout.atr14_previous);
-    atrMultiple = Number(dynamic.atr_multiple ?? 2.5);
-    const floorValue = Number(dynamic.structure_exit_floor);
-    if (Number.isFinite(floorValue)) floor = floorValue;
-    confirmationLocalIndex = Number(dynamic.confirmation_index ?? breakout.index);
+    const storedAtr = Number(dynamic?.confirmation_atr14);
+    if (Number.isFinite(storedAtr) && storedAtr > 0) {
+      atr = storedAtr;
+    } else {
+      const previousAtr = Number(breakout.atr14_previous);
+      atr = Number.isFinite(previousAtr) && previousAtr > 0
+        ? rollAtrToConfirmation(
+            bars,
+            byDate,
+            breakout,
+            confirmationIndex,
+            offset,
+            previousAtr,
+          )
+        : null;
+    }
+    atrMultiple = Number(dynamic?.atr_multiple ?? PURE_NECKLINE_DYNAMIC_EXIT_ATR_MULTIPLE);
+    const floorValue = Number(dynamic?.structure_exit_floor);
+    const floorFraction = Number(
+      dynamic?.floor_fraction ?? CONFIRMED_STRUCTURE_EXIT_FLOOR_FRACTION,
+    );
+    floor = Number.isFinite(floorValue)
+      ? floorValue
+      : confirmationClose * (Number.isFinite(floorFraction) ? floorFraction : 0.85);
+    confirmationLocalIndex = Number(dynamic?.confirmation_index ?? breakout.index);
   } else {
     const previousAtr = Number(breakout.atr14_previous);
-    if (!Number.isFinite(previousAtr) || previousAtr <= 0) return null;
-    atr = previousAtr + (confirmationTr - previousAtr) / 14;
-    atrMultiple = 0.5;
+    atr = Number.isFinite(previousAtr) && previousAtr > 0
+      ? rollAtrToConfirmation(
+          bars,
+          byDate,
+          breakout,
+          confirmationIndex,
+          offset,
+          previousAtr,
+        )
+      : null;
+    atrMultiple = TRIANGLE_BOTTOM_INVALIDATION_ATR_MULTIPLE;
     confirmationLocalIndex = Number(breakout.index);
   }
+  if (atr === null || !Number.isFinite(atr)) return null;
   if (!Number.isFinite(confirmationLocalIndex)) {
     confirmationLocalIndex = confirmationIndex - offset;
   }
-  if (!Number.isFinite(atr) || !Number.isFinite(confirmationClose)) return null;
 
   const firstIndex = confirmationIndex + 1;
   if (firstIndex > projectionEnd) return null;
@@ -997,29 +1066,14 @@ function buildMainBottomDynamicExit(
       Number(line.slope) * localIndex + Number(line.intercept) - atrMultiple * atr;
     points.push({
       index,
-      price: Number.isFinite(floor) ? Math.max(dynamicPrice, floor) : dynamicPrice,
+      price: floor !== null ? Math.max(dynamicPrice, floor) : dynamicPrice,
     });
     const bar = bars[index];
     if (!bar) break;
-    const high = Number(bar.high ?? bar.close);
-    const low = Number(bar.low ?? bar.close);
-    const close = Number(bar.close);
-    const trueRange = Math.max(
-      high - low,
-      Math.abs(high - previousClose),
-      Math.abs(low - previousClose),
-    );
-    atr += (trueRange - atr) / 14;
-    previousClose = close;
+    atr = advanceAtr14(atr, bar, previousClose);
+    previousClose = Number(bar.close);
   }
-  if (!points.length) return null;
-  return {
-    name: MAIN_BOTTOM_DYNAMIC_EXIT_NAME,
-    color: '#b45309',
-    width: 2,
-    type: 'dashed',
-    points,
-  };
+  return points.length ? dynamicExitBoundary(points) : null;
 }
 
 function denseBoundaryPoints(points: ChartPoint[]): ChartPoint[] {

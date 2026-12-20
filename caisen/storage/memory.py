@@ -375,10 +375,10 @@ class InMemoryStorageRepository:
                 if not matched_pattern:
                     continue
             if labels_filter:
-                labels = scan_result_watch_label_kinds({
-                    "action": row["action"],
-                    "watch": row["payload"].get("watch"),
-                })
+                labels = scan_result_watch_label_kinds(
+                    row["action"],
+                    row["payload"].get("watch"),
+                )
                 if not (labels & labels_filter):
                     continue
             filtered.append(row)

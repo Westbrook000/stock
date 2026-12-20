@@ -263,15 +263,15 @@ def normalize_scan_result_row(row: dict[str, Any]) -> tuple[dict[str, Any], list
     return summarized, patterns, payload
 
 
-def scan_result_watch_label_kinds(row: dict[str, Any]) -> set[str]:
+def scan_result_watch_label_kinds(action: str, watch: Any) -> set[str]:
     """Return effective watch label kinds displayed for a saved scan row."""
-    if row.get("action") != "WATCH":
+    if action != "WATCH":
         return set()
-    watch = as_any_list(row.get("watch"))
-    if watch is None:
+    watch_items = as_any_list(watch)
+    if watch_items is None:
         return set()
     kinds: set[str] = set()
-    for raw_item in watch:
+    for raw_item in watch_items:
         item = as_str_dict(raw_item)
         if item is None:
             continue

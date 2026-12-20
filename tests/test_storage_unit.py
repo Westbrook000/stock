@@ -170,7 +170,7 @@ def test_store_routes_scans_jobs_and_backtests_through_repository() -> None:
 def test_scan_results_filter_by_watch_labels_with_or_within_group_and_and_across_groups() -> None:
     repo = InMemoryStorageRepository()
     with use_repository(repo):
-        store.create_scan_run("scan-labels", {}, total=5)
+        store.create_scan_run("scan-labels", {}, total=6)
         rows = [
             {
                 "code": "000001",
@@ -221,6 +221,17 @@ def test_scan_results_filter_by_watch_labels_with_or_within_group_and_and_across
                     ],
                 }],
             },
+            {
+                "code": "000006",
+                "kind": "stock",
+                "action": "WATCH",
+                "patterns": [{"pattern_type": "support_spring", "timeframe": "1d"}],
+                "watch": [{
+                    "pattern_id": "p6",
+                    "pattern_type": "support_spring",
+                    "labels": [{}],
+                }],
+            },
         ]
         for ordinal, row in enumerate(rows):
             store.save_scan_result("scan-labels", ordinal, row)
@@ -236,8 +247,14 @@ def test_scan_results_filter_by_watch_labels_with_or_within_group_and_and_across
             "scan-labels",
             watch_label_kinds=["pullback_to_neckline", "pending_breakout_confirmation"],
         )
-        assert combined_total == 4
-        assert [row["code"] for row in combined] == ["000001", "000002", "000003", "000005"]
+        assert combined_total == 5
+        assert [row["code"] for row in combined] == [
+            "000001",
+            "000002",
+            "000003",
+            "000005",
+            "000006",
+        ]
 
         intersected, intersected_total = store.query_scan_results(
             "scan-labels",
@@ -251,7 +268,7 @@ def test_scan_results_filter_by_watch_labels_with_or_within_group_and_and_across
             "scan-labels",
             watch_label_kinds="pending_breakout_confirmation",
         )
-        assert response["total"] == 2
+        assert response["total"] == 3
 
 
 def test_api_reads_scans_and_backtests_from_repository() -> None:

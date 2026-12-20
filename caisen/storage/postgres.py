@@ -589,7 +589,21 @@ class PostgresStorageRepository:
                 watch_elem.c.value.op("->")("labels"),
                 literal([], type_=JSONB),
             )
-            no_labels = func.jsonb_array_length(labels_expr) == 0
+            label_elem = func.jsonb_array_elements(labels_expr).table_valued("value").alias("l")
+            has_valid_label_kind = (
+                select(text("1"))
+                .select_from(label_elem)
+                .where(
+                    and_(
+                        func.jsonb_typeof(
+                            label_elem.c.value.op("->")("label_kind")
+                        ) == "string",
+                        label_elem.c.value.op("->>")("label_kind") != "",
+                    )
+                )
+                .exists()
+            )
+            no_labels = ~has_valid_label_kind
             pattern_type = func.coalesce(
                 watch_elem.c.value.op("->>")("pattern_type"),
                 "",

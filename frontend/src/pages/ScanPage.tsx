@@ -32,12 +32,48 @@ function parseCsvParam(raw: string | null): string[] {
     .filter(Boolean);
 }
 
-const WATCH_LABEL_FILTER_OPTIONS = [
-  'pending_breakout_confirmation',
-  'pullback_to_neckline',
-  'pullback_to_breakout_bar_low',
-  'below_boundary_proximity',
-] as const;
+const WATCH_LABEL_FILTER_OPTIONS = Object.keys(WATCH_LABEL_NAMES);
+
+interface HistoryTagOption {
+  value: string;
+  label: string;
+}
+
+function HistoryTagGroup({
+  label,
+  options,
+  selected,
+  onToggle,
+}: {
+  label: string;
+  options: HistoryTagOption[];
+  selected: string[];
+  onToggle: (value: string) => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="w-16 shrink-0 font-medium text-slate-600">{label}</span>
+      {options.map((option) => {
+        const active = selected.includes(option.value);
+        return (
+          <button
+            key={option.value}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onToggle(option.value)}
+            className={`rounded-full border px-2.5 py-1 font-medium transition-colors ${
+              active
+                ? 'border-[#176b87] bg-[#176b87] text-white'
+                : 'border-slate-300 bg-white text-slate-700 hover:border-[#176b87]'
+            }`}
+          >
+            {option.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 export function ScanPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -79,7 +115,7 @@ export function ScanPage() {
     () => parseCsvParam(searchParams.get('pattern_types')).filter((p) => p !== 'triangle_top'),
     [searchParams],
   );
-  const historyLabelKinds = useMemo(
+  const historyWatchLabelKinds = useMemo(
     () => parseCsvParam(searchParams.get('watch_label_kinds')),
     [searchParams],
   );
@@ -138,7 +174,7 @@ export function ScanPage() {
       historyCategory,
       historyAction,
       historyPatterns.join(','),
-      historyLabelKinds.join(','),
+      historyWatchLabelKinds.join(','),
       historyTimeframes,
       historySort,
       historyOrder,
@@ -151,7 +187,7 @@ export function ScanPage() {
         category: historyCategory,
         action: historyAction,
         patternTypes: historyPatterns,
-        watchLabelKinds: historyLabelKinds,
+        watchLabelKinds: historyWatchLabelKinds,
         timeframes: historyTimeframes,
         sort: historySort,
         order: historyOrder,
@@ -678,50 +714,26 @@ export function ScanPage() {
             </form>
 
             <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="w-16 shrink-0 font-medium text-slate-600">关注标签</span>
-                {WATCH_LABEL_FILTER_OPTIONS.map((kind) => {
-                  const active = historyLabelKinds.includes(kind);
-                  return (
-                    <button
-                      key={kind}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() =>
-                        toggleHistoryTag('watch_label_kinds', historyLabelKinds, kind)
-                      }
-                      className={`rounded-full border px-2.5 py-1 font-medium transition-colors ${
-                        active
-                          ? 'border-[#176b87] bg-[#176b87] text-white'
-                          : 'border-slate-300 bg-white text-slate-700 hover:border-[#176b87]'
-                      }`}
-                    >
-                      {WATCH_LABEL_NAMES[kind]}
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="w-16 shrink-0 font-medium text-slate-600">形态</span>
-                {HISTORY_PATTERN_OPTIONS.map((type) => {
-                  const active = historyPatterns.includes(type);
-                  return (
-                    <button
-                      key={type}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => toggleHistoryTag('pattern_types', historyPatterns, type)}
-                      className={`rounded-full border px-2.5 py-1 font-medium transition-colors ${
-                        active
-                          ? 'border-[#176b87] bg-[#176b87] text-white'
-                          : 'border-slate-300 bg-white text-slate-700 hover:border-[#176b87]'
-                      }`}
-                    >
-                      {PATTERN_NAMES[type] || type}
-                    </button>
-                  );
-                })}
-              </div>
+              <HistoryTagGroup
+                label="关注标签"
+                options={WATCH_LABEL_FILTER_OPTIONS.map((kind) => ({
+                  value: kind,
+                  label: WATCH_LABEL_NAMES[kind] || kind,
+                }))}
+                selected={historyWatchLabelKinds}
+                onToggle={(value) =>
+                  toggleHistoryTag('watch_label_kinds', historyWatchLabelKinds, value)
+                }
+              />
+              <HistoryTagGroup
+                label="形态标签"
+                options={HISTORY_PATTERN_OPTIONS.map((type) => ({
+                  value: type,
+                  label: PATTERN_NAMES[type] || type,
+                }))}
+                selected={historyPatterns}
+                onToggle={(value) => toggleHistoryTag('pattern_types', historyPatterns, value)}
+              />
             </div>
 
             {historyResultsQuery.isLoading ? (

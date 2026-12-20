@@ -1122,7 +1122,58 @@ describe('main-bottom dynamic structure exit lines', () => {
     );
   });
 
-  it('draws triangle-bottom dynamic exit with 0.5x ATR through the terminal date', () => {
+  it('reconstructs pure-neckline dynamic exit and 0.85 floor from breakout evidence when metadata is absent', () => {
+    const bars = flatBars(14, 11.6);
+    const pattern = mainPattern(bars, 5);
+    pattern.neckline = { slope: 0, intercept: 12 };
+    pattern.evidence = [
+      ...(pattern.evidence ?? []),
+      {
+        code: 'neckline_breakout',
+        value: {
+          date: bars[5].date,
+          index: 5,
+          close: 11.6,
+          atr14_previous: 1,
+        },
+      },
+    ];
+    const geometry = patternGeometry({ _bars: bars }, pattern);
+    const dynamic = geometry.boundaries.find((item) => item.name === '动态结构退出价')!;
+    expect(dynamic).toBeTruthy();
+    expect(dynamic.points.map((point) => point.index)).toEqual([6, 7, 8, 9, 10, 11, 12, 13]);
+    for (const point of dynamic.points) {
+      expect(point.price).toBeCloseTo(9.86, 10);
+    }
+  });
+
+  it('rolls triangle-bottom ATR from attempt start when confirmation is delayed', () => {
+    const bars = flatBars(10, 10.5);
+    bars[4] = { ...bars[4], high: 12, low: 9, close: 10.5 };
+    bars[5] = { ...bars[5], high: 12, low: 10, close: 10.5 };
+    const pattern = mainPattern(bars, 5);
+    pattern.pattern_type = 'triangle_bottom';
+    pattern.evidence = [
+      ...(pattern.evidence ?? []),
+      {
+        code: 'neckline_breakout',
+        value: {
+          date: bars[5].date,
+          index: 5,
+          close: 10.5,
+          atr14_previous: 1,
+          attempt_started_index: 4,
+          attempt_started_date: bars[4].date,
+        },
+      },
+    ];
+    const geometry = patternGeometry({ _bars: bars }, pattern);
+    const dynamic = geometry.boundaries.find((item) => item.name === '动态结构退出价')!;
+    expect(dynamic.points[0].index).toBe(6);
+    expect(dynamic.points[0].price).toBeCloseTo(11.39795918367347, 10);
+  });
+
+  it('draws triangle-bottom 0.5x ATR invalidation trajectory as a chart-only dynamic exit through the terminal date', () => {
     const bars = flatBars(14, 10.5);
     const pattern = mainPattern(bars, 5);
     pattern.pattern_type = 'triangle_bottom';

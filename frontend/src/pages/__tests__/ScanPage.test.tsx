@@ -424,6 +424,8 @@ describe('ScanPage workbench slice', () => {
     const pendingLabel = screen.getByRole('button', { name: '站上颈线待确认' });
     const necklinePattern = screen.getByRole('button', { name: '纯颈线大底' });
     const flagPattern = screen.getByRole('button', { name: '下飘旗形上涨中继' });
+    expect(screen.getByText('关注标签')).toBeInTheDocument();
+    expect(screen.getByText('形态标签')).toBeInTheDocument();
     expect(necklineLabel).toHaveAttribute('aria-pressed', 'true');
     expect(pendingLabel).toHaveAttribute('aria-pressed', 'false');
     expect(necklinePattern).toHaveAttribute('aria-pressed', 'true');

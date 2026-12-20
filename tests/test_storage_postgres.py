@@ -260,6 +260,22 @@ def test_postgres_scan_runs_jsonb_queries_and_api_end_to_end(
             "watch": [{"pattern_id": "p-fallback", "pattern_type": "support_spring"}],
         },
     )
+    store.save_scan_result(
+        "pg-scan-1",
+        4,
+        {
+            "code": "000004",
+            "kind": "stock",
+            "name": "Invalid Label Fallback Row",
+            "action": "WATCH",
+            "patterns": [{"pattern_type": "support_spring", "timeframe": "1d"}],
+            "watch": [{
+                "pattern_id": "p-invalid-label",
+                "pattern_type": "support_spring",
+                "labels": [{}],
+            }],
+        },
+    )
     labeled, labeled_total = store.query_scan_results(
         "pg-scan-1",
         watch_label_kinds=["pullback_to_neckline"],
@@ -270,14 +286,14 @@ def test_postgres_scan_runs_jsonb_queries_and_api_end_to_end(
         "pg-scan-1",
         watch_label_kinds=["pending_breakout_confirmation", "below_boundary_proximity"],
     )
-    assert fallback_total == 1
-    assert [row["code"] for row in fallback_rows] == ["000003"]
+    assert fallback_total == 2
+    assert [row["code"] for row in fallback_rows] == ["000003", "000004"]
     label_resp = api.scan_results(
         "pg-scan-1",
         watch_label_kinds="pullback_to_neckline,pending_breakout_confirmation",
     )
-    assert label_resp["total"] == 2
-    assert {row["code"] for row in label_resp["items"]} == {"000002", "000003"}
+    assert label_resp["total"] == 3
+    assert {row["code"] for row in label_resp["items"]} == {"000002", "000003", "000004"}
 
     bt_resp = api.list_daily_backtests(page=1)
     assert bt_resp["items"][0]["job_id"] == "pg-bt-1"

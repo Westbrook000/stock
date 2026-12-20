@@ -145,7 +145,7 @@ The causal threshold calculated on the observed bar at which a confirmed pattern
 _Avoid_: pattern.invalidation field, structure bottom reference, stop loss
 
 **Dynamic Structure Exit**:
-The confirmed-pattern exit price recomputed bar by bar from the frozen boundary's projection minus its causal ATR buffer: the frozen upper-rail projection minus `max(2 ticks, 1 × previous ATR14)` for a confirmed **下飘旗形 (Bull Flag)**, and the frozen neckline projection minus `2.5 × previous ATR14` for a confirmed `pure_neckline_bottom`. `triangle_bottom` retains its baseline `0.5 × previous ATR14` invalidation and does not create a backtest structure exit.
+The confirmed-pattern exit price recomputed bar by bar from the frozen boundary's projection minus its causal ATR buffer: the frozen upper-rail projection minus `max(2 ticks, 1 × previous ATR14)` for a confirmed **下飘旗形 (Bull Flag)**, and the frozen neckline projection minus `2.5 × previous ATR14` for a confirmed `pure_neckline_bottom`. `triangle_bottom` retains its baseline `0.5 × previous ATR14` invalidation and does not create a backtest structure exit. On K-line charts, a confirmed or terminal `triangle_bottom` also plots that `0.5 × previous ATR14` invalidation trajectory as the chart-only dynamic exit line for visual comparison; it does not create a scan invalidation, trade-plan, or backtest structure exit.
 _Avoid_: frozen confirmation price, forming boundary, fixed stop loss
 
 **Structure Exit Floor**:

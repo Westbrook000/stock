@@ -17,6 +17,7 @@ from .repository import (
     is_legacy_scan_job,
     is_scan_failure,
     normalize_scan_result_row,
+    scan_result_watch_label_kinds,
     payload_to_dict,
     validate_lifecycle_event_batch,
 )
@@ -327,6 +328,7 @@ class InMemoryStorageRepository:
         kind: str | None = None,
         pattern_types: Sequence[str] | None = None,
         timeframes: Sequence[str] | None = None,
+        watch_label_kinds: Sequence[str] | None = None,
         sort_by: str = "rank",
         sort_order: str = "asc",
         limit: int = 50,
@@ -343,6 +345,7 @@ class InMemoryStorageRepository:
             raise ValueError("invalid scan result sort")
         patterns_filter = set(dict.fromkeys(pattern_types or []))
         periods_filter = set(dict.fromkeys(timeframes or []))
+        labels_filter = set(dict.fromkeys(watch_label_kinds or []))
         search_lower = search.lower() if search else None
 
         filtered: list[dict[str, Any]] = []
@@ -370,6 +373,13 @@ class InMemoryStorageRepository:
                     matched_pattern = True
                     break
                 if not matched_pattern:
+                    continue
+            if labels_filter:
+                labels = scan_result_watch_label_kinds({
+                    "action": row["action"],
+                    "watch": row["payload"].get("watch"),
+                })
+                if not (labels & labels_filter):
                     continue
             filtered.append(row)
 

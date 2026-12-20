@@ -893,6 +893,23 @@ export function patternGeometry(
     });
   }
 
+  if (pattern.pattern_type === 'pure_neckline_bottom' || pattern.pattern_type === 'triangle_bottom') {
+    const breakout = asRecord(values.neckline_breakout);
+    if (breakout) {
+      const projectionEnd = pattern.state === 'confirmed' ? bars.length - 1 : end;
+      const dynamicLine = buildMainBottomDynamicExit(
+        bars,
+        byDate,
+        pattern,
+        breakout,
+        projectionEnd,
+        offset,
+        asRecord(mainStructure.neckline),
+      );
+      if (dynamicLine) boundaries.push(dynamicLine);
+    }
+  }
+
   return {
     anchors,
     markers,
@@ -903,6 +920,105 @@ export function patternGeometry(
     end,
     first: Math.max(0, start - pad),
     last: Math.min(bars.length - 1, end + pad),
+  };
+}
+
+
+
+const MAIN_BOTTOM_DYNAMIC_EXIT_NAME = '动态结构退出价';
+
+function buildMainBottomDynamicExit(
+  bars: ChartBar[],
+  byDate: Map<string, number>,
+  pattern: PatternLike,
+  breakout: AnyRecord,
+  projectionEnd: number,
+  offset: number,
+  fallbackLine: AnyRecord | undefined,
+): BoundarySegment | null {
+  const confirmationIndex =
+    typeof breakout.date === 'string' ? byDate.get(breakout.date) : undefined;
+  if (confirmationIndex === undefined || !bars[confirmationIndex]) return null;
+  const isPureNeckline = pattern.pattern_type === 'pure_neckline_bottom';
+  const dynamic = asRecord(breakout.dynamic_structure_exit);
+  const line = (
+    isPureNeckline ? asRecord(dynamic?.neckline) : undefined
+  ) ?? pattern.neckline ?? fallbackLine;
+  if (!line || !Number.isFinite(Number(line.slope)) || !Number.isFinite(Number(line.intercept))) {
+    return null;
+  }
+
+  const confirmationBar = bars[confirmationIndex];
+  const confirmationClose = Number(
+    isPureNeckline
+      ? dynamic?.confirmation_close ?? breakout.close ?? confirmationBar.close
+      : breakout.close ?? confirmationBar.close,
+  );
+  const confirmationLow = Number(confirmationBar.low ?? confirmationBar.close);
+  const confirmationHigh = Number(confirmationBar.high ?? confirmationBar.close);
+  const previousBar = bars[confirmationIndex - 1];
+  const priorClose = previousBar ? Number(previousBar.close) : confirmationClose;
+  const confirmationTr = Math.max(
+    confirmationHigh - confirmationLow,
+    Math.abs(confirmationHigh - priorClose),
+    Math.abs(confirmationLow - priorClose),
+  );
+
+  let atr: number;
+  let atrMultiple: number;
+  let floor = Number.NEGATIVE_INFINITY;
+  let confirmationLocalIndex: number;
+  if (isPureNeckline) {
+    if (!dynamic) return null;
+    atr = Number(dynamic.confirmation_atr14 ?? breakout.atr14_previous);
+    atrMultiple = Number(dynamic.atr_multiple ?? 2.5);
+    const floorValue = Number(dynamic.structure_exit_floor);
+    if (Number.isFinite(floorValue)) floor = floorValue;
+    confirmationLocalIndex = Number(dynamic.confirmation_index ?? breakout.index);
+  } else {
+    const previousAtr = Number(breakout.atr14_previous);
+    if (!Number.isFinite(previousAtr) || previousAtr <= 0) return null;
+    atr = previousAtr + (confirmationTr - previousAtr) / 14;
+    atrMultiple = 0.5;
+    confirmationLocalIndex = Number(breakout.index);
+  }
+  if (!Number.isFinite(confirmationLocalIndex)) {
+    confirmationLocalIndex = confirmationIndex - offset;
+  }
+  if (!Number.isFinite(atr) || !Number.isFinite(confirmationClose)) return null;
+
+  const firstIndex = confirmationIndex + 1;
+  if (firstIndex > projectionEnd) return null;
+  const points: ChartPoint[] = [];
+  let previousClose = confirmationClose;
+  for (let index = firstIndex; index <= projectionEnd; index++) {
+    const localIndex = confirmationLocalIndex + (index - confirmationIndex);
+    const dynamicPrice =
+      Number(line.slope) * localIndex + Number(line.intercept) - atrMultiple * atr;
+    points.push({
+      index,
+      price: Number.isFinite(floor) ? Math.max(dynamicPrice, floor) : dynamicPrice,
+    });
+    const bar = bars[index];
+    if (!bar) break;
+    const high = Number(bar.high ?? bar.close);
+    const low = Number(bar.low ?? bar.close);
+    const close = Number(bar.close);
+    const trueRange = Math.max(
+      high - low,
+      Math.abs(high - previousClose),
+      Math.abs(low - previousClose),
+    );
+    atr += (trueRange - atr) / 14;
+    previousClose = close;
+  }
+  if (!points.length) return null;
+  return {
+    name: MAIN_BOTTOM_DYNAMIC_EXIT_NAME,
+    color: '#b45309',
+    width: 2,
+    type: 'dashed',
+    points,
   };
 }
 

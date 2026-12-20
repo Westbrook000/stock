@@ -11,12 +11,13 @@ from sqlalchemy import (
     and_,
     create_engine,
     func,
+    literal,
     or_,
     select,
     text,
     update,
 )
-from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.postgresql import JSONB, insert as pg_insert
 from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session
 
@@ -529,6 +530,7 @@ class PostgresStorageRepository:
         kind: str | None = None,
         pattern_types: Sequence[str] | None = None,
         timeframes: Sequence[str] | None = None,
+        watch_label_kinds: Sequence[str] | None = None,
         sort_by: str = "rank",
         sort_order: str = "asc",
         limit: int = 50,
@@ -574,6 +576,44 @@ class PostgresStorageRepository:
             if periods:
                 sub_clauses.append(elem.c.value.op("->>")("timeframe").in_(periods))
             conditions.append(select(text("1")).select_from(elem).where(and_(*sub_clauses)).exists())
+
+        labels = list(dict.fromkeys(watch_label_kinds or []))
+        if labels:
+            watch_elem = func.jsonb_array_elements(
+                func.coalesce(
+                    ScanResultRow.payload_json.op("->")("watch"),
+                    literal([], type_=JSONB),
+                )
+            ).table_valued("value").alias("w")
+            labels_expr = func.coalesce(
+                watch_elem.c.value.op("->")("labels"),
+                literal([], type_=JSONB),
+            )
+            no_labels = func.jsonb_array_length(labels_expr) == 0
+            pattern_type = func.coalesce(
+                watch_elem.c.value.op("->>")("pattern_type"),
+                "",
+            )
+            label_clauses: list[Any] = []
+            for kind in labels:
+                explicit = labels_expr.op("@>")(literal([{"label_kind": kind}], type_=JSONB))
+                fallback: Any = None
+                if kind == "pending_breakout_confirmation":
+                    fallback = and_(no_labels, pattern_type == "support_spring")
+                elif kind == "below_boundary_proximity":
+                    fallback = and_(no_labels, pattern_type != "support_spring")
+                label_clauses.append(
+                    or_(explicit, fallback) if fallback is not None else explicit
+                )
+            conditions.append(
+                and_(
+                    ScanResultRow.action == "WATCH",
+                    select(text("1"))
+                    .select_from(watch_elem)
+                    .where(or_(*label_clauses))
+                    .exists(),
+                )
+            )
 
         where_expr = and_(*conditions)
         order_col = order_columns[sort_by]

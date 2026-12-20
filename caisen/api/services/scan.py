@@ -630,6 +630,7 @@ def scan_results_service(
     action: Optional[str] = None,
     pattern_types: Optional[str] = None,
     timeframes: Optional[str] = None,
+    watch_label_kinds: Optional[str] = None,
     page: int = 1,
     sort: str = "rank",
     order: str = "asc",
@@ -644,6 +645,7 @@ def scan_results_service(
     periods = [value for value in (timeframes or "").split(",") if value]
     if any(value not in ("1d", "1w") for value in periods):
         raise HTTPException(400, "timeframes may contain only 1d and 1w")
+    labels = [value for value in (watch_label_kinds or "").split(",") if value]
     try:
         items, total = query_scan_results(
             scan_id,
@@ -653,6 +655,7 @@ def scan_results_service(
             action=action,
             pattern_types=patterns,
             timeframes=periods,
+            watch_label_kinds=labels,
             sort_by=sort,
             sort_order=order,
             limit=50,

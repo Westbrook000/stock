@@ -12,6 +12,7 @@ import {
 } from '../api/caisenApi';
 import { ScanResultRowCard } from '../components/ScanResultRowCard';
 import { JOB_TERMINAL_STATUSES } from '../lib/jobs';
+import { WATCH_LABEL_NAMES } from '../lib/patternEvidence';
 import {
   ACTION_LABELS,
   HISTORY_PATTERN_OPTIONS,
@@ -30,6 +31,13 @@ function parseCsvParam(raw: string | null): string[] {
     .map((s) => s.trim())
     .filter(Boolean);
 }
+
+const WATCH_LABEL_FILTER_OPTIONS = [
+  'pending_breakout_confirmation',
+  'pullback_to_neckline',
+  'pullback_to_breakout_bar_low',
+  'below_boundary_proximity',
+] as const;
 
 export function ScanPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -71,6 +79,10 @@ export function ScanPage() {
     () => parseCsvParam(searchParams.get('pattern_types')).filter((p) => p !== 'triangle_top'),
     [searchParams],
   );
+  const historyLabelKinds = useMemo(
+    () => parseCsvParam(searchParams.get('watch_label_kinds')),
+    [searchParams],
+  );
 
   // Local draft inputs for the history filter form
   const [draftQ, setDraftQ] = useState(historyQ);
@@ -80,7 +92,6 @@ export function ScanPage() {
   const [draftCategory, setDraftCategory] = useState(historyCategory);
   const [draftSort, setDraftSort] = useState(historySort);
   const [draftOrder, setDraftOrder] = useState(historyOrder);
-  const [draftPatterns, setDraftPatterns] = useState<string[]>(historyPatterns);
 
   useEffect(() => {
     setDraftQ(historyQ);
@@ -90,7 +101,6 @@ export function ScanPage() {
     setDraftCategory(historyCategory);
     setDraftSort(historySort);
     setDraftOrder(historyOrder);
-    setDraftPatterns(historyPatterns);
   }, [
     historyQ,
     historyKind,
@@ -99,7 +109,6 @@ export function ScanPage() {
     historyCategory,
     historySort,
     historyOrder,
-    historyPatterns,
   ]);
 
   const scansListQuery = useQuery({
@@ -129,6 +138,7 @@ export function ScanPage() {
       historyCategory,
       historyAction,
       historyPatterns.join(','),
+      historyLabelKinds.join(','),
       historyTimeframes,
       historySort,
       historyOrder,
@@ -141,6 +151,7 @@ export function ScanPage() {
         category: historyCategory,
         action: historyAction,
         patternTypes: historyPatterns,
+        watchLabelKinds: historyLabelKinds,
         timeframes: historyTimeframes,
         sort: historySort,
         order: historyOrder,
@@ -330,6 +341,17 @@ export function ScanPage() {
 
   const toggleItem = (list: string[], value: string, setter: (next: string[]) => void) => {
     setter(list.includes(value) ? list.filter((x) => x !== value) : [...list, value]);
+  };
+
+  const toggleHistoryTag = (
+    key: 'pattern_types' | 'watch_label_kinds',
+    selected: string[],
+    value: string,
+  ) => {
+    const next = selected.includes(value)
+      ? selected.filter((item) => item !== value)
+      : [...selected, value];
+    updateHistoryParams({ [key]: next.length ? next.join(',') : null });
   };
 
   const inv = (activeRun?.inventory ?? {}) as {
@@ -530,7 +552,6 @@ export function ScanPage() {
                   category: draftCategory.trim() || null,
                   sort: draftSort !== 'rank' ? draftSort : null,
                   order: draftOrder !== 'asc' ? draftOrder : null,
-                  pattern_types: draftPatterns.length ? draftPatterns.join(',') : null,
                 });
               }}
               className="space-y-3"
@@ -603,6 +624,7 @@ export function ScanPage() {
                       sort: null,
                       order: null,
                       pattern_types: null,
+                      watch_label_kinds: null,
                     });
                   }}
                   className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
@@ -612,23 +634,9 @@ export function ScanPage() {
               </div>
 
               <details className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs">
-                <summary className="cursor-pointer font-medium text-slate-700">
-                  形态与排序{draftPatterns.length ? ` · 已选 ${draftPatterns.length}` : ''}
-                </summary>
+                <summary className="cursor-pointer font-medium text-slate-700">排序与资产类别</summary>
                 <div className="mt-3 space-y-3">
                   <div className="flex flex-wrap gap-3">
-                    {HISTORY_PATTERN_OPTIONS.map((type) => (
-                      <label key={type} className="inline-flex items-center gap-1.5 text-slate-700">
-                        <input
-                          type="checkbox"
-                          checked={draftPatterns.includes(type)}
-                          onChange={() => toggleItem(draftPatterns, type, setDraftPatterns)}
-                        />
-                        {PATTERN_NAMES[type] || type}
-                      </label>
-                    ))}
-                  </div>
-                  <div className="flex flex-wrap gap-3 pt-1">
                     <label className="flex items-center gap-1.5 text-slate-600">
                       资产类别
                       <input
@@ -668,6 +676,53 @@ export function ScanPage() {
                 </div>
               </details>
             </form>
+
+            <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="w-16 shrink-0 font-medium text-slate-600">关注标签</span>
+                {WATCH_LABEL_FILTER_OPTIONS.map((kind) => {
+                  const active = historyLabelKinds.includes(kind);
+                  return (
+                    <button
+                      key={kind}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() =>
+                        toggleHistoryTag('watch_label_kinds', historyLabelKinds, kind)
+                      }
+                      className={`rounded-full border px-2.5 py-1 font-medium transition-colors ${
+                        active
+                          ? 'border-[#176b87] bg-[#176b87] text-white'
+                          : 'border-slate-300 bg-white text-slate-700 hover:border-[#176b87]'
+                      }`}
+                    >
+                      {WATCH_LABEL_NAMES[kind]}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="w-16 shrink-0 font-medium text-slate-600">形态</span>
+                {HISTORY_PATTERN_OPTIONS.map((type) => {
+                  const active = historyPatterns.includes(type);
+                  return (
+                    <button
+                      key={type}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => toggleHistoryTag('pattern_types', historyPatterns, type)}
+                      className={`rounded-full border px-2.5 py-1 font-medium transition-colors ${
+                        active
+                          ? 'border-[#176b87] bg-[#176b87] text-white'
+                          : 'border-slate-300 bg-white text-slate-700 hover:border-[#176b87]'
+                      }`}
+                    >
+                      {PATTERN_NAMES[type] || type}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
             {historyResultsQuery.isLoading ? (
               <p className="py-6 text-center text-sm text-slate-500">正在读取保存的扫描结果…</p>

@@ -167,6 +167,93 @@ def test_store_routes_scans_jobs_and_backtests_through_repository() -> None:
         assert store.get_backtest("bt-1") == {"summary": {"trades": 12}}
 
 
+def test_scan_results_filter_by_watch_labels_with_or_within_group_and_and_across_groups() -> None:
+    repo = InMemoryStorageRepository()
+    with use_repository(repo):
+        store.create_scan_run("scan-labels", {}, total=5)
+        rows = [
+            {
+                "code": "000001",
+                "kind": "stock",
+                "action": "WATCH",
+                "patterns": [{"pattern_type": "pure_neckline_bottom", "timeframe": "1d"}],
+                "watch": [{
+                    "pattern_id": "p1",
+                    "pattern_type": "pure_neckline_bottom",
+                    "labels": [{"label_kind": "pullback_to_neckline"}],
+                }],
+            },
+            {
+                "code": "000002",
+                "kind": "stock",
+                "action": "WATCH",
+                "patterns": [{"pattern_type": "pure_neckline_bottom", "timeframe": "1d"}],
+                "watch": [{
+                    "pattern_id": "p2",
+                    "pattern_type": "pure_neckline_bottom",
+                    "labels": [{"label_kind": "pending_breakout_confirmation"}],
+                }],
+            },
+            {
+                "code": "000003",
+                "kind": "stock",
+                "action": "WATCH",
+                "patterns": [{"pattern_type": "support_spring", "timeframe": "1d"}],
+                "watch": [{"pattern_id": "p3", "pattern_type": "support_spring"}],
+            },
+            {
+                "code": "000004",
+                "kind": "stock",
+                "action": "CONSIDER_BUY",
+                "patterns": [{"pattern_type": "pure_neckline_bottom", "timeframe": "1d"}],
+            },
+            {
+                "code": "000005",
+                "kind": "stock",
+                "action": "WATCH",
+                "patterns": [{"pattern_type": "pure_neckline_bottom", "timeframe": "1w"}],
+                "watch": [{
+                    "pattern_id": "p5",
+                    "pattern_type": "pure_neckline_bottom",
+                    "labels": [
+                        {"label_kind": "pullback_to_neckline"},
+                        {"label_kind": "below_boundary_proximity"},
+                    ],
+                }],
+            },
+        ]
+        for ordinal, row in enumerate(rows):
+            store.save_scan_result("scan-labels", ordinal, row)
+
+        by_label, total = store.query_scan_results(
+            "scan-labels",
+            watch_label_kinds=["pullback_to_neckline"],
+        )
+        assert total == 2
+        assert [row["code"] for row in by_label] == ["000001", "000005"]
+
+        combined, combined_total = store.query_scan_results(
+            "scan-labels",
+            watch_label_kinds=["pullback_to_neckline", "pending_breakout_confirmation"],
+        )
+        assert combined_total == 4
+        assert [row["code"] for row in combined] == ["000001", "000002", "000003", "000005"]
+
+        intersected, intersected_total = store.query_scan_results(
+            "scan-labels",
+            watch_label_kinds=["pending_breakout_confirmation"],
+            pattern_types=["pure_neckline_bottom"],
+        )
+        assert intersected_total == 1
+        assert [row["code"] for row in intersected] == ["000002"]
+
+        response = api.scan_results(
+            "scan-labels",
+            watch_label_kinds="pending_breakout_confirmation",
+        )
+        assert response["total"] == 2
+
+
 def test_api_reads_scans_and_backtests_from_repository() -> None:
     repo = InMemoryStorageRepository()
     with use_repository(repo):

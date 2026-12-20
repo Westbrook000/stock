@@ -1520,6 +1520,7 @@ export interface operations {
                 action?: string | null;
                 pattern_types?: string | null;
                 timeframes?: string | null;
+                watch_label_kinds?: string | null;
                 page?: number;
                 sort?: string;
                 order?: string;

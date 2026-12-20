@@ -5,6 +5,7 @@ export interface ScanResultsQueryParams {
   page?: number;
   action?: string;
   patternTypes?: string[];
+  watchLabelKinds?: string[];
   q?: string;
   kind?: string;
   category?: string;
@@ -53,6 +54,7 @@ export function buildScanResultsQuery(params: ScanResultsQueryParams = {}): stri
     page = 1,
     action = '',
     patternTypes = [],
+    watchLabelKinds = [],
     q = '',
     kind = '',
     category = '',
@@ -70,6 +72,7 @@ export function buildScanResultsQuery(params: ScanResultsQueryParams = {}): stri
   if (category.trim()) query.set('category', category.trim());
   if (action) query.set('action', action);
   if (patternTypes.length) query.set('pattern_types', patternTypes.join(','));
+  if (watchLabelKinds.length) query.set('watch_label_kinds', watchLabelKinds.join(','));
   if (timeframes) query.set('timeframes', timeframes);
   return query.toString();
 }

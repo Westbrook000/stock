@@ -357,6 +357,22 @@
             }
           },
           {
+            "name": "watch_label_kinds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Watch Label Kinds"
+            }
+          },
+          {
             "name": "page",
             "in": "query",
             "required": false,

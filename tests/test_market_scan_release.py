@@ -203,6 +203,108 @@ def test_interrupted_stop_preserves_or_restores_previous_service(tmp_path, monke
     assert json.loads(state.read_text())["pid"] == (101 if still_listening else 103)
 
 
+def test_failed_recovery_preserves_previous_active_service_record(tmp_path):
+    old = {"commit": "c" * 40, "pid": 101}
+    candidate = {"commit": SHA}
+    active_path = tmp_path / "active.json"
+    active_path.write_text(json.dumps(old))
+    receipt = {}
+    operations = []
+
+    class Controller:
+        def stop(self, service):
+            operations.append(("stop", service["commit"]))
+
+        def start(self, service, *, recovery=False):
+            operations.append(("start", service["commit"], recovery))
+            if recovery:
+                raise release.ReleaseError("service checkout is no longer the approved commit")
+            return {**service, "pid": 102}
+
+        def health(self, service):
+            return {"pid": service["pid"]}
+
+        def frontend(self, service):
+            return {"index_status": 200, "asset": "/assets/app.js"}
+
+        def small_scan(self, service):
+            raise release.ReleaseError("small scan failed")
+
+    with pytest.raises(release.ReleaseError, match="small scan failed"):
+        release.switch_service(Controller(), old, old, candidate, active_path, receipt)
+    assert active_path.is_file()
+    assert json.loads(active_path.read_text()) == old
+    assert receipt["recovery"]["status"] == "failed"
+
+
+def test_switch_service_uses_restore_fallback_from_dirty_previous_checkout(tmp_path):
+    old = {"commit": "c" * 40, "pid": 101, "checkout": "/stale/checkout"}
+    candidate = {"commit": SHA}
+    operations = []
+    active_path = tmp_path / "active.json"
+
+    class Controller:
+        def stop(self, service):
+            operations.append(("stop", service["commit"]))
+
+        def start(self, service, *, recovery=False):
+            operations.append(("start", service["commit"], recovery))
+            if recovery:
+                raise release.ReleaseError("service checkout is no longer the approved commit")
+            return {**service, "pid": 102}
+
+        def restore(self, service):
+            operations.append(("restore", service["commit"]))
+            return {**service, "pid": 104, "checkout": "/clean/recovery-checkout"}
+
+        def health(self, service):
+            return {"pid": service["pid"]}
+
+        def frontend(self, service):
+            return {"index_status": 200, "asset": "/assets/app.js"}
+
+        def small_scan(self, service):
+            raise release.ReleaseError("small scan failed")
+
+    receipt = {}
+    with pytest.raises(release.ReleaseError, match="small scan failed"):
+        release.switch_service(Controller(), old, old, candidate, active_path, receipt)
+    assert ("restore", old["commit"]) in operations
+    assert json.loads(active_path.read_text())["pid"] == 104
+    assert receipt["recovery"]["status"] == "restored"
+
+
+def test_local_service_restore_recreates_clean_checkout_after_identity_failure(tmp_path, monkeypatch):
+    service = {
+        "commit": SHA, "checkout": "/dirty/checkout", "python": "python",
+        "snapshot_root": "/snapshot", "database": "/db",
+    }
+    controller = release.LocalService(
+        tmp_path / "artifacts", 5, {}, repo=tmp_path / "repo", release_root=tmp_path / "releases"
+    )
+    prepared = []
+
+    def fake_prepare_checkout(repo, checkout, commit):
+        prepared.append((repo, checkout, commit))
+        checkout.mkdir(parents=True)
+        return checkout
+
+    def fake_start(candidate, *, recovery=False):
+        if candidate["checkout"] == service["checkout"]:
+            raise release.ReleaseError("service checkout is no longer the approved commit")
+        return {**candidate, "pid": 105, "started": "now"}
+
+    monkeypatch.setattr(release, "prepare_checkout", fake_prepare_checkout)
+    monkeypatch.setattr(controller, "start", fake_start)
+    restored = controller.restore(service)
+    assert restored["pid"] == 105
+    assert restored["checkout"] != service["checkout"]
+    assert len(prepared) == 1
+    assert prepared[0][0] == tmp_path / "repo"
+    assert prepared[0][2] == SHA
+    assert release.RECOVERY_CHECKOUT_NAME in str(prepared[0][1])
+
+
 def test_unstarted_candidate_records_no_recoverable_service(tmp_path):
     candidate = {"commit": SHA}
     def fail(service, *, recovery=False):
@@ -212,6 +314,35 @@ def test_unstarted_candidate_records_no_recoverable_service(tmp_path):
         release.switch_service(SimpleNamespace(start=fail), None, None, candidate,
                                tmp_path / "active.json", receipt)
     assert receipt["recovery"]["status"] == "no_previous_version"
+
+
+def test_release_worktree_from_linked_worktree_shares_primary_repo_data(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def git(*args, cwd=repo):
+        return subprocess.check_output(["git", *args], cwd=cwd, text=True).strip()
+
+    git("init", "-q")
+    (repo / ".gitignore").write_text("data/\n/state/\n/research/\n")
+    (repo / "source.py").write_text("print('approved')\n")
+    (repo / "research" / "universes").mkdir(parents=True)
+    git("add", ".")
+    git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+        "commit", "-qm", "initial")
+    commit = git("rev-parse", "HEAD")
+    (repo / "data" / "stocks").mkdir(parents=True)
+    (repo / "data" / "stocks" / "000001.csv").write_text("close\n10\n")
+    linked = repo / ".worktrees" / "feature"
+    linked.parent.mkdir()
+    git("worktree", "add", "-q", "-b", "feature", str(linked), commit)
+    assert not (linked / "data").exists()
+    reports = repo / "state" / "releases"
+    checkout = release.prepare_worktree(linked, reports, commit)
+    assert release.git_identity(checkout) == (commit, False)
+    assert (checkout / "data" / "stocks").resolve() == (repo / "data" / "stocks").resolve()
+    assert (checkout / "state" / "daily_backtests").resolve() == (repo / "state" / "daily_backtests").resolve()
+    assert (checkout / "research" / "universes").resolve() == (repo / "research" / "universes").resolve()
 
 
 def test_release_worktree_shares_runtime_data_without_touching_dev_edits(tmp_path):

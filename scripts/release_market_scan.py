@@ -20,7 +20,28 @@ from urllib.request import Request, urlopen
 from uuid import uuid4
 
 
-REPO = Path(os.environ.get("CAISEN_RELEASE_REPO") or Path(__file__).resolve().parents[1]).resolve()
+RECOVERY_CHECKOUT_NAME = "recovery-checkouts"
+
+
+def canonical_repo_root(path):
+    """Resolve a linked git worktree to the primary repository root."""
+    repo = Path(path).resolve()
+    result = subprocess.run(
+        ["git", "rev-parse", "--git-common-dir"],
+        cwd=repo, capture_output=True, text=True, check=False,
+    )
+    if result.returncode != 0:
+        return repo
+    common = Path(result.stdout.strip())
+    if not common.is_absolute():
+        common = repo / common
+    common = common.resolve()
+    return common.parent if common.name == ".git" else repo
+
+
+REPO = canonical_repo_root(
+    os.environ.get("CAISEN_RELEASE_REPO") or Path(__file__).resolve().parents[1]
+)
 ORIGIN = "http://127.0.0.1:8301"
 ACCOUNT_COUNT = 1000
 MAX_SECONDS = 900
@@ -270,6 +291,25 @@ def git_identity(worktree):
         ["git", "status", "--porcelain=v1", "--untracked-files=all"], cwd=worktree))
 
 
+def checkout_identity_error(checkout, commit):
+    """Return a diagnostic when a checkout is missing, dirty, or at another commit."""
+    try:
+        actual, dirty = git_identity(checkout)
+    except (OSError, subprocess.SubprocessError) as error:
+        return f"service checkout cannot be verified at {checkout}: {error}"
+    if actual == commit and not dirty:
+        return None
+    try:
+        status = command(["git", "status", "--porcelain=v1", "--untracked-files=all"], cwd=checkout)
+    except (OSError, subprocess.SubprocessError):
+        status = ""
+    detail = f"; dirty files: {status[:500]}" if status else ""
+    return (
+        f"service checkout is no longer the approved commit: expected {commit}, "
+        f"actual {actual}, dirty={dirty}, path={checkout}{detail}"
+    )
+
+
 def shared_directory(checkout, name, shared_children):
     local = checkout / name
     require(not local.is_symlink(), f"release checkout {name} must be an ignored directory")
@@ -309,7 +349,12 @@ def build_frontend(checkout):
 
 
 def prepare_worktree(repo, release_root, commit):
-    checkout = release_root / "checkouts" / commit
+    return prepare_checkout(repo, Path(release_root) / "checkouts" / commit, commit)
+
+
+def prepare_checkout(repo, checkout, commit):
+    repo = canonical_repo_root(repo)
+    checkout = Path(checkout)
     checkout.parent.mkdir(parents=True, exist_ok=True)
     if not checkout.exists():
         command(["git", "worktree", "add", "--detach", str(checkout), commit], cwd=repo)
@@ -384,10 +429,12 @@ def request_text(endpoint):
 
 
 class LocalService:
-    def __init__(self, artifacts, timeout, receipt):
+    def __init__(self, artifacts, timeout, receipt, *, repo=None, release_root=None):
         self.artifacts = artifacts
         self.timeout = timeout
         self.receipt = receipt
+        self.repo = Path(repo) if repo is not None else None
+        self.release_root = Path(release_root) if release_root is not None else None
         self.children = {}
 
     def validate_owner(self, service):
@@ -402,7 +449,8 @@ class LocalService:
     def start(self, service, *, recovery=False):
         require(listener_pid() is None, "port 8301 is already occupied")
         checkout = Path(service["checkout"])
-        require(git_identity(checkout) == (service["commit"], False), "service checkout is no longer the approved commit")
+        identity_error = checkout_identity_error(checkout, service["commit"])
+        require(identity_error is None, identity_error or "")
         log = self.artifacts / ("rollback.service.log" if recovery else "candidate.service.log")
         child = None
         try:
@@ -419,6 +467,23 @@ class LocalService:
                 child.terminate()
                 child.wait(timeout=10)
             raise
+
+    def restore(self, service):
+        """Restore a previous service, rebuilding a clean checkout when it is unavailable."""
+        checkout = Path(service["checkout"])
+        if (
+            self.repo is not None
+            and self.release_root is not None
+            and checkout_identity_error(checkout, service["commit"]) is not None
+        ):
+            recovery_path = (
+                self.release_root / RECOVERY_CHECKOUT_NAME
+                / f"{service['commit']}-{uuid4().hex[:8]}"
+            )
+            checkout = prepare_checkout(self.repo, recovery_path, service["commit"])
+            service = {**service, "checkout": str(checkout)}
+            self.receipt["recovery_checkout"] = str(checkout)
+        return self.start(service, recovery=True)
 
     def stop(self, service):
         pid = service["pid"]
@@ -538,7 +603,11 @@ def switch_service(controller, running, previous, candidate, active_path, receip
                 if previous is None:
                     receipt["recovery"] = {"status": "no_previous_version"}
                 else:
-                    restored = controller.start(previous, recovery=True)
+                    restore = getattr(controller, "restore", None)
+                    if callable(restore):
+                        restored = restore(previous)
+                    else:
+                        restored = controller.start(previous, recovery=True)
                     health = controller.health(restored)
                     write_json(active_path, restored)
                     receipt["recovery"] = {"status": "restored", "service": restored, "health": health}
@@ -549,7 +618,7 @@ def switch_service(controller, running, previous, candidate, active_path, receip
                     controller.stop(restored)
                 except (OSError, ValueError, subprocess.SubprocessError, ReleaseError) as cleanup_error:
                     receipt["recovery"]["cleanup_error"] = str(cleanup_error)
-        if not keep_active_record and receipt["recovery"]["status"] in {"failed", "no_previous_version"}:
+        if previous is None and not keep_active_record and receipt["recovery"]["status"] in {"failed", "no_previous_version"}:
             try:
                 active_path.unlink(missing_ok=True)
             except OSError as cleanup_error:
@@ -603,7 +672,9 @@ def perform_release(args, release_root, artifact_dir, receipt):
     verify_ref_unchanged(args.ref, ref)
     active_path = release_root / "active-service.json"
     previous = read_json(active_path) if active_path.is_file() else None
-    controller = LocalService(artifact_dir, args.timeout, receipt)
+    controller = LocalService(
+        artifact_dir, args.timeout, receipt, repo=REPO, release_root=release_root
+    )
     listening = listener_pid()
     running = None
     if listening is not None:

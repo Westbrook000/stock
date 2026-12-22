@@ -28,7 +28,7 @@
 3. **C99 原生加速与纯 Python 数值等价性**：[`tests/test_accel_parity.py`](../tests/test_accel_parity.py) 通过 `CAISEN_DISABLE_ACCEL=1` 对比纯 Python 与 C99 内核信号输出。
 4. **回测账目与增量因果守卫**：[`tests/test_backtest_economic_ledger_audit.py`](../tests/test_backtest_economic_ledger_audit.py)、[`tests/test_daily_incremental_performance.py`](../tests/test_daily_incremental_performance.py) 与 [`tests/test_daily_incremental_guards.py`](../tests/test_daily_incremental_guards.py)。
 5. **`AGENTS.md` 瘦身与发布验收可执行化（PR #1）**：
-   - [`AGENTS.md`](../AGENTS.md) 已精简为 17 行，删去长段手工告警，明确“能由 lint、测试、类型检查、CI 判定的要求写进可执行检查”，入口收敛至 [`scripts/check_tests.sh`](../scripts/check_tests.sh) 与 [`docs/agents/market-release.md`](agents/market-release.md)。
+   - [`AGENTS.md`](../AGENTS.md) 已精简为 17 行，删去长段手工告警，明确“能由 lint、测试、类型检查、CI 判定的要求写进可执行检查”，入口收敛至 [`scripts/check_tests.sh`](../scripts/check_tests.sh) 与 [`scripts/release_market_scan.py`](../scripts/release_market_scan.py)。
    - [`caisen/runtime_identity.py`](../caisen/runtime_identity.py) + [`scripts/release_market_scan.py`](../scripts/release_market_scan.py) + [`tests/test_release_health.py`](../tests/test_release_health.py) 已实现 `/api/v1/health` 源码指纹校验、900 秒千标硬门禁与 `127.0.0.1:8301` 自动重启/恢复验证。
 
 ### 1.3 当前仍存在的自然语言/代码漂移实证

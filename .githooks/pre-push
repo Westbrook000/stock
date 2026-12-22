@@ -2,17 +2,22 @@
 set -eu
 
 repo_root="$(git rev-parse --show-toplevel)"
+common_dir="$(git -C "$repo_root" rev-parse --git-common-dir)"
+case "$common_dir" in
+    /*) primary_root="$(dirname "$common_dir")" ;;
+    *) primary_root="$(cd "$repo_root/$common_dir/.." && pwd -P)" ;;
+esac
 target_commit="$(git -C "$repo_root" rev-parse HEAD)"
 tmp_parent="$(mktemp -d "${TMPDIR:-/tmp}/caisen-prepush.XXXXXX")"
 worktree="$tmp_parent/tree"
 cleanup() {
-    git -C "$repo_root" worktree remove --force "$worktree" >/dev/null 2>&1 || true
+    git -C "$primary_root" worktree remove --force "$worktree" >/dev/null 2>&1 || true
     rm -rf "$tmp_parent"
-    git -C "$repo_root" worktree prune >/dev/null 2>&1 || true
+    git -C "$primary_root" worktree prune >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
-git -C "$repo_root" worktree add --detach "$worktree" "$target_commit" >/dev/null
-CAISEN_SOURCE_REPO="$repo_root" sh "$worktree/scripts/bootstrap_worktree.sh" "$worktree"
+git -C "$primary_root" worktree add --detach "$worktree" "$target_commit" >/dev/null
+CAISEN_SOURCE_REPO="$primary_root" sh "$worktree/scripts/bootstrap_worktree.sh" "$worktree"
 cd "$worktree"
 
 if [ -z "${PYTHON_BIN:-}" ]; then
@@ -37,7 +42,7 @@ resolve_tool() {
 }
 
 release_already_published() {
-    "$PYTHON_BIN" - "$worktree" "$repo_root/state/market-releases" "$target_commit" <<'PY'
+    "$PYTHON_BIN" - "$worktree" "$primary_root/state/market-releases" "$target_commit" <<'PY'
 from pathlib import Path
 import sys
 
@@ -82,7 +87,7 @@ if release_already_published; then
     exit 0
 fi
 
-SNAPSHOT_ROOT="${CAISEN_RESEARCH_SNAPSHOT:-$(dirname "$repo_root")/caisen-backtest-snapshots/caisen-full1000-20261207-v1}"
+SNAPSHOT_ROOT="${CAISEN_RESEARCH_SNAPSHOT:-$(dirname "$primary_root")/caisen-backtest-snapshots/caisen-full1000-20261207-v1}"
 if [ ! -d "$SNAPSHOT_ROOT" ]; then
     echo "ERROR: frozen snapshot not found at $SNAPSHOT_ROOT (set CAISEN_RESEARCH_SNAPSHOT or CAISEN_SKIP_RELEASE_GATE=1)." >&2
     exit 1
@@ -92,15 +97,15 @@ echo "[pre-push] 4/4 market release check (scripts/release_market_scan.py)..."
 if [ -n "${CAISEN_RELEASE_MANIFEST:-}" ]; then
     case "$CAISEN_RELEASE_MANIFEST" in
         /*) manifest_arg="$CAISEN_RELEASE_MANIFEST" ;;
-        *) manifest_arg="$repo_root/$CAISEN_RELEASE_MANIFEST" ;;
+        *) manifest_arg="$primary_root/$CAISEN_RELEASE_MANIFEST" ;;
     esac
-    CAISEN_RELEASE_REPO="$repo_root" "$PYTHON_BIN" "$worktree/scripts/release_market_scan.py" \
+    CAISEN_RELEASE_REPO="$primary_root" "$PYTHON_BIN" "$worktree/scripts/release_market_scan.py" \
         --ref "$target_commit" \
         --snapshot-root "$SNAPSHOT_ROOT" \
         --workers "${CAISEN_RELEASE_WORKERS:-8}" \
         --manifest "$manifest_arg"
 else
-    CAISEN_RELEASE_REPO="$repo_root" "$PYTHON_BIN" "$worktree/scripts/release_market_scan.py" \
+    CAISEN_RELEASE_REPO="$primary_root" "$PYTHON_BIN" "$worktree/scripts/release_market_scan.py" \
         --ref "$target_commit" \
         --snapshot-root "$SNAPSHOT_ROOT" \
         --workers "${CAISEN_RELEASE_WORKERS:-8}"

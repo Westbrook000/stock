@@ -737,4 +737,98 @@ describe('DetailPage watch labels', () => {
     expect(unmatchedCard).not.toHaveTextContent('回调至颈线附近');
     expect(unmatchedCard).not.toHaveTextContent('回调至突破K线低点附近');
   });
+
+  it('identifies when an overall WATCH signal comes from another timeframe than the chart', async () => {
+    const bars = makeBars(40);
+    const dailyPattern = {
+      pattern_id: 'daily-neckline-forming',
+      code: '002780',
+      kind: 'stock',
+      timeframe: '1d',
+      pattern_type: 'pure_neckline_bottom',
+      direction: 'bullish',
+      state: 'forming',
+      formed_at: bars[5].date,
+      confirmation_date: null,
+      key_points: {
+        pivot_1_index: 5,
+        pivot_1_date: bars[5].date,
+        pivot_1: 9.8,
+        pivot_2_index: 12,
+        pivot_2_date: bars[12].date,
+        pivot_2: 10.6,
+        pivot_3_index: 20,
+        pivot_3_date: bars[20].date,
+        pivot_3: 9.9,
+      },
+      evidence: [],
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        const tf = url.includes('timeframe=1w') ? '1w' : '1d';
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              code: '002780',
+              kind: 'stock',
+              timeframe: tf,
+              _bars: bars,
+              _chart_offset: 0,
+              chart_is_preview: false,
+              strategy_version: 'daily_four_patterns_measured_target_v2',
+              target_method: 'signal_pattern_first_measured_target',
+              display_derivation_version: 'v1',
+              recognition_experiment: 'baseline',
+              patterns: tf === '1d' ? [dailyPattern] : [],
+              decision: {
+                action: 'WATCH',
+                explanation: '收盘已站上冻结边界，等待达到冻结确认价。',
+                reason_codes: ['pending_breakout_confirmation'],
+                patterns: [dailyPattern],
+                watch: [
+                  {
+                    pattern_id: 'weekly-spring',
+                    timeframe: '1w',
+                    pattern_type: 'support_spring',
+                    observed_date: '2026-12-11',
+                    boundary: 11.83,
+                    close: 12.7,
+                    labels: [
+                      {
+                        label_kind: 'pending_breakout_confirmation',
+                        label: '站上颈线待确认',
+                        level: 11.83,
+                        required_close: 12.8327,
+                      },
+                    ],
+                  },
+                ],
+                timeframe_conflict: false,
+                rank: { confirmed_timeframes: 0 },
+              },
+            }),
+        };
+      }),
+    );
+
+    renderDetail('/detail?code=002780&kind=stock&timeframe=1d');
+
+    await waitFor(() => {
+      expect(screen.getByText(/周线信号：收盘已站上冻结边界/)).toBeInTheDocument();
+    });
+    expect(screen.getByText(/当前为日线视图；该信号来自周线/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '周线' }));
+    await waitFor(() => {
+      expect(screen.queryByText(/当前为日线视图/)).not.toBeInTheDocument();
+      expect(
+        screen.getByText('收盘已站上冻结边界，等待达到冻结确认价。'),
+      ).toBeInTheDocument();
+    });
+  });
+
 });

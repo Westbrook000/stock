@@ -1003,3 +1003,198 @@ describe('confirmed neckline invalidation display', () => {
     expect(markLine.data.find((item) => item.yAxis === 9.2)?.name).toBe('结构失效参考');
   });
 });
+
+
+describe('main-bottom dynamic structure exit lines', () => {
+  function flatBars(length: number, close = 10.5): ChartBar[] {
+    return Array.from({ length }, (_, index) => ({
+      date: new Date(Date.UTC(2025, 0, 1 + index)).toISOString().slice(0, 10),
+      open: close,
+      high: close + 0.5,
+      low: close - 0.5,
+      close,
+      volume: 1000,
+    }));
+  }
+
+  function mainPattern(bars: ChartBar[], confirmationIndex: number): PatternLike {
+    return {
+      pattern_type: 'pure_neckline_bottom',
+      state: 'confirmed',
+      key_points: {
+        pivot_1_index: 0,
+        pivot_1_date: bars[0].date,
+        pivot_1: 10.5,
+        pivot_2_index: 2,
+        pivot_2_date: bars[2].date,
+        pivot_2: 10.5,
+      },
+      neckline: { slope: 0, intercept: 12 },
+      confirmation_date: bars[confirmationIndex].date,
+      evidence: [
+        { code: 'main_structure', value: { role: 'main', support_lower: 8, support_upper: 12 } },
+      ],
+    };
+  }
+
+  it('draws pure-neckline dynamic exit as 2.5x previous ATR with the 0.85 confirmation floor', () => {
+    const bars = flatBars(14, 10.5);
+    const pattern = mainPattern(bars, 5);
+    pattern.evidence = [
+      ...(pattern.evidence ?? []),
+      {
+        code: 'neckline_breakout',
+        value: {
+          date: bars[5].date,
+          close: 10.5,
+          dynamic_structure_exit: {
+            neckline: { slope: 0, intercept: 12 },
+            confirmation_index: 5,
+            confirmation_atr14: 1,
+            confirmation_close: 10.5,
+            structure_exit_floor: 8.925,
+            atr_multiple: 2.5,
+            tick_size: 0.01,
+          },
+        },
+      },
+    ];
+    const geometry = patternGeometry({ _bars: bars }, pattern);
+    const dynamic = geometry.boundaries.find((item) => item.name === '动态结构退出价')!;
+    expect(dynamic).toBeTruthy();
+    expect(dynamic.points.map((point) => point.index)).toEqual([6, 7, 8, 9, 10, 11, 12, 13]);
+    for (const point of dynamic.points) {
+      expect(point.price).toBeCloseTo(9.5, 10);
+    }
+    expect(dynamic.color).toBe('#b45309');
+    expect(dynamic.type).toBe('dashed');
+
+    const floorBars = flatBars(14, 11.6);
+    const floored = mainPattern(floorBars, 5);
+    floored.evidence = [
+      ...(floored.evidence ?? []),
+      {
+        code: 'neckline_breakout',
+        value: {
+          date: floorBars[5].date,
+          close: 11.6,
+          dynamic_structure_exit: {
+            neckline: { slope: 0, intercept: 12 },
+            confirmation_index: 5,
+            confirmation_atr14: 1,
+            confirmation_close: 11.6,
+            structure_exit_floor: 9.86,
+            atr_multiple: 2.5,
+            tick_size: 0.01,
+          },
+        },
+      },
+    ];
+    const flooredGeometry = patternGeometry({ _bars: floorBars }, floored);
+    const flooredLine = flooredGeometry.boundaries.find(
+      (item) => item.name === '动态结构退出价',
+    )!;
+    for (const point of flooredLine.points) {
+      expect(point.price).toBeCloseTo(9.86, 10);
+    }
+  });
+
+  it('derives triangle confirmation ATR and updates ATR causally bar by bar', () => {
+    const bars = flatBars(10, 10.5);
+    bars[5] = { ...bars[5], high: 12, low: 10, close: 10.5 };
+    bars[6] = { ...bars[6], high: 11.5, low: 9.5, close: 10.5 };
+    bars[7] = { ...bars[7], high: 11.5, low: 9.5, close: 10.5 };
+    const pattern = mainPattern(bars, 5);
+    pattern.pattern_type = 'triangle_bottom';
+    pattern.evidence = [
+      ...(pattern.evidence ?? []),
+      { code: 'neckline_breakout', value: { date: bars[5].date, close: 10.5, atr14_previous: 1 } },
+    ];
+    const geometry = patternGeometry({ _bars: bars }, pattern);
+    const dynamic = geometry.boundaries.find((item) => item.name === '动态结构退出价')!;
+    expect(dynamic.points.find((point) => point.index === 6)?.price).toBeCloseTo(
+      11.464285714285714,
+      10,
+    );
+    expect(dynamic.points.find((point) => point.index === 7)?.price).toBeCloseTo(
+      11.431122448979592,
+      10,
+    );
+  });
+
+  it('reconstructs pure-neckline dynamic exit and 0.85 floor from breakout evidence when metadata is absent', () => {
+    const bars = flatBars(14, 11.6);
+    const pattern = mainPattern(bars, 5);
+    pattern.neckline = { slope: 0, intercept: 12 };
+    pattern.evidence = [
+      ...(pattern.evidence ?? []),
+      {
+        code: 'neckline_breakout',
+        value: {
+          date: bars[5].date,
+          index: 5,
+          close: 11.6,
+          atr14_previous: 1,
+        },
+      },
+    ];
+    const geometry = patternGeometry({ _bars: bars }, pattern);
+    const dynamic = geometry.boundaries.find((item) => item.name === '动态结构退出价')!;
+    expect(dynamic).toBeTruthy();
+    expect(dynamic.points.map((point) => point.index)).toEqual([6, 7, 8, 9, 10, 11, 12, 13]);
+    for (const point of dynamic.points) {
+      expect(point.price).toBeCloseTo(9.86, 10);
+    }
+  });
+
+  it('rolls triangle-bottom ATR from attempt start when confirmation is delayed', () => {
+    const bars = flatBars(10, 10.5);
+    bars[4] = { ...bars[4], high: 12, low: 9, close: 10.5 };
+    bars[5] = { ...bars[5], high: 12, low: 10, close: 10.5 };
+    const pattern = mainPattern(bars, 5);
+    pattern.pattern_type = 'triangle_bottom';
+    pattern.evidence = [
+      ...(pattern.evidence ?? []),
+      {
+        code: 'neckline_breakout',
+        value: {
+          date: bars[5].date,
+          index: 5,
+          close: 10.5,
+          atr14_previous: 1,
+          attempt_started_index: 4,
+          attempt_started_date: bars[4].date,
+        },
+      },
+    ];
+    const geometry = patternGeometry({ _bars: bars }, pattern);
+    const dynamic = geometry.boundaries.find((item) => item.name === '动态结构退出价')!;
+    expect(dynamic.points[0].index).toBe(6);
+    expect(dynamic.points[0].price).toBeCloseTo(11.39795918367347, 10);
+  });
+
+  it('draws triangle-bottom 0.5x ATR invalidation trajectory as a chart-only dynamic exit through the terminal date', () => {
+    const bars = flatBars(14, 10.5);
+    const pattern = mainPattern(bars, 5);
+    pattern.pattern_type = 'triangle_bottom';
+    pattern.state = 'invalidated';
+    pattern.evidence = [
+      ...(pattern.evidence ?? []),
+      {
+        code: 'neckline_breakout',
+        value: { date: bars[5].date, index: 5, close: 10.5, atr14_previous: 1 },
+      },
+      {
+        code: 'neckline_invalidation',
+        value: { date: bars[8].date, level: 12, threshold: 11 },
+      },
+    ];
+    const geometry = patternGeometry({ _bars: bars }, pattern);
+    const dynamic = geometry.boundaries.find((item) => item.name === '动态结构退出价')!;
+    expect(dynamic).toBeTruthy();
+    expect(dynamic.points.map((point) => point.index)).toEqual([6, 7, 8]);
+    for (const point of dynamic.points) {
+      expect(point.price).toBeCloseTo(11.5, 10);
+    }
+  });
+});

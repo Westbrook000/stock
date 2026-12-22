@@ -14,6 +14,7 @@ describe('scanResults helpers', () => {
         page: 3,
         action: 'CONSIDER_BUY',
         patternTypes: ['pure_neckline_bottom', 'triangle_bottom'],
+        watchLabelKinds: ['pullback_to_neckline', 'pending_breakout_confirmation'],
       }),
     );
     expect(query.get('page')).toBe('3');
@@ -21,6 +22,9 @@ describe('scanResults helpers', () => {
     expect(query.get('order')).toBe('asc');
     expect(query.get('action')).toBe('CONSIDER_BUY');
     expect(query.get('pattern_types')).toBe('pure_neckline_bottom,triangle_bottom');
+    expect(query.get('watch_label_kinds')).toBe(
+      'pullback_to_neckline,pending_breakout_confirmation',
+    );
   });
 
   it('scan result query leaves optional filters empty when showing all results', () => {
@@ -28,6 +32,7 @@ describe('scanResults helpers', () => {
     expect(query.get('page')).toBe('1');
     expect(query.has('action')).toBe(false);
     expect(query.has('pattern_types')).toBe(false);
+    expect(query.has('watch_label_kinds')).toBe(false);
   });
 
   it('history shows one representative per timeframe and keeps the actual signal', () => {

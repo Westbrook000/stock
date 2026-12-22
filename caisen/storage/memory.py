@@ -18,6 +18,7 @@ from .repository import (
     is_scan_failure,
     normalize_scan_result_row,
     payload_to_dict,
+    watch_item_label_kinds,
     validate_lifecycle_event_batch,
 )
 
@@ -327,6 +328,7 @@ class InMemoryStorageRepository:
         kind: str | None = None,
         pattern_types: Sequence[str] | None = None,
         timeframes: Sequence[str] | None = None,
+        watch_label_kinds: Sequence[str] | None = None,
         sort_by: str = "rank",
         sort_order: str = "asc",
         limit: int = 50,
@@ -343,6 +345,7 @@ class InMemoryStorageRepository:
             raise ValueError("invalid scan result sort")
         patterns_filter = set(dict.fromkeys(pattern_types or []))
         periods_filter = set(dict.fromkeys(timeframes or []))
+        labels_filter = set(dict.fromkeys(watch_label_kinds or []))
         search_lower = search.lower() if search else None
 
         filtered: list[dict[str, Any]] = []
@@ -370,6 +373,26 @@ class InMemoryStorageRepository:
                     matched_pattern = True
                     break
                 if not matched_pattern:
+                    continue
+            if labels_filter:
+                if row["action"] != "WATCH":
+                    continue
+                matched_watch = False
+                for raw_watch in as_any_list(row["payload"].get("watch")) or []:
+                    watch_item = as_str_dict(raw_watch)
+                    if watch_item is None:
+                        continue
+                    if (
+                        patterns_filter
+                        and watch_item.get("pattern_type") not in patterns_filter
+                    ):
+                        continue
+                    if periods_filter and watch_item.get("timeframe") not in periods_filter:
+                        continue
+                    if watch_item_label_kinds(watch_item) & labels_filter:
+                        matched_watch = True
+                        break
+                if not matched_watch:
                     continue
             filtered.append(row)
 

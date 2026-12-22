@@ -822,7 +822,7 @@ export function DetailPage() {
       {/* Decision & Pattern Cards */}
       {data && (
         <div className="space-y-4">
-          <DecisionCard decision={data.decision} />
+          <DecisionCard decision={data.decision} timeframe={timeframe} />
 
           <div className="space-y-3">
             {activePatterns.map((p) => (
@@ -869,9 +869,44 @@ export function DetailPage() {
   );
 }
 
-function DecisionCard({ decision }: { decision: AnalysisResponse['decision'] }) {
+function DecisionCard({
+  decision,
+  timeframe,
+}: {
+  decision: AnalysisResponse['decision'];
+  timeframe: '1d' | '1w';
+}) {
   if (!decision) return null;
   const plan = decision.selected_plan as unknown as TradePlanLike | undefined;
+  const planTimeframe = (decision.selected_plan as { timeframe?: string | null } | null | undefined)
+    ?.timeframe;
+  const signalTimeframes: Array<'1d' | '1w'> = [];
+  if (decision.action === 'WATCH' || decision.action === 'CONSIDER_BUY') {
+    for (const rawWatch of decision.watch ?? []) {
+      const watchTimeframe = (rawWatch as { timeframe?: string | null }).timeframe;
+      if (
+        (watchTimeframe === '1d' || watchTimeframe === '1w') &&
+        !signalTimeframes.includes(watchTimeframe)
+      ) {
+        signalTimeframes.push(watchTimeframe);
+      }
+    }
+    if (
+      decision.action === 'CONSIDER_BUY' &&
+      (planTimeframe === '1d' || planTimeframe === '1w') &&
+      !signalTimeframes.includes(planTimeframe)
+    ) {
+      signalTimeframes.push(planTimeframe);
+    }
+  }
+  const timeframeLabel = (value: '1d' | '1w') => (value === '1w' ? '周线' : '日线');
+  const signalSourceLabels = signalTimeframes.map(timeframeLabel);
+  const isCrossTimeframe =
+    signalTimeframes.length > 0 && !signalTimeframes.includes(timeframe);
+  const signalPrefix = isCrossTimeframe ? `${signalSourceLabels.join('、')}信号：` : '';
+  const crossTimeframeNotice = isCrossTimeframe
+    ? `当前为${timeframeLabel(timeframe)}视图；该信号来自${signalSourceLabels.join('、')}，切换周期后可查看对应 K 线。`
+    : '';
   const isFixed20 = plan?.measured_target_method === 'fixed_20pct_entry_target';
   const target = isFixed20
     ? plan?.measured_target_price == null
@@ -899,8 +934,16 @@ function DecisionCard({ decision }: { decision: AnalysisResponse['decision'] }) 
     <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-2 text-sm text-slate-700">
       <div className="flex flex-wrap items-center gap-2.5">
         <ActionPill action={decision.action} />
-        <strong className="text-slate-900">{headingText}</strong>
+        <strong className="text-slate-900">
+          {signalPrefix}
+          {headingText}
+        </strong>
       </div>
+      {crossTimeframeNotice && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          {crossTimeframeNotice}
+        </div>
+      )}
       <div>
         日线/周线确认数：{String((decision.rank as { confirmed_timeframes?: number } | undefined)?.confirmed_timeframes ?? 0)}{' '}
         · 方向冲突：{decision.timeframe_conflict ? '是' : '否'} · 排序依据：

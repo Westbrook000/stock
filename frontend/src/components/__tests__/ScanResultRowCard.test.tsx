@@ -1,5 +1,5 @@
-import { render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import type { ScanResultRow } from '../../api/caisenApi';
 import { ScanResultRowCard } from '../ScanResultRowCard';
@@ -136,4 +136,84 @@ describe('ScanResultRowCard watch labels', () => {
     expect(pendingCard).toHaveTextContent('待确认 · 首次越界 2026-12-08 · 冻结确认价 20.900');
     expect(pendingCard).not.toHaveTextContent('冻结确认价 —');
   });
+
+  it('hides watch labels outside the selected timeframe or shape filter and opens the matching detail', () => {
+    function DetailProbe() {
+      const location = useLocation();
+      return <div data-testid="detail-location">{location.pathname}{location.search}</div>;
+    }
+    const row = {
+      summary_version: 2,
+      code: '002780',
+      kind: 'stock',
+      name: 'ST新潮',
+      action: 'WATCH',
+      reason_codes: ['pending_breakout_confirmation'],
+      watch: [
+        {
+          pattern_id: 'weekly-spring',
+          pattern_type: 'support_spring',
+          timeframe: '1w',
+          observed_date: '2026-12-11',
+          boundary: 11.83,
+          close: 12.7,
+          distance_atr: 0.65,
+          labels: [
+            {
+              label_kind: 'pending_breakout_confirmation',
+              label: '站上颈线待确认',
+              level: 11.83,
+              distance_atr: 0.65,
+              required_close: 12.8327,
+            },
+          ],
+        },
+      ],
+      patterns: [
+        {
+          pattern_id: 'daily-neckline',
+          pattern_type: 'pure_neckline_bottom',
+          timeframe: '1d',
+          state: 'forming',
+          formed_at: '2025-11-14',
+        },
+      ],
+    } as unknown as ScanResultRow;
+
+    const view = (props: {
+      selectedTimeframe?: string;
+      selectedPatternTypes?: string[];
+    }) => (
+      <MemoryRouter initialEntries={['/scan']}>
+        <Routes>
+          <Route
+            path="/scan"
+            element={<ScanResultRowCard row={row} {...props} />}
+          />
+          <Route path="/detail" element={<DetailProbe />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    const first = render(view({ selectedTimeframe: '1d' }));
+    expect(screen.queryByText('站上颈线待确认')).not.toBeInTheDocument();
+    expect(screen.queryByText(/收盘已站上冻结边界/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '查看 002780 的最新详情' }));
+    expect(screen.getByTestId('detail-location')).toHaveTextContent(
+      '/detail?code=002780&kind=stock&timeframe=1d',
+    );
+    first.unmount();
+
+    const filtered = render(view({ selectedPatternTypes: ['pure_neckline_bottom'] }));
+    expect(screen.queryByText('站上颈线待确认')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '查看 002780 的最新详情' }));
+    expect(screen.getByTestId('detail-location')).toHaveTextContent('timeframe=1d');
+    filtered.unmount();
+
+    render(view({}));
+    expect(screen.getByText('站上颈线待确认')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '查看 002780 的最新详情' }));
+    expect(screen.getByTestId('detail-location')).toHaveTextContent('timeframe=1w');
+  });
+
 });

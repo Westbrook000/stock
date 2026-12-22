@@ -43,9 +43,18 @@ export function ScanResultRowCard({
     selectedTimeframe,
   );
   const activePatterns = (row.patterns ?? []).filter((p) => !isTerminalPattern(p));
-  const watchEntries: WatchLike[] = row.action === 'WATCH'
-    ? (row.watch ?? [])
-    : [];
+  const allWatchEntries: WatchLike[] = row.action === 'WATCH' ? row.watch ?? [] : [];
+  const watchEntries: WatchLike[] = allWatchEntries.filter((entry) => {
+    if (selectedTimeframe && entry.timeframe !== selectedTimeframe) return false;
+    if (
+      selectedPatternTypes.length &&
+      (!entry.pattern_type || !selectedPatternTypes.includes(entry.pattern_type))
+    ) {
+      return false;
+    }
+    return true;
+  });
+  const hiddenWatchCount = allWatchEntries.length - watchEntries.length;
   const watch = watchEntries[0];
   const labels = watchEntries.flatMap((entry) => watchLabels(entry));
   const bestLabel = watch ? watchLabels(watch)[0] : undefined;
@@ -63,9 +72,10 @@ export function ScanResultRowCard({
     .filter(Boolean);
 
   const targetTimeframe =
-    thumbPattern?.timeframe ||
-    plan?.timeframe ||
+    selectedTimeframe ||
     watch?.timeframe ||
+    plan?.timeframe ||
+    thumbPattern?.timeframe ||
     row.patterns?.[0]?.timeframe ||
     defaultTimeframe;
 
@@ -112,7 +122,7 @@ export function ScanResultRowCard({
           <span className="line-clamp-2 text-xs text-slate-500">{bestWatchHint}</span>
         )}
         {row.error && <span className="text-xs text-rose-600">{reasonLabel(row.error)}</span>}
-        {!row.error && row.reason_codes && row.reason_codes.length > 0 && (
+        {!row.error && hiddenWatchCount === 0 && row.reason_codes && row.reason_codes.length > 0 && (
           <span className="line-clamp-2 text-xs text-slate-500">
             {row.reason_codes.map(reasonLabel).join('；')}
           </span>

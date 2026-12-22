@@ -263,6 +263,38 @@ def normalize_scan_result_row(row: dict[str, Any]) -> tuple[dict[str, Any], list
     return summarized, patterns, payload
 
 
+def watch_item_label_kinds(raw_item: Any) -> set[str]:
+    """Return effective label kinds displayed for one saved watch entry."""
+    item = as_str_dict(raw_item)
+    if item is None:
+        return set()
+    labels = as_any_list(item.get("labels"))
+    explicit: set[str] = set()
+    for raw_label in labels or []:
+        label = as_str_dict(raw_label)
+        kind = label.get("label_kind") if label is not None else None
+        if isinstance(kind, str) and kind:
+            explicit.add(kind)
+    if explicit:
+        return explicit
+    if item.get("pattern_type") == "support_spring":
+        return {"pending_breakout_confirmation"}
+    return {"below_boundary_proximity"}
+
+
+def scan_result_watch_label_kinds(action: str, watch: Any) -> set[str]:
+    """Return effective watch label kinds displayed for a saved scan row."""
+    if action != "WATCH":
+        return set()
+    watch_items = as_any_list(watch)
+    if watch_items is None:
+        return set()
+    kinds: set[str] = set()
+    for raw_item in watch_items:
+        kinds.update(watch_item_label_kinds(raw_item))
+    return kinds
+
+
 def is_legacy_scan_job(payload: Any) -> bool:
     """Return True if a job payload is an unnormalized legacy scan job snapshot."""
     doc = as_str_dict(payload)
@@ -377,6 +409,7 @@ class StorageRepository(Protocol):
         kind: str | None = None,
         pattern_types: Sequence[str] | None = None,
         timeframes: Sequence[str] | None = None,
+        watch_label_kinds: Sequence[str] | None = None,
         sort_by: str = "rank",
         sort_order: str = "asc",
         limit: int = 50,

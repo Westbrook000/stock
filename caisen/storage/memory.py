@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import copy
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from .repository import (
@@ -316,6 +316,18 @@ class InMemoryStorageRepository:
 
     def scan_result_count(self, run_id: str) -> int:
         return sum(1 for (rid, _) in self.scan_results if rid == run_id)
+
+    def update_scan_result_names(
+        self,
+        names: Mapping[str, Mapping[str, str]],
+    ) -> int:
+        changed = 0
+        for row in self.scan_results.values():
+            mapped = names.get(str(row["kind"]), {}).get(str(row["code"]))
+            if mapped and row["name"] != mapped:
+                row["name"] = mapped
+                changed += 1
+        return changed
 
     def query_scan_results(
         self,

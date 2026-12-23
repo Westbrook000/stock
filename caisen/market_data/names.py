@@ -56,8 +56,28 @@ def _clean_name(raw: Any) -> str:
     return re.sub(r"\s+", "", str(raw))
 
 
+def is_placeholder_symbol_name(name: Any, code: Any) -> bool:
+    """Return True when a stored name is empty or merely repeats the code."""
+    cleaned_code = _clean_code(code)
+    cleaned_name = _clean_name(name)
+    if not cleaned_name or not cleaned_code or cleaned_name == cleaned_code:
+        return True
+    return (
+        cleaned_name.isdigit()
+        and len(cleaned_code) == 6
+        and cleaned_name.zfill(6) == cleaned_code
+    )
+
+
 def _empty_map() -> Dict[str, Dict[str, str]]:
     return {"stock": {}, "etf": {}}
+
+
+def _store_name(target: Dict[str, str], raw_code: Any, raw_name: Any) -> None:
+    code = _clean_code(raw_code)
+    name = _clean_name(raw_name)
+    if code and name and not is_placeholder_symbol_name(name, code):
+        target[code] = name
 
 
 def _normalize_kind_map(value: Any) -> Dict[str, str]:
@@ -65,10 +85,7 @@ def _normalize_kind_map(value: Any) -> Dict[str, str]:
         return {}
     result: Dict[str, str] = {}
     for raw_code, raw_name in cast(Mapping[Any, Any], value).items():
-        code = _clean_code(raw_code)
-        name = _clean_name(raw_name)
-        if code and name and name != code:
-            result[code] = name
+        _store_name(result, raw_code, raw_name)
     return result
 
 
@@ -104,15 +121,32 @@ def load_symbol_names(root: str | Path) -> Dict[str, Dict[str, str]]:
 
 
 def lookup_symbol_name(root: str | Path, kind: str, code: str) -> Optional[str]:
-    """Return a display name distinct from the code, or None when unavailable."""
-    cleaned_kind = "etf" if kind == "etf" else "stock" if kind == "stock" else ""
+    """Return a mapped display name distinct from the code, or None when unavailable."""
+    cleaned_kind = kind if kind in KINDS else ""
     cleaned_code = _clean_code(code)
     if not cleaned_kind or not cleaned_code:
         return None
-    name = load_symbol_names(root).get(cleaned_kind, {}).get(cleaned_code)
-    if not name or name == cleaned_code:
+    names_by_kind = load_symbol_names(root).get(cleaned_kind, {})
+    name = names_by_kind.get(cleaned_code)
+    if not name or is_placeholder_symbol_name(name, cleaned_code):
         return None
     return name
+
+
+def resolve_display_name(
+    root: str | Path,
+    kind: str,
+    code: str,
+    persisted_name: Any = None,
+) -> Optional[str]:
+    """Prefer the local name map, falling back to a distinct persisted name."""
+    resolved = lookup_symbol_name(root, kind, code)
+    if resolved:
+        return resolved
+    if persisted_name is not None and not is_placeholder_symbol_name(persisted_name, code):
+        cleaned = _clean_name(persisted_name)
+        return cleaned or None
+    return None
 
 
 def _first_column(columns: List[str], candidates: Tuple[str, ...]) -> Optional[str]:
@@ -138,10 +172,7 @@ def _parse_frame(
         return {}
     result: Dict[str, str] = {}
     for code_raw, name_raw in zip(frame[code_column], frame[name_column]):
-        code = _clean_code(code_raw)
-        name = _clean_name(name_raw)
-        if code and name and name != code:
-            result[code] = name
+        _store_name(result, code_raw, name_raw)
     return result
 
 
@@ -217,10 +248,14 @@ def update_symbol_names(
         "stock": dict(current["stock"]),
         "etf": dict(current["etf"]),
     }
+    updated_kinds: List[str] = []
     for kind in KINDS:
         rows = _normalize_kind_map(updates.get(kind))
         if rows:
             merged[kind].update(rows)
+            updated_kinds.append(kind)
+    if not updated_kinds:
+        raise RuntimeError("名称源未返回任何有效名称")
     updated_at = datetime.now(timezone.utc).isoformat()
     payload = {
         "updated_at": updated_at,
@@ -231,16 +266,7 @@ def update_symbol_names(
     _atomic_write(symbol_names_path(root), content.encode("utf-8"))
     return {
         "updated_at": updated_at,
+        "updated_kinds": updated_kinds,
         "stock_count": len(merged["stock"]),
         "etf_count": len(merged["etf"]),
     }
-
-
-def main() -> None:  # pragma: no cover - manual refresh helper
-    root = Path(__file__).resolve().parents[2]
-    summary = update_symbol_names(root)
-    print(json.dumps(summary, ensure_ascii=False))
-
-
-if __name__ == "__main__":  # pragma: no cover
-    main()

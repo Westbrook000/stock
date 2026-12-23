@@ -24,8 +24,9 @@ from .routers import (
     market_data_router,
     scan_router,
 )
-from .runtime import PROJECT_ROOT, ApiRuntimeContext, set_runtime
+from .runtime import PROJECT_ROOT, ApiRuntimeContext, get_runtime, set_runtime
 from .services.backtest import _recover_daily_backtests, _recover_fixed_backtests
+from .services.scan import sync_scan_result_names
 from .services.state import _stop_scan_executors
 
 _import_legacy_scan_jobs = cast(Any, _raw_import_legacy_scan_jobs)
@@ -37,6 +38,10 @@ FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
 @asynccontextmanager
 async def _lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
     _import_legacy_scan_jobs()
+    try:
+        sync_scan_result_names(str(get_runtime().root))
+    except Exception:
+        pass
     _interrupt_active_scan_runs()
     _recover_fixed_backtests()
     _recover_daily_backtests()

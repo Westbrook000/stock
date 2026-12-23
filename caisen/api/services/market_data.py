@@ -11,6 +11,8 @@ from typing import Any, Dict, List, Optional, cast
 from fastapi import HTTPException
 
 from caisen.market_data import InstrumentFile  # pyright: ignore[reportUnknownVariableType]
+from caisen.market_data.names import load_symbol_names
+from caisen.store import update_scan_result_names
 
 from ..runtime import get_runtime
 
@@ -35,11 +37,26 @@ def _refresh_worker(job_id: str, params: Dict[str, Any]) -> None:
     try:
         try:
             name_summary = runtime.update_symbol_names(root)
-            payload["symbol_names_updated"] = True
+            raw_kinds = name_summary.get("updated_kinds")
+            updated_kinds = (
+                [str(kind) for kind in cast(List[Any], raw_kinds)]
+                if isinstance(raw_kinds, list)
+                else []
+            )
+            missing_kinds = [kind for kind in ("stock", "etf") if kind not in updated_kinds]
+            payload["symbol_names_updated"] = bool(updated_kinds) and not missing_kinds
+            payload["symbol_names_updated_kinds"] = updated_kinds
             payload["symbol_names_updated_at"] = name_summary.get("updated_at")
+            if missing_kinds:
+                payload["symbol_names_error"] = "未更新：" + "、".join(missing_kinds)
         except Exception as error:
             payload["symbol_names_updated"] = False
             payload["symbol_names_error"] = str(error)
+        else:
+            try:
+                update_scan_result_names(load_symbol_names(root))
+            except Exception:
+                pass
         inventory = cast(Optional[List[Dict[str, Any]]], params.get("inventory"))
         if inventory is None:
             inventory = [

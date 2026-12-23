@@ -48,6 +48,7 @@ import {
 } from '../lib/patternEvidence';
 import { buildPatternEvidenceSections } from '../lib/patternEvidenceSections';
 import { formatPatternStatusLine } from '../lib/patternFormation';
+import { displaySymbolName } from '../lib/symbolName';
 import { JOB_TERMINAL_STATUSES } from '../lib/jobs';
 import { formatRefreshSummary, type RefreshJobLike } from '../lib/refreshReport';
 import { isTerminalPattern } from '../lib/scanFilters';
@@ -145,9 +146,8 @@ export function DetailPage() {
   });
 
   const data: AnalysisResponse | undefined = analysisQuery.data;
-  const symbolName = typeof data?.name === 'string' ? data.name.trim() : '';
-  const symbolLabel =
-    symbolName && symbolName !== code ? `${symbolName}（${code}）` : code;
+  const symbolName = displaySymbolName(data?.name, code);
+  const symbolLabel = symbolName ? `${symbolName}（${code}）` : code;
   const allBars: ChartBar[] = useMemo(() => (data?._bars ?? []) as ChartBar[], [data]);
 
   const patterns = useMemo(() => {

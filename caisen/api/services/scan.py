@@ -9,6 +9,7 @@ from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wai
 from dataclasses import replace
 from datetime import date
 from multiprocessing import get_context
+from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple, cast
 
 import pandas as _pd
@@ -21,7 +22,7 @@ from caisen import (  # pyright: ignore[reportUnknownVariableType]
 from caisen.decision import (  # pyright: ignore[reportUnknownVariableType]
     rank_scan_results as _raw_rank_scan_results,
 )
-from caisen.market_data.names import lookup_symbol_name
+from caisen.market_data.names import load_symbol_names, resolve_display_name
 from caisen.research_config import (  # pyright: ignore[reportUnknownVariableType]
     MARKET_RECOGNITION_EXPERIMENT as _RAW_MARKET_RECOGNITION_EXPERIMENT,
     PRODUCTION_SCAN_PATTERN_TYPES as _RAW_PRODUCTION_SCAN_PATTERN_TYPES,
@@ -40,6 +41,7 @@ from caisen.store import (  # pyright: ignore[reportUnknownVariableType]
     query_scan_results as _raw_query_scan_results,
     rank_saved_scan_results as _raw_rank_saved_scan_results,
     save_scan_result as _raw_save_scan_result,
+    update_scan_result_names as _raw_update_scan_result_names,
 )
 
 from ..runtime import get_runtime
@@ -69,6 +71,7 @@ list_scan_runs = cast(Any, _raw_list_scan_runs)
 query_scan_results = cast(Any, _raw_query_scan_results)
 rank_saved_scan_results = cast(Any, _raw_rank_saved_scan_results)
 save_scan_result = cast(Any, _raw_save_scan_result)
+update_scan_result_names = cast(Any, _raw_update_scan_result_names)
 
 
 def _scan_progress(
@@ -290,13 +293,13 @@ def _analyze_scan_instrument(
                     "selected_main": selected_main,
                 }
             )
-        resolved_name = lookup_symbol_name(resolved_root, kind, code)
         bar_name = str(daily["name"].iloc[-1]) if "name" in daily and len(daily) else code
+        row_name = resolve_display_name(resolved_root, kind, code, bar_name) or code
         row: Dict[str, Any] = {
             **decision,
             "patterns": pattern_rows,
             "category": category,
-            "name": resolved_name or bar_name,
+            "name": row_name,
             "latest_date": str(daily["date"].iloc[-1].date()) if len(daily) else None,
             "latest_close": float(daily["close"].iloc[-1]) if len(daily) else None,
         }
@@ -625,19 +628,15 @@ def _strip_legacy_pattern_fields(item: Dict[str, Any]) -> Dict[str, Any]:
     return cast(Dict[str, Any], cleaned)
 
 
-def _is_placeholder_name(name: str, code: str) -> bool:
-    if not name or name == code:
-        return True
-    return name.isdigit() and len(code) == 6 and name.zfill(6) == code
+def sync_scan_result_names(root: str | Path) -> int:
+    """Copy the latest local symbol names into persisted scan result rows."""
+    return int(update_scan_result_names(load_symbol_names(root)))
 
 
 def _apply_symbol_name(root: str, item: Dict[str, Any]) -> Dict[str, Any]:
-    name = str(item.get("name") or "").strip()
-    code = str(item.get("code") or "").strip()
-    if _is_placeholder_name(name, code):
-        resolved = lookup_symbol_name(root, str(item.get("kind") or ""), code)
-        if resolved:
-            return {**item, "name": resolved}
+    resolved = resolve_display_name(root, str(item.get("kind") or ""), str(item.get("code") or ""), item.get("name"))
+    if resolved and resolved != item.get("name"):
+        return {**item, "name": resolved}
     return item
 
 

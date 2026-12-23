@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from .storage import (
@@ -102,6 +102,11 @@ def save_scan_result(run_id: str, ordinal: int, result: dict[str, Any]) -> None:
 def rank_saved_scan_results(run_id: str, ordinals: Sequence[int]) -> None:
     """Permute persisted scan result ordinals without rewriting payloads."""
     resolve_repository().rank_saved_scan_results(run_id, ordinals)
+
+
+def update_scan_result_names(names: Mapping[str, Mapping[str, str]]) -> int:
+    """Propagate a code-to-name map into persisted scan result rows."""
+    return resolve_repository().update_scan_result_names(names)
 
 
 def import_legacy_scan_jobs() -> int:

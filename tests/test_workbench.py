@@ -298,7 +298,12 @@ def test_refresh_worker_reports_partial_successes_and_failure_counts():
 
     def update_names(root):
         refreshed_roots.append(root)
-        return {"updated_at": "2026-12-23T00:00:00+00:00", "stock_count": 1, "etf_count": 1}
+        return {
+            "updated_at": "2026-12-23T00:00:00+00:00",
+            "updated_kinds": ["stock", "etf"],
+            "stock_count": 1,
+            "etf_count": 1,
+        }
 
     runtime = api.ApiRuntimeContext(
         discover_instruments=lambda root: instruments,
@@ -316,7 +321,61 @@ def test_refresh_worker_reports_partial_successes_and_failure_counts():
     assert result["failure_count"] == 1
     assert result["failures"][0]["error"] == "provider throttled"
     assert result["symbol_names_updated"] is True
+    assert result["symbol_names_updated_kinds"] == ["stock", "etf"]
+    assert "symbol_names_error" not in result
     assert refreshed_roots == [str(runtime.root)]
+
+
+def test_refresh_worker_reports_partial_name_update():
+    instruments = [InstrumentFile("000001", "stock", "one.csv")]
+
+    def refresh(root, code, kind):
+        return {"code": code, "kind": kind, "rows": 100}
+
+    runtime = api.ApiRuntimeContext(
+        discover_instruments=lambda root: instruments,
+        refresh_one=refresh,
+        update_symbol_names=lambda root: {
+            "updated_at": "2026-12-23T00:00:00+00:00",
+            "updated_kinds": ["stock"],
+        },
+        sleep=lambda duration: None,
+    )
+    with api.use_runtime(runtime):
+        api._refresh_worker("refresh-partial-names", {"scope": "all"})
+    result = runtime.jobs["refresh-partial-names"]
+
+    assert result["symbol_names_updated"] is False
+    assert result["symbol_names_updated_kinds"] == ["stock"]
+    assert "etf" in result["symbol_names_error"]
+
+
+def test_refresh_worker_keeps_refreshing_when_name_update_fails():
+    instruments = [InstrumentFile("000001", "stock", "one.csv")]
+    refreshed = []
+
+    def refresh(root, code, kind):
+        refreshed.append(code)
+        return {"code": code, "kind": kind, "rows": 100}
+
+    def failing_names(root):
+        raise RuntimeError("name provider down")
+
+    runtime = api.ApiRuntimeContext(
+        discover_instruments=lambda root: instruments,
+        refresh_one=refresh,
+        update_symbol_names=failing_names,
+        sleep=lambda duration: None,
+    )
+    with api.use_runtime(runtime):
+        api._refresh_worker("refresh-names-failed", {"scope": "all"})
+    result = runtime.jobs["refresh-names-failed"]
+
+    assert result["status"] == "completed"
+    assert result["success_count"] == 1
+    assert result["symbol_names_updated"] is False
+    assert result["symbol_names_error"] == "name provider down"
+    assert refreshed == ["000001"]
 
 
 

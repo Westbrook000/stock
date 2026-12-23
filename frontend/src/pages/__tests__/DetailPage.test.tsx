@@ -165,6 +165,7 @@ describe('DetailPage', () => {
               JSON.stringify({
                 code: '000001',
                 kind: 'stock',
+                name: '1',
                 timeframe: '1d',
                 _bars: bars,
                 _chart_offset: 0,
@@ -228,7 +229,8 @@ describe('DetailPage', () => {
 
     renderDetail();
     await waitFor(() => expect(analysisCalls).toBe(1));
-    expect(screen.getByTestId('detail-symbol-label')).toHaveTextContent('000001');
+    await waitFor(() => expect(screen.getByText('暂无形态')).toBeInTheDocument());
+    expect(screen.getByTestId('detail-symbol-label').textContent).toBe('000001');
 
     fireEvent.click(screen.getByRole('button', { name: '更新当前行情' }));
 

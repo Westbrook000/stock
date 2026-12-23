@@ -100,6 +100,15 @@ describe('ScanResultRowCard watch labels', () => {
 
     rerender(
       <MemoryRouter>
+        <ScanResultRowCard row={{ ...baseRow, name: '1' } as unknown as ScanResultRow} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText('000001').closest('article')).not.toHaveTextContent(
+      '000001 · 股票',
+    );
+
+    rerender(
+      <MemoryRouter>
         <ScanResultRowCard row={{ ...baseRow, name: '平安银行' } as unknown as ScanResultRow} />
       </MemoryRouter>,
     );

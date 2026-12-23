@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Protocol, cast, runtime_checkable
 
@@ -366,6 +366,11 @@ class StorageRepository(Protocol):
     ) -> None: ...
 
     def scan_result_count(self, run_id: str) -> int: ...
+
+    def update_scan_result_names(
+        self,
+        names: Mapping[str, Mapping[str, str]],
+    ) -> int: ...
 
     def query_scan_results(
         self,

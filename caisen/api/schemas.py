@@ -198,6 +198,10 @@ class JobStatusResponse(_ExtensibleModel):
     success_count: Optional[int] = None
     failure_count: Optional[int] = None
     summary: Optional[Dict[str, Any]] = None
+    symbol_names_updated: Optional[bool] = None
+    symbol_names_updated_at: Optional[str] = None
+    symbol_names_updated_kinds: Optional[List[str]] = None
+    symbol_names_error: Optional[str] = None
 
 
 class ChartBar(_ExtensibleModel):

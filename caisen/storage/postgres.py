@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
@@ -518,6 +518,28 @@ class PostgresStorageRepository:
                     .where(ScanResultRow.run_id == run_id)
                 ).scalar_one()
             )
+
+    def update_scan_result_names(
+        self,
+        names: Mapping[str, Mapping[str, str]],
+    ) -> int:
+        rows = [
+            {"name": mapped, "code": str(code), "kind": str(kind)}
+            for kind in ("stock", "etf")
+            for code, mapped in names.get(kind, {}).items()
+            if mapped
+        ]
+        if not rows:
+            return 0
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                text(
+                    "UPDATE scan_results SET name=:name "
+                    "WHERE code=:code AND kind=:kind AND name IS DISTINCT FROM :name"
+                ),
+                rows,
+            )
+            return int(result.rowcount or 0)
 
     def query_scan_results(
         self,

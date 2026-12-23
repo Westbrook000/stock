@@ -148,6 +148,10 @@ _Avoid_: pattern.invalidation field, structure bottom reference, stop loss
 A confirmed **Main Structure**'s bottom support price retained for structural context, distinct from its **Invalidation Reference**.
 _Avoid_: structure invalidation line, neckline invalidation
 
+**Symbol Name**:
+The display name for a local stock or ETF code, cached in `data/symbol_names.json` and refreshed alongside market data; a missing or code-like placeholder falls back to showing the code only.
+_Avoid_: raw code as name, placeholder as name
+
 ## Proposed terminology
 
 **下飘旗形 (Bull Flag)**:

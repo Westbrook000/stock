@@ -11,10 +11,31 @@ SYSTEM_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = SYSTEM_ROOT
 sys.path.insert(0, str(SYSTEM_ROOT))
 
+from caisen.api.services.scan import sync_scan_result_names  # noqa: E402
+from caisen.market_data.names import update_symbol_names  # noqa: E402
 from caisen.market_data.refresh import refresh_one  # noqa: E402
 from caisen.market_data import discover_instruments  # noqa: E402
 
 INSTRUMENT_TIMEOUT_SECONDS = 10
+
+
+def refresh_symbol_names() -> bool:
+    """Update the local symbol-name map without blocking the market refresh."""
+    try:
+        summary = update_symbol_names(REPO_ROOT)
+        print(
+            f"名称表已更新：股票 {summary.get('stock_count', 0)}，"
+            f"ETF {summary.get('etf_count', 0)}",
+            flush=True,
+        )
+    except Exception as error:
+        print(f"名称表更新失败（保留旧名称，继续刷新行情）：{error}", flush=True)
+        return False
+    try:
+        sync_scan_result_names(REPO_ROOT)
+    except Exception as error:
+        print(f"名称同步到扫描结果失败（不影响行情刷新）：{error}", flush=True)
+    return True
 
 
 def refresh_with_timeout(code: str, kind: str) -> dict:
@@ -34,6 +55,7 @@ def refresh_with_timeout(code: str, kind: str) -> dict:
 
 
 def main() -> int:
+    refresh_symbol_names()
     instruments = discover_instruments(REPO_ROOT)
     total = len(instruments)
     successes = 0

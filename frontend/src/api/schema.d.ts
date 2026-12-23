@@ -948,6 +948,14 @@ export interface components {
             summary?: {
                 [key: string]: unknown;
             } | null;
+            /** Symbol Names Updated */
+            symbol_names_updated?: boolean | null;
+            /** Symbol Names Updated At */
+            symbol_names_updated_at?: string | null;
+            /** Symbol Names Updated Kinds */
+            symbol_names_updated_kinds?: string[] | null;
+            /** Symbol Names Error */
+            symbol_names_error?: string | null;
         } & {
             [key: string]: unknown;
         };

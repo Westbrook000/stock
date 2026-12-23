@@ -2871,6 +2871,53 @@
               }
             ],
             "title": "Summary"
+          },
+          "symbol_names_updated": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol Names Updated"
+          },
+          "symbol_names_updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol Names Updated At"
+          },
+          "symbol_names_updated_kinds": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol Names Updated Kinds"
+          },
+          "symbol_names_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol Names Error"
           }
         },
         "additionalProperties": true,

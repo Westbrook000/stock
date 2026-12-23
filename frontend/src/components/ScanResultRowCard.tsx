@@ -15,6 +15,7 @@ import {
 } from '../lib/patternEvidence';
 import { isTerminalPattern } from '../lib/scanFilters';
 import { breakoutStatus, historyPatterns, thumbnailPattern } from '../lib/scanResults';
+import { displaySymbolName } from '../lib/symbolName';
 import { ActionPill } from './ActionPill';
 import { ShapeThumbnail } from './ShapeThumbnail';
 import { WatchLabelPills } from './WatchLabelPills';
@@ -52,9 +53,7 @@ export function ScanResultRowCard({
   const bestWatchHint = bestLabel ? formatWatchLabelDetail(bestLabel, watch?.close) : '';
   const plan = row.selected_plan;
 
-  const rawName = String(row.name ?? '').trim();
-  const hasDistinctName =
-    Boolean(rawName) && !(/^\d+$/.test(rawName) && rawName.padStart(6, '0') === row.code);
+  const displayName = displaySymbolName(row.name, row.code);
 
   const rowWarnings = Array.isArray(row.data_warnings) ? row.data_warnings : [];
   const planWarnings = Array.isArray(plan?.data_warnings) ? plan.data_warnings : [];
@@ -97,10 +96,10 @@ export function ScanResultRowCard({
     >
       <div className="min-w-0">
         <div className="truncate font-semibold text-slate-900">
-          {hasDistinctName ? rawName : row.code}
+          {displayName ?? row.code}
         </div>
         <div className="mt-0.5 text-xs text-slate-500">
-          {hasDistinctName ? `${row.code} · ` : ''}
+          {displayName ? `${row.code} · ` : ''}
           {row.kind === 'etf' ? 'ETF' : '股票'}
         </div>
       </div>

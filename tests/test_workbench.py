@@ -294,9 +294,16 @@ def test_refresh_worker_reports_partial_successes_and_failure_counts():
         if code == "510300":
             raise RuntimeError("provider throttled")
         return {"code": code, "kind": kind, "rows": 100}
+    refreshed_roots = []
+
+    def update_names(root):
+        refreshed_roots.append(root)
+        return {"updated_at": "2026-12-23T00:00:00+00:00", "stock_count": 1, "etf_count": 1}
+
     runtime = api.ApiRuntimeContext(
         discover_instruments=lambda root: instruments,
         refresh_one=refresh,
+        update_symbol_names=update_names,
         sleep=lambda duration: None,
     )
     with api.use_runtime(runtime):
@@ -308,6 +315,8 @@ def test_refresh_worker_reports_partial_successes_and_failure_counts():
     assert result["success_count"] == 1
     assert result["failure_count"] == 1
     assert result["failures"][0]["error"] == "provider throttled"
+    assert result["symbol_names_updated"] is True
+    assert refreshed_roots == [str(runtime.root)]
 
 
 

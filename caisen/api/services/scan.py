@@ -21,6 +21,7 @@ from caisen import (  # pyright: ignore[reportUnknownVariableType]
 from caisen.decision import (  # pyright: ignore[reportUnknownVariableType]
     rank_scan_results as _raw_rank_scan_results,
 )
+from caisen.market_data.names import lookup_symbol_name
 from caisen.research_config import (  # pyright: ignore[reportUnknownVariableType]
     MARKET_RECOGNITION_EXPERIMENT as _RAW_MARKET_RECOGNITION_EXPERIMENT,
     PRODUCTION_SCAN_PATTERN_TYPES as _RAW_PRODUCTION_SCAN_PATTERN_TYPES,
@@ -289,11 +290,13 @@ def _analyze_scan_instrument(
                     "selected_main": selected_main,
                 }
             )
+        resolved_name = lookup_symbol_name(resolved_root, kind, code)
+        bar_name = str(daily["name"].iloc[-1]) if "name" in daily and len(daily) else code
         row: Dict[str, Any] = {
             **decision,
             "patterns": pattern_rows,
             "category": category,
-            "name": str(daily["name"].iloc[-1]) if "name" in daily and len(daily) else code,
+            "name": resolved_name or bar_name,
             "latest_date": str(daily["date"].iloc[-1].date()) if len(daily) else None,
             "latest_close": float(daily["close"].iloc[-1]) if len(daily) else None,
         }
@@ -622,6 +625,22 @@ def _strip_legacy_pattern_fields(item: Dict[str, Any]) -> Dict[str, Any]:
     return cast(Dict[str, Any], cleaned)
 
 
+def _is_placeholder_name(name: str, code: str) -> bool:
+    if not name or name == code:
+        return True
+    return name.isdigit() and len(code) == 6 and name.zfill(6) == code
+
+
+def _apply_symbol_name(root: str, item: Dict[str, Any]) -> Dict[str, Any]:
+    name = str(item.get("name") or "").strip()
+    code = str(item.get("code") or "").strip()
+    if _is_placeholder_name(name, code):
+        resolved = lookup_symbol_name(root, str(item.get("kind") or ""), code)
+        if resolved:
+            return {**item, "name": resolved}
+    return item
+
+
 def scan_results_service(
     scan_id: str,
     q: Optional[str] = None,
@@ -660,8 +679,11 @@ def scan_results_service(
         )
     except ValueError as exc:
         raise HTTPException(400, str(exc))
+    root = str(get_runtime().root)
     return {
-        "items": [_strip_legacy_pattern_fields(item) for item in items],
+        "items": [
+            _apply_symbol_name(root, _strip_legacy_pattern_fields(item)) for item in items
+        ],
         "total": total,
         "page": page,
         "page_size": 50,

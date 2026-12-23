@@ -145,6 +145,9 @@ export function DetailPage() {
   });
 
   const data: AnalysisResponse | undefined = analysisQuery.data;
+  const symbolName = typeof data?.name === 'string' ? data.name.trim() : '';
+  const symbolLabel =
+    symbolName && symbolName !== code ? `${symbolName}（${code}）` : code;
   const allBars: ChartBar[] = useMemo(() => (data?._bars ?? []) as ChartBar[], [data]);
 
   const patterns = useMemo(() => {
@@ -591,7 +594,15 @@ export function DetailPage() {
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">形态详情</h1>
+          <div className="flex flex-wrap items-baseline gap-2">
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900">形态详情</h1>
+            <span
+              className="text-lg font-semibold text-[#176b87]"
+              data-testid="detail-symbol-label"
+            >
+              {symbolLabel}
+            </span>
+          </div>
           <p className="mt-1 text-sm text-slate-500">
             选择标的，查看最新行情、结构点与冻结颈线。
           </p>

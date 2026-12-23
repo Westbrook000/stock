@@ -370,6 +370,8 @@ export interface components {
             code: string;
             /** Kind */
             kind: string;
+            /** Name */
+            name?: string | null;
             /** Timeframe */
             timeframe: string;
             /** Latest Date */

@@ -1107,6 +1107,17 @@
             "type": "string",
             "title": "Kind"
           },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
           "timeframe": {
             "type": "string",
             "title": "Timeframe"
@@ -2661,7 +2672,8 @@
           "recognition_experiment",
           "source_identity",
           "pid",
-          "research_snapshot_date"
+          "research_snapshot_date",
+          "research_snapshot_id"
         ],
         "title": "HealthResponse"
       },

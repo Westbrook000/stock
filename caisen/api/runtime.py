@@ -26,6 +26,7 @@ from caisen.market_data import (  # pyright: ignore[reportUnknownVariableType]
     discover_instruments as _raw_discover_instruments,
     load_daily_bars as _raw_load_daily_bars,
 )
+from caisen.market_data.names import update_symbol_names as _raw_update_symbol_names
 from caisen.market_data.refresh import (  # pyright: ignore[reportUnknownVariableType]
     refresh_one as _raw_refresh_one,
 )
@@ -84,6 +85,9 @@ class ApiRuntimeContext:
     market_data: Optional[Callable[[str, str], Any]] = None
     refresh_one: Callable[[str, str, str], Dict[str, Any]] = cast(
         Callable[[str, str, str], Dict[str, Any]], _raw_refresh_one
+    )
+    update_symbol_names: Callable[[str], Dict[str, Any]] = cast(
+        Callable[[str], Dict[str, Any]], _raw_update_symbol_names
     )
     default_snapshot_root: Callable[[], Path] = _raw_default_snapshot_root
 

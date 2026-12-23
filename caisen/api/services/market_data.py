@@ -33,6 +33,13 @@ def _refresh_worker(job_id: str, params: Dict[str, Any]) -> None:
     }
     jobs[job_id] = payload
     try:
+        try:
+            name_summary = runtime.update_symbol_names(root)
+            payload["symbol_names_updated"] = True
+            payload["symbol_names_updated_at"] = name_summary.get("updated_at")
+        except Exception as error:
+            payload["symbol_names_updated"] = False
+            payload["symbol_names_error"] = str(error)
         inventory = cast(Optional[List[Dict[str, Any]]], params.get("inventory"))
         if inventory is None:
             inventory = [

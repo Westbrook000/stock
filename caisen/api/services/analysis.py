@@ -22,6 +22,8 @@ from caisen.plans import (  # pyright: ignore[reportUnknownVariableType]
     build_trade_plan as _raw_build_trade_plan,
 )
 
+from caisen.market_data.names import lookup_symbol_name
+
 from ..runtime import get_runtime
 from .recognition import (
     DISPLAY_DERIVATION_VERSION,
@@ -143,13 +145,18 @@ def analyze_instrument_service(
 
     runtime = get_runtime()
     if runtime.analyze_instrument is not None:
-        return runtime.analyze_instrument(
-            code=code,
-            kind=kind,
-            timeframe=timeframe,
-            experiment=experiment,
-            request=request,
+        result = dict(
+            runtime.analyze_instrument(
+                code=code,
+                kind=kind,
+                timeframe=timeframe,
+                experiment=experiment,
+                request=request,
+            )
         )
+        if not result.get("name"):
+            result["name"] = lookup_symbol_name(runtime.root, kind, code)
+        return result
     try:
         recognition_cfg = _resolve_recognition_config(experiment)
     except ValueError as exc:
@@ -298,6 +305,7 @@ def analyze_instrument_service(
     return {
         "code": code,
         "kind": kind,
+        "name": lookup_symbol_name(runtime.root, kind, code),
         "timeframe": timeframe,
         "latest_date": latest_daily_date,
         "_bars": chart_bars,

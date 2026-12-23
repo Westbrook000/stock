@@ -302,6 +302,7 @@ def _empty_chart_bars() -> List[ChartBar]:
 class AnalysisResponse(_ExtensibleModel):
     code: str
     kind: str
+    name: Optional[str] = None
     timeframe: str
     latest_date: Optional[str] = None
     bars: List[ChartBar] = Field(default_factory=_empty_chart_bars, alias="_bars")

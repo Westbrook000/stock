@@ -24,7 +24,7 @@ export function ScanQualityFilterBar({
   onResetFilters,
   compact = false,
 }: ScanQualityFilterBarProps) {
-  const activeCount = hasAnyQualityFilter(filters);
+  const hasActiveFilters = hasAnyQualityFilter(filters);
 
   const setField = (key: keyof QualityFilterParams, value: string) => {
     const next: QualityFilterParams = { ...filters, [key]: value };
@@ -45,7 +45,7 @@ export function ScanQualityFilterBar({
           >
             优质精选
           </button>
-          {activeCount && (
+          {hasActiveFilters && (
             <button
               type="button"
               onClick={onResetFilters}
@@ -94,10 +94,36 @@ export function ScanQualityFilterBar({
         </div>
       </div>
 
-      <details open={!compact && activeCount} className="space-y-2">
+      <details open={!compact && hasActiveFilters} className="space-y-2">
         <summary className="cursor-pointer font-medium text-slate-700">
-          展开各形态质量阈值{activeCount ? '（已启用）' : ''}
+          展开各形态质量阈值{hasActiveFilters ? '（已启用）' : ''}
         </summary>
+        <div className="mt-2 flex flex-wrap items-end gap-3 rounded-md border border-slate-200 bg-white px-2.5 py-2">
+          <label className="flex flex-col gap-0.5 text-[11px] text-slate-600">
+            通用形成周期 ≥（天，全部形态）
+            <input
+              type="number"
+              min={0}
+              step={1}
+              placeholder="不限"
+              value={filters.min_formation_days ?? ''}
+              onChange={(e) => setField('min_formation_days', e.target.value)}
+              className="w-40 rounded border border-slate-300 px-2 py-1 text-xs"
+            />
+          </label>
+          <label className="flex flex-col gap-0.5 text-[11px] text-slate-600">
+            通用突破量比 ≥（倍，全部形态）
+            <input
+              type="number"
+              min={0}
+              step={0.1}
+              placeholder="1.5"
+              value={filters.min_volume_ratio ?? ''}
+              onChange={(e) => setField('min_volume_ratio', e.target.value)}
+              className="w-40 rounded border border-slate-300 px-2 py-1 text-xs"
+            />
+          </label>
+        </div>
         <div className="mt-2 grid grid-cols-1 gap-3 md:grid-cols-3">
           <div className="space-y-2 rounded-md border border-slate-200 bg-white p-2.5">
             <div className="font-medium text-slate-800">纯颈线大底 / 收敛三角形底部</div>
@@ -150,7 +176,7 @@ export function ScanQualityFilterBar({
                   className="rounded border border-slate-300 px-2 py-1 text-xs"
                 />
               </label>
-              <label className="flex flex-col gap-0.5 text-[11px] text-slate-600">
+              <label className="col-span-2 flex flex-col gap-0.5 text-[11px] text-slate-600">
                 前置回撤 ≥（0-1）
                 <input
                   type="number"
@@ -160,18 +186,6 @@ export function ScanQualityFilterBar({
                   placeholder="0.40"
                   value={filters.min_prepattern_drawdown ?? ''}
                   onChange={(e) => setField('min_prepattern_drawdown', e.target.value)}
-                  className="rounded border border-slate-300 px-2 py-1 text-xs"
-                />
-              </label>
-              <label className="flex flex-col gap-0.5 text-[11px] text-slate-600">
-                突破量比 ≥（倍）
-                <input
-                  type="number"
-                  min={0}
-                  step={0.1}
-                  placeholder="1.5"
-                  value={filters.min_volume_ratio ?? ''}
-                  onChange={(e) => setField('min_volume_ratio', e.target.value)}
                   className="rounded border border-slate-300 px-2 py-1 text-xs"
                 />
               </label>
@@ -224,27 +238,39 @@ export function ScanQualityFilterBar({
           <div className="space-y-2 rounded-md border border-slate-200 bg-white p-2.5">
             <div className="font-medium text-slate-800">下飘旗形</div>
             <div className="grid grid-cols-2 gap-2">
-              <label className="flex flex-col gap-0.5 text-[11px] text-slate-600">
+              <label className="col-span-2 flex flex-col gap-0.5 text-[11px] text-slate-600">
                 旗面回撤{filters.max_correction_ratio_exclusive === 'true' ? ' <' : ' ≤'}（0-1）
-                <input
-                  type="number"
-                  min={0}
-                  max={1}
-                  step={0.01}
-                  placeholder="0.25"
-                  value={filters.max_correction_ratio ?? ''}
-                  onChange={(e) => {
-                    const next: QualityFilterParams = {
-                      ...filters,
-                      max_correction_ratio: e.target.value,
-                    };
-                    if (!e.target.value.trim()) {
-                      delete next.max_correction_ratio_exclusive;
-                    }
-                    onFiltersChange(next);
-                  }}
-                  className="rounded border border-slate-300 px-2 py-1 text-xs"
-                />
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    placeholder="0.25"
+                    value={filters.max_correction_ratio ?? ''}
+                    onChange={(e) => {
+                      const next: QualityFilterParams = {
+                        ...filters,
+                        max_correction_ratio: e.target.value,
+                      };
+                      if (!e.target.value.trim()) {
+                        delete next.max_correction_ratio_exclusive;
+                      }
+                      onFiltersChange(next);
+                    }}
+                    className="w-full rounded border border-slate-300 px-2 py-1 text-xs"
+                  />
+                  <label className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[11px] text-slate-600">
+                    <input
+                      type="checkbox"
+                      checked={filters.max_correction_ratio_exclusive === 'true'}
+                      onChange={(e) =>
+                        setField('max_correction_ratio_exclusive', e.target.checked ? 'true' : '')
+                      }
+                    />
+                    严格小于
+                  </label>
+                </div>
               </label>
               <label className="flex flex-col gap-0.5 text-[11px] text-slate-600">
                 通道宽度比 ≤（0-1）

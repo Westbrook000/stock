@@ -18,6 +18,7 @@ import {
   breakoutStatus,
   formatPatternQualityLine,
   historyPatterns,
+  isDecisionPattern,
   thumbnailPattern,
 } from '../lib/scanResults';
 import { displaySymbolName } from '../lib/symbolName';
@@ -135,9 +136,7 @@ export function ScanResultRowCard({
                   : '日期未记录';
               const status = breakoutStatus(pattern);
               const qualityLine = formatPatternQualityLine(pattern);
-              const isDecisionPattern =
-                (row.action === 'CONSIDER_BUY' || row.action === 'WATCH') &&
-                pattern.decision_pattern === true;
+              const isDecision = isDecisionPattern(row as unknown as ScanRowLike, pattern);
               const priorHighCleared =
                 pattern.pattern_type === 'bull_flag' &&
                 typeof pattern.quality?.prior_high_cleared === 'boolean'
@@ -153,7 +152,7 @@ export function ScanResultRowCard({
                       {period}
                     </span>
                     <strong className="font-medium text-slate-800">{patternName(pattern)}</strong>
-                    {isDecisionPattern && (
+                    {isDecision && (
                       <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
                         触发
                       </span>

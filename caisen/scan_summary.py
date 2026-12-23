@@ -89,11 +89,14 @@ def _breakout_attempt(pattern):
     return result
 
 
-def _finite_float(value: Any) -> float | None:
+def finite_float(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     f = float(value)
     return f if math.isfinite(f) else None
+
+
+_finite_float = finite_float
 
 
 def _days_between_iso(start: Any, end: Any) -> int | None:

@@ -42,10 +42,10 @@ from .repository import (
     as_any_list,
     as_str_dict,
     beijing_now,
+    filter_matching_patterns,
     has_active_quality_filters,
     is_small_sample_scan_run,
-    pattern_matches_quality,
-    row_quality_sort_value,
+    quality_sort_key,
     canonical_json,
     extract_lifecycle_event_rows,
     format_beijing_timestamp,
@@ -650,34 +650,26 @@ class PostgresStorageRepository:
                 ).all()
             matched_rows: list[tuple[Any, list[dict[str, Any]]]] = []
             for row in rows:
-                matched_patterns: list[dict[str, Any]] = []
-                for raw_p in row.patterns_json:
-                    if not isinstance(raw_p, dict):
-                        continue
-                    p = cast(dict[str, Any], raw_p)
-                    if patterns_set and p.get("pattern_type") not in patterns_set:
-                        continue
-                    if periods_set and p.get("timeframe") not in periods_set:
-                        continue
-                    if require_decision and p.get("decision_pattern") is not True:
-                        continue
-                    if quality_active and not pattern_matches_quality(p, quality_filters):
-                        continue
-                    matched_patterns.append(p)
+                matched_patterns = filter_matching_patterns(
+                    row.patterns_json,
+                    patterns_filter=patterns_set,
+                    periods_filter=periods_set,
+                    require_decision=require_decision,
+                    quality_active=quality_active,
+                    quality_filters=quality_filters,
+                )
                 if (patterns_set or periods_set or quality_active) and not matched_patterns:
                     continue
                 matched_rows.append((row, matched_patterns))
             if sort_by in QUALITY_SORT_KEYS:
-                reverse = sort_order == "desc"
-
-                def _quality_key(item: tuple[Any, list[dict[str, Any]]]) -> tuple[int, float, int]:
-                    r, mp = item
-                    val = row_quality_sort_value(mp or list(r.patterns_json), sort_by, sort_order)
-                    if val is None:
-                        return (1, 0.0, int(r.ordinal))
-                    return (0, -val if reverse else val, int(r.ordinal))
-
-                matched_rows.sort(key=_quality_key)
+                matched_rows.sort(
+                    key=lambda item: quality_sort_key(
+                        item[1] or cast(list[dict[str, Any]], list(item[0].patterns_json)),
+                        sort_by,
+                        sort_order,
+                        int(item[0].ordinal),
+                    )
+                )
             else:
                 attr = sort_by if sort_by != "rank" else "ordinal"
                 reverse = sort_order == "desc"

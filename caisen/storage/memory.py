@@ -16,14 +16,14 @@ from .repository import (
     as_str_dict,
     beijing_now_str,
     extract_lifecycle_event_rows,
+    filter_matching_patterns,
     has_active_quality_filters,
     is_legacy_scan_job,
     is_scan_failure,
     is_small_sample_scan_run,
     normalize_scan_result_row,
-    pattern_matches_quality,
     payload_to_dict,
-    row_quality_sort_value,
+    quality_sort_key,
     validate_lifecycle_event_batch,
 )
 
@@ -402,32 +402,27 @@ class InMemoryStorageRepository:
                 continue
             if kind and row["kind"] != kind:
                 continue
-            matched_patterns: list[dict[str, Any]] = []
-            for p in row["patterns"]:
-                if patterns_filter and p.get("pattern_type") not in patterns_filter:
-                    continue
-                if periods_filter and p.get("timeframe") not in periods_filter:
-                    continue
-                if require_decision and p.get("decision_pattern") is not True:
-                    continue
-                if quality_active and not pattern_matches_quality(p, quality_filters):
-                    continue
-                matched_patterns.append(p)
+            matched_patterns = filter_matching_patterns(
+                row["patterns"],
+                patterns_filter=patterns_filter,
+                periods_filter=periods_filter,
+                require_decision=require_decision,
+                quality_active=quality_active,
+                quality_filters=quality_filters,
+            )
             if (patterns_filter or periods_filter or quality_active) and not matched_patterns:
                 continue
             filtered.append((row, matched_patterns))
 
         if sort_by in QUALITY_SORT_KEYS:
-            reverse = sort_order == "desc"
-
-            def _quality_key(item: tuple[dict[str, Any], list[dict[str, Any]]]) -> tuple[int, float, int]:
-                row, matched = item
-                val = row_quality_sort_value(matched or row["patterns"], sort_by, sort_order)
-                if val is None:
-                    return (1, 0.0, int(row["ordinal"]))
-                return (0, -val if reverse else val, int(row["ordinal"]))
-
-            filtered.sort(key=_quality_key)
+            filtered.sort(
+                key=lambda item: quality_sort_key(
+                    item[1] or item[0]["patterns"],
+                    sort_by,
+                    sort_order,
+                    int(item[0]["ordinal"]),
+                )
+            )
         else:
             sort_col = order_columns[sort_by]
             reverse = sort_order == "desc"

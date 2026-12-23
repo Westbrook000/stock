@@ -4,16 +4,22 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Protocol, cast, runtime_checkable
+from typing import Any, Callable, Optional, Protocol, cast, runtime_checkable
 
-from caisen.scan_summary import scan_summary as _raw_scan_summary  # pyright: ignore[reportUnknownVariableType]
+from caisen.scan_summary import (
+    finite_float as _raw_finite_float,
+    scan_summary as _raw_scan_summary,  # pyright: ignore[reportUnknownVariableType]
+)
 
 _scan_summary: Callable[[dict[str, Any]], dict[str, Any]] = cast(
     Callable[[dict[str, Any]], dict[str, Any]],
     _raw_scan_summary,
+)
+_finite_number: Callable[[Any], Optional[float]] = cast(
+    Callable[[Any], Optional[float]],
+    _raw_finite_float,
 )
 
 BEIJING_TZ = timezone(timedelta(hours=8))
@@ -320,7 +326,9 @@ def is_small_sample_scan_run(params: Mapping[str, Any] | None, total: int) -> bo
     if not isinstance(params, Mapping):
         return False
     limit_val = params.get("limit")
-    if limit_val is None or limit_val == "":
+    if limit_val is None:
+        return False
+    if isinstance(limit_val, str) and not limit_val.strip():
         return False
     return True
 
@@ -333,13 +341,6 @@ def has_active_quality_filters(quality_filters: Mapping[str, Any] | None) -> boo
         for key, value in quality_filters.items()
         if key != "max_correction_ratio_exclusive"
     )
-
-
-def _finite_number(value: Any) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    val = float(value)
-    return val if math.isfinite(val) else None
 
 
 def pattern_matches_quality(
@@ -363,7 +364,7 @@ def pattern_matches_quality(
         if val is None:
             return False
         if exclusive:
-            return val < float(threshold) - 1e-12
+            return val < float(threshold)
         return val <= float(threshold) + 1e-12
 
     min_vol = quality_filters.get("min_volume_ratio")
@@ -450,6 +451,46 @@ def row_quality_sort_value(
     if not pool:
         return None
     return max(pool) if sort_order == "desc" else min(pool)
+
+
+def filter_matching_patterns(
+    patterns: Sequence[Any],
+    *,
+    patterns_filter: set[str],
+    periods_filter: set[str],
+    require_decision: bool,
+    quality_active: bool,
+    quality_filters: Mapping[str, Any] | None,
+) -> list[dict[str, Any]]:
+    """Return patterns on one row that atomically satisfy all active filters."""
+    matched: list[dict[str, Any]] = []
+    for raw_p in patterns:
+        if not isinstance(raw_p, dict):
+            continue
+        p = cast(dict[str, Any], raw_p)
+        if patterns_filter and p.get("pattern_type") not in patterns_filter:
+            continue
+        if periods_filter and p.get("timeframe") not in periods_filter:
+            continue
+        if require_decision and p.get("decision_pattern") is not True:
+            continue
+        if quality_active and not pattern_matches_quality(p, quality_filters):
+            continue
+        matched.append(p)
+    return matched
+
+
+def quality_sort_key(
+    patterns: Sequence[Mapping[str, Any]],
+    sort_by: str,
+    sort_order: str,
+    ordinal: int,
+) -> tuple[int, float, int]:
+    """Build a sort tuple that always places rows missing the metric last."""
+    val = row_quality_sort_value(patterns, sort_by, sort_order)
+    if val is None:
+        return (1, 0.0, int(ordinal))
+    return (0, -val if sort_order == "desc" else val, int(ordinal))
 
 
 @runtime_checkable

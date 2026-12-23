@@ -125,13 +125,19 @@ export function ScanPage() {
     enabled: tab === 'history',
   });
 
+  const [deleteScanError, setDeleteScanError] = useState('');
+
   const deleteScanMutation = useMutation({
     mutationFn: (runId: string) => deleteScan(runId),
     onSuccess: (_res, deletedId) => {
+      setDeleteScanError('');
       queryClient.invalidateQueries({ queryKey: ['scans'] });
       if (urlRunId === deletedId) {
         updateHistoryParams({ run_id: null });
       }
+    },
+    onError: (err: Error) => {
+      setDeleteScanError(`删除任务失败：${err.message}`);
     },
   });
 
@@ -510,6 +516,12 @@ export function ScanPage() {
               删除任务
             </button>
           </div>
+
+          {deleteScanError && (
+            <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-700">
+              {deleteScanError}
+            </div>
+          )}
 
           {/* Overview metrics */}
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">

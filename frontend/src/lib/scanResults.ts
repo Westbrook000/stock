@@ -238,6 +238,21 @@ export function buildScanResultsQuery(params: ScanResultsQueryParams = {}): stri
   return query.toString();
 }
 
+export function isDecisionPattern(
+  row: ScanRowLike,
+  pattern: ScanPatternLike,
+  relevantIds?: Array<string | null | undefined>,
+): boolean {
+  if (row.action !== 'CONSIDER_BUY' && row.action !== 'WATCH') return false;
+  const relevant =
+    relevantIds ??
+    (row.action === 'WATCH'
+      ? (row.watch ?? []).map((item) => item.pattern_id).filter(Boolean)
+      : [row.selected_plan?.pattern_id].filter(Boolean));
+  if (pattern.pattern_id && relevant.includes(pattern.pattern_id)) return true;
+  return pattern.decision_pattern === true;
+}
+
 export function historyPatterns<T extends ScanPatternLike>(
   row: ScanRowLike & { patterns?: T[] },
   options?: HistoryPatternOptions,
@@ -272,12 +287,7 @@ export function historyPatterns<T extends ScanPatternLike>(
                 item.pattern_type === patternType &&
                 !TERMINAL_PATTERN_STATES.has(item.state ?? ''),
             );
-            const triggered = matches.find(
-              (item) =>
-                (item.pattern_id && relevant.includes(item.pattern_id)) ||
-                ((row.action === 'CONSIDER_BUY' || row.action === 'WATCH') &&
-                  item.decision_pattern === true),
-            );
+            const triggered = matches.find((item) => isDecisionPattern(row, item, relevant));
             const sorted = [...matches].sort((a, b) =>
               (b.confirmation_date || b.formed_at || '').localeCompare(
                 a.confirmation_date || a.formed_at || '',
@@ -304,12 +314,7 @@ export function historyPatterns<T extends ScanPatternLike>(
     if (row.summary_version === 2) {
       return matches[0] ? [matches[0]] : [];
     }
-    const triggered = matches.find(
-      (item) =>
-        (item.pattern_id && relevant.includes(item.pattern_id)) ||
-        ((row.action === 'CONSIDER_BUY' || row.action === 'WATCH') &&
-          item.decision_pattern === true),
-    );
+    const triggered = matches.find((item) => isDecisionPattern(row, item, relevant));
     const main = matches.filter((item) => item.selected_main || item.is_main_structure);
     const pool = main.length ? main : matches;
     const latest = pool.reduce<T | null>((best, item) => {

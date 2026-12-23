@@ -442,7 +442,7 @@ def test_scan_history_routes_filter_persisted_results_without_rescanning():
     })
     update_scan_run("history-1", status="completed", progress=1, scanned=1)
 
-    history = api.list_scans(page=1)
+    history = api.list_scans(page=1, include_small=True)
     result = api.scan_results("history-1", q="样本", kind="stock", category="银行", action="WAIT",
                               pattern_types="pure_neckline_bottom", timeframes="1d", page=1, sort="code")
 

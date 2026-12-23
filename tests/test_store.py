@@ -390,7 +390,7 @@ def test_scan_runs_and_normalized_results_persist_and_filter() -> None:
             inventory={"failed_count": 1},
         )
 
-        runs, total = store.list_scan_runs(limit=50, offset=0)
+        runs, total = store.list_scan_runs(limit=50, offset=0, include_small=True)
         results, count = store.query_scan_results(
             "scan-1",
             search="样本",
@@ -419,7 +419,7 @@ def test_scan_runs_and_normalized_results_persist_and_filter() -> None:
         store.update_scan_run("scan-2", status="running", progress=0.5, scanned=0)
         store.save_job("scan-2", {"status": "running", "progress": 0.5}, status="running")
         assert store.interrupt_active_scan_runs() == 1
-        interrupted, _ = store.list_scan_runs(limit=50, offset=0)
+        interrupted, _ = store.list_scan_runs(limit=50, offset=0, include_small=True)
         assert next(run for run in interrupted if run["run_id"] == "scan-2")["status"] == "interrupted"
         old_job = store.get_job("scan-2")
         assert old_job is not None
@@ -520,7 +520,7 @@ def test_legacy_scan_jobs_import_idempotently_and_keep_missing_metadata_explicit
         )
         assert store.import_legacy_scan_jobs() == 0
 
-        runs, total = store.list_scan_runs(limit=50, offset=0)
+        runs, total = store.list_scan_runs(limit=50, offset=0, include_small=True)
         assert total == 3
         failed = next(run for run in runs if run["run_id"] == "legacy-all-failed")
         assert failed["status"] == "failed"
@@ -533,7 +533,7 @@ def test_legacy_scan_jobs_import_idempotently_and_keep_missing_metadata_explicit
         unknown = next(run for run in runs if run["run_id"] == "legacy-missing-failure-count")
         assert unknown["inventory"]["failure_count_known"] is False
         assert store.interrupt_active_scan_runs() == 1
-        interrupted, _ = store.list_scan_runs(limit=50, offset=0)
+        interrupted, _ = store.list_scan_runs(limit=50, offset=0, include_small=True)
         assert next(run for run in interrupted if run["run_id"] == "legacy-running")["status"] == "interrupted"
         assert len(repo.jobs) == 7
         assert repo.jobs["legacy-all-failed"]["status"] == "completed"

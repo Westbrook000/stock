@@ -152,6 +152,26 @@ _Avoid_: structure invalidation line, neckline invalidation
 The display name for a local stock or ETF code, cached in `data/symbol_names.json` and refreshed alongside market data; a missing or code-like placeholder falls back to showing the code only.
 _Avoid_: raw code as name, placeholder as name
 
+**Decision Pattern**:
+The specific pattern instance that actually triggered a scan row's synthesized action (`CONSIDER_BUY` or `WATCH`), distinguishing it from other coexisting patterns on the same symbol.
+_Avoid_: matched pattern, first row pattern
+
+**Action-Shape Linkage**:
+The rule requiring that when a scan-result filter combines an action (`CONSIDER_BUY` or `WATCH`) with shape tags or quality thresholds, the same single pattern instance must satisfy the shape tag, quality thresholds, and be a **Decision Pattern** for that action.
+_Avoid_: row-level AND filter, cross-pattern match
+
+**Pattern Quality Filter**:
+A post-scan filter or sort over completed scan results using per-pattern geometry, duration, slope, position, touch, and volume metrics, without altering recognition rules or backtest execution.
+_Avoid_: recognition gate, **Scan Shape Scope**
+
+**Curated Quality Preset**:
+A transparent, editable bundle of **Pattern Quality Filter** thresholds targeting higher-conviction structures (such as 1-year bases with flatter **Annualized Neckline Slope**, low-position **Support Spring**s, and tight shallow-retrace **Bull Flag**s) rather than an opaque composite score.
+_Avoid_: quality score, S/A/B grade
+
+**Small-Sample Scan Run**:
+A scan run explicitly constrained by a `limit` parameter or having `total <= 10`, treated as a debug or test run and hidden by default from the manual scan history list.
+_Avoid_: failed scan, partial scan
+
 ## Proposed terminology
 
 **下飘旗形 (Bull Flag)**:

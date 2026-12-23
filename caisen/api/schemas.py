@@ -95,6 +95,25 @@ class ScanListResponse(_ExtensibleModel):
     page_size: int
 
 
+class ScanDeleteResponse(_ExtensibleModel):
+    run_id: str
+    deleted: bool
+
+
+class ScanPatternQuality(_ExtensibleModel):
+    formation_days: Optional[int] = None
+    annualized_slope: Optional[float] = None
+    touch_count: Optional[int] = None
+    position_ratio: Optional[float] = None
+    prepattern_drawdown: Optional[float] = None
+    volume_ratio: Optional[float] = None
+    correction_ratio: Optional[float] = None
+    channel_width_ratio: Optional[float] = None
+    pole_gain_pct: Optional[float] = None
+    pole_er: Optional[float] = None
+    prior_high_cleared: Optional[bool] = None
+
+
 class ScanPatternSummary(_PatternContractModel):
     pattern_id: Optional[str] = None
     pattern_type: str
@@ -105,8 +124,10 @@ class ScanPatternSummary(_PatternContractModel):
     confirmation_date: Optional[str] = None
     is_main_structure: Optional[bool] = None
     selected_main: Optional[bool] = None
+    decision_pattern: Optional[bool] = None
     evidence: List[Dict[str, Any]] = []
     thumbnail: Optional[Dict[str, Any]] = None
+    quality: Optional[ScanPatternQuality] = None
 
 
 class ScanSelectedPlan(_ExtensibleModel):

@@ -119,9 +119,22 @@ def interrupt_active_scan_runs() -> int:
     return resolve_repository().interrupt_active_scan_runs()
 
 
-def list_scan_runs(limit: int = 50, offset: int = 0) -> tuple[list[dict[str, Any]], int]:
+def list_scan_runs(
+    limit: int = 50,
+    offset: int = 0,
+    include_small: bool = False,
+) -> tuple[list[dict[str, Any]], int]:
     """List scan runs ordered newest-first."""
-    return resolve_repository().list_scan_runs(limit=limit, offset=offset)
+    return resolve_repository().list_scan_runs(
+        limit=limit,
+        offset=offset,
+        include_small=include_small,
+    )
+
+
+def delete_scan_run(run_id: str) -> bool:
+    """Delete a scan run and its persisted result rows."""
+    return resolve_repository().delete_scan_run(run_id)
 
 
 def get_scan_run(run_id: str) -> dict[str, Any] | None:
@@ -147,6 +160,7 @@ def query_scan_results(
     kind: str | None = None,
     pattern_types: Sequence[str] | None = None,
     timeframes: Sequence[str] | None = None,
+    quality_filters: Mapping[str, Any] | None = None,
     sort_by: str = "rank",
     sort_order: str = "asc",
     limit: int = 50,
@@ -161,6 +175,7 @@ def query_scan_results(
         kind=kind,
         pattern_types=pattern_types,
         timeframes=timeframes,
+        quality_filters=quality_filters,
         sort_by=sort_by,
         sort_order=sort_order,
         limit=limit,

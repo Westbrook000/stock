@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import {
   createScan,
+  deleteScan,
   getHealth,
   getJob,
   getScanResults,
@@ -10,7 +11,14 @@ import {
   startDataRefresh,
   type ScanRunItem,
 } from '../api/caisenApi';
+import { ScanQualityFilterBar } from '../components/ScanQualityFilterBar';
 import { ScanResultRowCard } from '../components/ScanResultRowCard';
+import {
+  EMPTY_QUALITY_FILTERS,
+  qualityFiltersToParamUpdates,
+  readQualityFiltersFromSearch,
+  type QualityFilterParams,
+} from '../lib/scanResults';
 import { JOB_TERMINAL_STATUSES } from '../lib/jobs';
 import {
   ACTION_LABELS,
@@ -67,10 +75,16 @@ export function ScanPage() {
   const historyCategory = searchParams.get('category') ?? '';
   const historySort = searchParams.get('sort') ?? 'rank';
   const historyOrder = searchParams.get('order') ?? 'asc';
+  const includeSmallRuns = searchParams.get('include_small') === 'true';
   const historyPatterns = useMemo(
     () => parseCsvParam(searchParams.get('pattern_types')).filter((p) => p !== 'triangle_top'),
     [searchParams],
   );
+  const historyQuality = useMemo(
+    () => readQualityFiltersFromSearch(searchParams),
+    [searchParams],
+  );
+  const historyQualityKey = useMemo(() => JSON.stringify(historyQuality), [historyQuality]);
 
   // Local draft inputs for the history filter form
   const [draftQ, setDraftQ] = useState(historyQ);
@@ -81,6 +95,7 @@ export function ScanPage() {
   const [draftSort, setDraftSort] = useState(historySort);
   const [draftOrder, setDraftOrder] = useState(historyOrder);
   const [draftPatterns, setDraftPatterns] = useState<string[]>(historyPatterns);
+  const [draftQuality, setDraftQuality] = useState<QualityFilterParams>(historyQuality);
 
   useEffect(() => {
     setDraftQ(historyQ);
@@ -91,6 +106,7 @@ export function ScanPage() {
     setDraftSort(historySort);
     setDraftOrder(historyOrder);
     setDraftPatterns(historyPatterns);
+    setDraftQuality(historyQuality);
   }, [
     historyQ,
     historyKind,
@@ -100,12 +116,23 @@ export function ScanPage() {
     historySort,
     historyOrder,
     historyPatterns,
+    historyQuality,
   ]);
 
   const scansListQuery = useQuery({
-    queryKey: ['scans', 1],
-    queryFn: () => listScans(1),
+    queryKey: ['scans', 1, includeSmallRuns],
+    queryFn: () => listScans(1, includeSmallRuns),
     enabled: tab === 'history',
+  });
+
+  const deleteScanMutation = useMutation({
+    mutationFn: (runId: string) => deleteScan(runId),
+    onSuccess: (_res, deletedId) => {
+      queryClient.invalidateQueries({ queryKey: ['scans'] });
+      if (urlRunId === deletedId) {
+        updateHistoryParams({ run_id: null });
+      }
+    },
   });
 
   const historyRuns = scansListQuery.data?.items ?? [];
@@ -132,6 +159,7 @@ export function ScanPage() {
       historyTimeframes,
       historySort,
       historyOrder,
+      historyQualityKey,
     ],
     queryFn: () =>
       getScanResults(activeRunId, {
@@ -144,6 +172,7 @@ export function ScanPage() {
         timeframes: historyTimeframes,
         sort: historySort,
         order: historyOrder,
+        ...historyQuality,
       }),
     enabled: tab === 'history' && Boolean(activeRunId),
   });
@@ -183,6 +212,13 @@ export function ScanPage() {
     () => parseCsvParam(searchParams.get('new_pattern_types')),
     [searchParams],
   );
+  const newScanSort = searchParams.get('new_sort') ?? 'rank';
+  const newScanOrder = searchParams.get('new_order') ?? 'asc';
+  const newScanQuality = useMemo(
+    () => readQualityFiltersFromSearch(searchParams, 'new_'),
+    [searchParams],
+  );
+  const newScanQualityKey = useMemo(() => JSON.stringify(newScanQuality), [newScanQuality]);
   const newScanPage = Math.max(1, Number(searchParams.get('new_page') ?? '1') || 1);
 
   const [refreshJobId, setRefreshJobId] = useState<string | null>(null);
@@ -224,12 +260,18 @@ export function ScanPage() {
       newScanPage,
       newScanActionFilter,
       newScanShapeFilter.join(','),
+      newScanSort,
+      newScanOrder,
+      newScanQualityKey,
     ],
     queryFn: () =>
       getScanResults(activeJobId!, {
         page: newScanPage,
         action: newScanActionFilter,
         patternTypes: newScanShapeFilter,
+        sort: newScanSort,
+        order: newScanOrder,
+        ...newScanQuality,
       }),
     enabled: tab === 'new' && jobFinishedWithResults,
   });
@@ -431,12 +473,41 @@ export function ScanPage() {
                 )}
               </select>
             </label>
+            <label className="inline-flex items-center gap-1.5 text-xs text-slate-700">
+              <input
+                type="checkbox"
+                checked={includeSmallRuns}
+                onChange={(e) =>
+                  updateHistoryParams({
+                    include_small: e.target.checked ? 'true' : null,
+                  })
+                }
+              />
+              显示小样本/测试任务
+            </label>
             <button
               type="button"
               onClick={() => queryClient.invalidateQueries({ queryKey: ['scans'] })}
               className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
             >
               刷新任务列表
+            </button>
+            <button
+              type="button"
+              disabled={
+                !activeRun ||
+                ['queued', 'running'].includes(activeRun.status) ||
+                deleteScanMutation.isPending
+              }
+              onClick={() => {
+                if (!activeRun?.run_id) return;
+                if (window.confirm('确认删除当前历史扫描任务及其全部结果？此操作不可撤销。')) {
+                  deleteScanMutation.mutate(activeRun.run_id);
+                }
+              }}
+              className="rounded-lg border border-rose-300 bg-white px-3.5 py-2 text-sm font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-40"
+            >
+              删除任务
             </button>
           </div>
 
@@ -531,6 +602,7 @@ export function ScanPage() {
                   sort: draftSort !== 'rank' ? draftSort : null,
                   order: draftOrder !== 'asc' ? draftOrder : null,
                   pattern_types: draftPatterns.length ? draftPatterns.join(',') : null,
+                  ...qualityFiltersToParamUpdates(draftQuality),
                 });
               }}
               className="space-y-3"
@@ -603,6 +675,7 @@ export function ScanPage() {
                       sort: null,
                       order: null,
                       pattern_types: null,
+                      ...qualityFiltersToParamUpdates(EMPTY_QUALITY_FILTERS),
                     });
                   }}
                   className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
@@ -639,34 +712,31 @@ export function ScanPage() {
                         className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
                       />
                     </label>
-                    <label className="flex items-center gap-1.5 text-slate-600">
-                      排序
-                      <select
-                        value={draftSort}
-                        onChange={(e) => setDraftSort(e.target.value)}
-                        className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
-                      >
-                        <option value="rank">保持买入优先</option>
-                        <option value="code">代码</option>
-                        <option value="name">名称</option>
-                        <option value="category">类别</option>
-                        <option value="action">行动</option>
-                      </select>
-                    </label>
-                    <label className="flex items-center gap-1.5 text-slate-600">
-                      顺序
-                      <select
-                        value={draftOrder}
-                        onChange={(e) => setDraftOrder(e.target.value)}
-                        className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
-                      >
-                        <option value="asc">升序</option>
-                        <option value="desc">降序</option>
-                      </select>
-                    </label>
                   </div>
                 </div>
               </details>
+
+              <ScanQualityFilterBar
+                filters={draftQuality}
+                sort={draftSort}
+                order={draftOrder}
+                onFiltersChange={(next) => {
+                  setDraftQuality(next);
+                  updateHistoryParams(qualityFiltersToParamUpdates(next));
+                }}
+                onSortChange={(nextSort, nextOrder) => {
+                  setDraftSort(nextSort);
+                  setDraftOrder(nextOrder);
+                  updateHistoryParams({
+                    sort: nextSort !== 'rank' ? nextSort : null,
+                    order: nextOrder !== 'asc' ? nextOrder : null,
+                  });
+                }}
+                onResetFilters={() => {
+                  setDraftQuality(EMPTY_QUALITY_FILTERS);
+                  updateHistoryParams(qualityFiltersToParamUpdates(EMPTY_QUALITY_FILTERS));
+                }}
+              />
             </form>
 
             {historyResultsQuery.isLoading ? (
@@ -926,7 +996,13 @@ export function ScanPage() {
                   <button
                     type="button"
                     onClick={() => {
-                      updateNewScanParams({ new_action: null, new_pattern_types: null });
+                      updateNewScanParams({
+                        new_action: null,
+                        new_pattern_types: null,
+                        new_sort: null,
+                        new_order: null,
+                        ...qualityFiltersToParamUpdates(EMPTY_QUALITY_FILTERS, 'new_'),
+                      });
                     }}
                     className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
                   >
@@ -964,6 +1040,25 @@ export function ScanPage() {
                     ))}
                 </div>
               )}
+
+              <ScanQualityFilterBar
+                compact
+                filters={newScanQuality}
+                sort={newScanSort}
+                order={newScanOrder}
+                onFiltersChange={(next) => {
+                  updateNewScanParams(qualityFiltersToParamUpdates(next, 'new_'));
+                }}
+                onSortChange={(nextSort, nextOrder) => {
+                  updateNewScanParams({
+                    new_sort: nextSort !== 'rank' ? nextSort : null,
+                    new_order: nextOrder !== 'asc' ? nextOrder : null,
+                  });
+                }}
+                onResetFilters={() => {
+                  updateNewScanParams(qualityFiltersToParamUpdates(EMPTY_QUALITY_FILTERS, 'new_'));
+                }}
+              />
 
               {newScanResultsQuery.isLoading ? (
                 <p className="py-6 text-center text-sm text-slate-500">正在加载扫描结果…</p>

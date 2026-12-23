@@ -90,6 +90,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/scans/{scan_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Scan */
+        delete: operations["delete_scan_api_v1_scans__scan_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/scans/{scan_id}/results": {
         parameters: {
             query?: never;
@@ -1003,6 +1020,15 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** ScanDeleteResponse */
+        ScanDeleteResponse: {
+            /** Run Id */
+            run_id: string;
+            /** Deleted */
+            deleted: boolean;
+        } & {
+            [key: string]: unknown;
+        };
         /** ScanListResponse */
         ScanListResponse: {
             /** Items */
@@ -1013,6 +1039,33 @@ export interface components {
             page: number;
             /** Page Size */
             page_size: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** ScanPatternQuality */
+        ScanPatternQuality: {
+            /** Formation Days */
+            formation_days?: number | null;
+            /** Annualized Slope */
+            annualized_slope?: number | null;
+            /** Touch Count */
+            touch_count?: number | null;
+            /** Position Ratio */
+            position_ratio?: number | null;
+            /** Prepattern Drawdown */
+            prepattern_drawdown?: number | null;
+            /** Volume Ratio */
+            volume_ratio?: number | null;
+            /** Correction Ratio */
+            correction_ratio?: number | null;
+            /** Channel Width Ratio */
+            channel_width_ratio?: number | null;
+            /** Pole Gain Pct */
+            pole_gain_pct?: number | null;
+            /** Pole Er */
+            pole_er?: number | null;
+            /** Prior High Cleared */
+            prior_high_cleared?: boolean | null;
         } & {
             [key: string]: unknown;
         };
@@ -1036,6 +1089,8 @@ export interface components {
             is_main_structure?: boolean | null;
             /** Selected Main */
             selected_main?: boolean | null;
+            /** Decision Pattern */
+            decision_pattern?: boolean | null;
             /**
              * Evidence
              * @default []
@@ -1047,6 +1102,7 @@ export interface components {
             thumbnail?: {
                 [key: string]: unknown;
             } | null;
+            quality?: components["schemas"]["ScanPatternQuality"] | null;
         } & {
             [key: string]: unknown;
         };
@@ -1441,6 +1497,7 @@ export interface operations {
         parameters: {
             query?: {
                 page?: number;
+                include_small?: boolean;
             };
             header?: never;
             path?: never;
@@ -1501,6 +1558,37 @@ export interface operations {
             };
         };
     };
+    delete_scan_api_v1_scans__scan_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanDeleteResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     scan_results_api_v1_scans__scan_id__results_get: {
         parameters: {
             query?: {
@@ -1510,6 +1598,22 @@ export interface operations {
                 action?: string | null;
                 pattern_types?: string | null;
                 timeframes?: string | null;
+                min_formation_days?: number | null;
+                min_bottom_formation_days?: number | null;
+                min_annualized_slope?: number | null;
+                max_bottom_position_ratio?: number | null;
+                min_prepattern_drawdown?: number | null;
+                min_bottom_touch_count?: number | null;
+                max_spring_position_ratio?: number | null;
+                min_spring_touch_count?: number | null;
+                min_spring_formation_days?: number | null;
+                min_volume_ratio?: number | null;
+                max_correction_ratio?: number | null;
+                max_correction_ratio_exclusive?: boolean;
+                max_channel_width_ratio?: number | null;
+                min_pole_gain_pct?: number | null;
+                min_pole_er?: number | null;
+                prior_high_cleared?: boolean | null;
                 page?: number;
                 sort?: string;
                 order?: string;

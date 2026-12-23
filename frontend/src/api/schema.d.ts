@@ -894,6 +894,8 @@ export interface components {
             pid: number;
             /** Research Snapshot Date */
             research_snapshot_date: string;
+            /** Research Snapshot Id */
+            research_snapshot_id: string;
         } & {
             [key: string]: unknown;
         };

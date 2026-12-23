@@ -2643,6 +2643,10 @@
           "research_snapshot_date": {
             "type": "string",
             "title": "Research Snapshot Date"
+          },
+          "research_snapshot_id": {
+            "type": "string",
+            "title": "Research Snapshot Id"
           }
         },
         "additionalProperties": true,

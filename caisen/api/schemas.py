@@ -49,6 +49,7 @@ class HealthResponse(_ExtensibleModel):
     source_identity: Dict[str, Any]
     pid: int
     research_snapshot_date: str
+    research_snapshot_id: str
 
 
 class ScanCreateRequest(_ExtensibleModel):

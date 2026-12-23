@@ -52,6 +52,7 @@ describe('ScanPage workbench slice', () => {
                 source_identity: {},
                 pid: 1,
                 research_snapshot_date: '2026-12-07',
+                research_snapshot_id: 'caisen-full1000-20261207-v1',
               }),
           };
         }
@@ -118,6 +119,10 @@ describe('ScanPage workbench slice', () => {
 
     await waitFor(() => {
       expect(screen.getByText('服务在线')).toBeInTheDocument();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('快照：caisen-full1000-20261207-v1 · 2026-12-07')).toBeInTheDocument();
     });
 
     await waitFor(() => {

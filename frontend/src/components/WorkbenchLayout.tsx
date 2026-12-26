@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
-import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import { NavLink, Outlet, useLocation, useSearchParams } from 'react-router-dom';
 import { getHealth } from '../api/caisenApi';
+import { withWorkbenchContext } from '../lib/workbenchState';
 
 const NAV_ITEMS = [
   { to: '/scan', label: '市场扫描' },
@@ -10,6 +11,7 @@ const NAV_ITEMS = [
 
 export function WorkbenchLayout() {
   const location = useLocation();
+  const [searchParams] = useSearchParams();
   const healthQuery = useQuery({
     queryKey: ['health'],
     queryFn: getHealth,
@@ -39,6 +41,12 @@ export function WorkbenchLayout() {
 
   return (
     <div className="flex min-h-screen bg-[#f4f7f8] text-[#172126]">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-[#122e2d] focus:px-4 focus:py-2 focus:text-xs focus:font-semibold focus:text-white focus:shadow-lg"
+      >
+        跳到主内容
+      </a>
       <aside className="flex w-60 shrink-0 flex-col justify-between bg-[#122e2d] px-4 py-6 text-slate-100">
         <div>
           <div className="mb-8 flex items-center gap-3 px-2">
@@ -64,7 +72,7 @@ export function WorkbenchLayout() {
             {NAV_ITEMS.map((item) => (
               <NavLink
                 key={item.to}
-                to={item.to}
+                to={withWorkbenchContext(item.to, searchParams)}
                 className={({ isActive }) =>
                   `flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
                     isActive
@@ -107,7 +115,7 @@ export function WorkbenchLayout() {
         </div>
       </aside>
 
-      <main className="flex min-w-0 flex-1 flex-col">
+      <main id="main-content" tabIndex={-1} className="flex min-w-0 flex-1 flex-col outline-none">
         <header className="flex items-center justify-between border-b border-slate-200 bg-white px-6 py-3.5 text-sm">
           <span className="text-slate-500">
             研究工作台 <span className="mx-1.5 text-slate-300">/</span>{' '}

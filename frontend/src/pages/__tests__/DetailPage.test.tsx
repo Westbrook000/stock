@@ -395,13 +395,16 @@ describe('DetailPage optimization behaviors', () => {
     expect(screen.queryByText(/日线与周线方向冲突/)).not.toBeInTheDocument();
     expect(screen.queryByText(/量能仅作辅助/)).not.toBeInTheDocument();
     expect(screen.queryByText(/显示 \d+ \/ \d+ 根/)).not.toBeInTheDocument();
-    expect(screen.getByText('查看识别依据').closest('details')).toHaveAttribute('open');
+    const evidenceSummary = screen.getByText('查看识别依据');
+    expect(evidenceSummary.closest('details')).not.toHaveAttribute('open');
+    fireEvent.click(evidenceSummary);
+    expect(evidenceSummary.closest('details')).toHaveAttribute('open');
     expect(screen.getByText('旗杆区间')).toBeInTheDocument();
     expect(screen.getAllByText(/形成 .* ~ .*（9根K）/).length).toBeGreaterThanOrEqual(2);
     expect(screen.queryByText(/引擎 |规则集 |raw-json-should-not-render|unknown_debug_payload/)).not.toBeInTheDocument();
   });
 
-  it('expands only the selected pattern evidence by default', async () => {
+  it('collapses all pattern evidence by default and expands on click', async () => {
     const bars = makeBars(30);
     const base = {
       code: '001313',
@@ -464,8 +467,10 @@ describe('DetailPage optimization behaviors', () => {
 
     await waitFor(() => expect(screen.getAllByText('查看识别依据')).toHaveLength(2));
     const summaries = screen.getAllByText('查看识别依据');
-    expect(summaries[0].closest('details')).toHaveAttribute('open');
+    expect(summaries[0].closest('details')).not.toHaveAttribute('open');
     expect(summaries[1].closest('details')).not.toHaveAttribute('open');
+    fireEvent.click(summaries[0]);
+    expect(summaries[0].closest('details')).toHaveAttribute('open');
     expect(screen.getByText('旗杆')).toBeInTheDocument();
     expect(screen.getByText('支撑底价').closest('details')).toBe(summaries[1].closest('details'));
     expect(screen.getByText('支撑底价').closest('details')).not.toHaveAttribute('open');

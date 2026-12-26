@@ -1,4 +1,4 @@
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import type { ScanResultRow } from '../api/caisenApi';
 import type { ScanRowLike } from '../lib/scanResults';
 import type { ScanReturnLocationState } from '../lib/scanReturn';
@@ -15,6 +15,16 @@ import {
 } from '../lib/patternEvidence';
 import { isTerminalPattern } from '../lib/scanFilters';
 import { breakoutStatus, historyPatterns, thumbnailPattern } from '../lib/scanResults';
+import {
+  encodeReturnParam,
+  makeCompareKey,
+  parseCompareParam,
+  saveCompareSnapshot,
+  saveScanScrollY,
+  toggleCompareParam,
+  withWorkbenchContext,
+  type CompareItemSnapshot,
+} from '../lib/workbenchState';
 import { ActionPill } from './ActionPill';
 import { ShapeThumbnail } from './ShapeThumbnail';
 import { WatchLabelPills } from './WatchLabelPills';
@@ -24,14 +34,17 @@ export function ScanResultRowCard({
   selectedPatternTypes = [],
   selectedTimeframe = '',
   defaultTimeframe = '1d',
+  onBeforeOpenDetail,
 }: {
   row: ScanResultRow;
   selectedPatternTypes?: string[];
   selectedTimeframe?: string;
   defaultTimeframe?: string;
+  onBeforeOpenDetail?: () => void;
 }) {
   const navigate = useNavigate();
   const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
   const timeframeList = selectedTimeframe ? [selectedTimeframe] : ['1d', '1w'];
   const shapes = historyPatterns(row as unknown as ScanRowLike & { patterns?: NonNullable<ScanResultRow['patterns']> }, {
     patternTypes: selectedPatternTypes,
@@ -85,12 +98,49 @@ export function ScanResultRowCard({
       : undefined;
   const cutoff = analysisWindow?.to || row.latest_date;
 
-  const openDetail = () => {
-    const params = new URLSearchParams({
+  const compareKey = makeCompareKey(row.kind === 'etf' ? 'etf' : 'stock', row.code);
+  const compareKeys = parseCompareParam(searchParams.get('compare'));
+  const isCompared = compareKeys.includes(compareKey);
+
+  const buildSnapshot = (): CompareItemSnapshot => {
+    const firstShape = shapes[0] ?? row.patterns?.[0];
+    const tf: '1d' | '1w' = targetTimeframe === '1w' ? '1w' : '1d';
+    return {
+      key: compareKey,
       code: row.code,
-      kind: row.kind,
-      timeframe: targetTimeframe,
-    });
+      kind: row.kind === 'etf' ? 'etf' : 'stock',
+      name: hasDistinctName ? rawName : row.code,
+      action: row.action,
+      timeframe: tf,
+      patternType: firstShape?.pattern_type,
+      patternName: firstShape ? patternName(firstShape) : undefined,
+      latestClose: row.latest_close,
+      plannedRiskPct: plan?.planned_risk_pct ?? null,
+      rewardRisk: plan?.reward_risk ?? null,
+      targetPrice: plan?.measured_target_price ?? null,
+      targetText:
+        plan?.measured_target_price != null
+          ? `首目标 ${formatNumber(plan.measured_target_price)}`
+          : plan?.measured_target_method === 'fixed_20pct_entry_target'
+            ? '固定止盈 +20%'
+            : undefined,
+      cutoff: cutoff || undefined,
+    };
+  };
+
+  const toggleCompare = () => {
+    saveCompareSnapshot(buildSnapshot());
+    const nextKeys = toggleCompareParam(compareKeys, compareKey);
+    const next = new URLSearchParams(searchParams);
+    if (nextKeys.length) next.set('compare', nextKeys.join(','));
+    else next.delete('compare');
+    setSearchParams(next, { replace: true });
+  };
+
+  const openDetail = () => {
+    saveCompareSnapshot(buildSnapshot());
+    saveScanScrollY(location.search, window.scrollY);
+    onBeforeOpenDetail?.();
     const state: ScanReturnLocationState = {
       fromScan: {
         pathname: location.pathname,
@@ -98,12 +148,25 @@ export function ScanResultRowCard({
         scrollY: window.scrollY,
       },
     };
-    navigate(`/detail?${params.toString()}`, { state });
+    const returnParam = encodeReturnParam(location.search);
+    navigate(
+      withWorkbenchContext('/detail', searchParams, {
+        code: row.code,
+        kind: row.kind,
+        timeframe: targetTimeframe,
+        return: returnParam || null,
+      }),
+      { state },
+    );
   };
 
   return (
     <article
-      className="grid grid-cols-1 items-center gap-4 rounded-xl border border-slate-200 bg-white p-4 shadow-2xs transition-colors hover:border-[#176b87]/40 md:grid-cols-[1.2fr_0.9fr_1.6fr_170px_0.8fr_auto]"
+      className={`grid grid-cols-1 items-center gap-4 rounded-xl border bg-white p-4 shadow-2xs transition-colors md:grid-cols-[1.2fr_0.9fr_1.6fr_170px_0.8fr_auto] ${
+        isCompared
+          ? 'border-[#176b87] ring-1 ring-[#176b87]/25'
+          : 'border-slate-200 hover:border-[#176b87]/40'
+      }`}
     >
       <div className="min-w-0">
         <div className="truncate font-semibold text-slate-900">
@@ -182,7 +245,20 @@ export function ScanResultRowCard({
         )}
       </div>
 
-      <div className="flex justify-end">
+      <div className="flex items-center justify-end gap-1.5">
+        <button
+          type="button"
+          aria-pressed={isCompared}
+          onClick={toggleCompare}
+          aria-label={`${isCompared ? '移出对比' : '加入对比'} ${row.code}`}
+          className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+            isCompared
+              ? 'border-[#176b87] bg-[#176b87] text-white'
+              : 'border-slate-300 bg-white text-slate-700 hover:border-[#176b87] hover:text-[#176b87]'
+          }`}
+        >
+          {isCompared ? '已对比' : '+ 对比'}
+        </button>
         <button
           type="button"
           onClick={openDetail}

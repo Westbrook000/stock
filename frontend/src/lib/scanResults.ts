@@ -114,6 +114,158 @@ export function hasAnyQualityFilter(filters: QualityFilterParams): boolean {
   );
 }
 
+export function countActiveQualityFilters(filters: QualityFilterParams): number {
+  return QUALITY_FILTER_KEYS.filter(
+    (key) => key !== 'max_correction_ratio_exclusive' && Boolean(filters[key]?.trim()),
+  ).length;
+}
+
+export function isCuratedQualityPreset(filters: QualityFilterParams): boolean {
+  return QUALITY_FILTER_KEYS.every((key) => {
+    const actual = filters[key]?.trim() ?? '';
+    const expected = CURATED_QUALITY_PRESET[key]?.trim() ?? '';
+    return actual === expected;
+  });
+}
+
+function formatRatioPct(raw: string): string {
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return raw;
+  const pct = num * 100;
+  return `${Number.isInteger(pct) ? pct : pct.toFixed(1)}%`;
+}
+
+export function buildQualityFilterChips(
+  filters: QualityFilterParams,
+  onUpdate: (next: QualityFilterParams) => void,
+): Array<{ id: string; label: string; onRemove: () => void }> {
+  if (!hasAnyQualityFilter(filters)) return [];
+  if (isCuratedQualityPreset(filters)) {
+    return [
+      {
+        id: 'quality-curated-preset',
+        label: '质量：优质精选',
+        onRemove: () => onUpdate({ ...EMPTY_QUALITY_FILTERS }),
+      },
+    ];
+  }
+
+  const removeField = (...keys: Array<keyof QualityFilterParams>) => {
+    const next: QualityFilterParams = { ...filters };
+    for (const k of keys) delete next[k];
+    onUpdate(next);
+  };
+
+  const chips: Array<{ id: string; label: string; onRemove: () => void }> = [];
+  if (filters.min_formation_days?.trim()) {
+    chips.push({
+      id: 'q-min_formation_days',
+      label: `通用形成 ≥ ${filters.min_formation_days}天`,
+      onRemove: () => removeField('min_formation_days'),
+    });
+  }
+  if (filters.min_volume_ratio?.trim()) {
+    chips.push({
+      id: 'q-min_volume_ratio',
+      label: `通用量比 ≥ ${filters.min_volume_ratio}倍`,
+      onRemove: () => removeField('min_volume_ratio'),
+    });
+  }
+  if (filters.min_bottom_formation_days?.trim()) {
+    chips.push({
+      id: 'q-min_bottom_formation_days',
+      label: `大底形成 ≥ ${filters.min_bottom_formation_days}天`,
+      onRemove: () => removeField('min_bottom_formation_days'),
+    });
+  }
+  if (filters.min_annualized_slope?.trim()) {
+    chips.push({
+      id: 'q-min_annualized_slope',
+      label: `年化斜率 ≥ ${formatRatioPct(filters.min_annualized_slope)}`,
+      onRemove: () => removeField('min_annualized_slope'),
+    });
+  }
+  if (filters.max_bottom_position_ratio?.trim()) {
+    chips.push({
+      id: 'q-max_bottom_position_ratio',
+      label: `大底位阶 ≤ ${formatRatioPct(filters.max_bottom_position_ratio)}`,
+      onRemove: () => removeField('max_bottom_position_ratio'),
+    });
+  }
+  if (filters.min_bottom_touch_count?.trim()) {
+    chips.push({
+      id: 'q-min_bottom_touch_count',
+      label: `大底触点 ≥ ${filters.min_bottom_touch_count}次`,
+      onRemove: () => removeField('min_bottom_touch_count'),
+    });
+  }
+  if (filters.min_prepattern_drawdown?.trim()) {
+    chips.push({
+      id: 'q-min_prepattern_drawdown',
+      label: `前置回撤 ≥ ${formatRatioPct(filters.min_prepattern_drawdown)}`,
+      onRemove: () => removeField('min_prepattern_drawdown'),
+    });
+  }
+  if (filters.max_spring_position_ratio?.trim()) {
+    chips.push({
+      id: 'q-max_spring_position_ratio',
+      label: `破底翻位阶 ≤ ${formatRatioPct(filters.max_spring_position_ratio)}`,
+      onRemove: () => removeField('max_spring_position_ratio'),
+    });
+  }
+  if (filters.min_spring_touch_count?.trim()) {
+    chips.push({
+      id: 'q-min_spring_touch_count',
+      label: `支撑触点 ≥ ${filters.min_spring_touch_count}次`,
+      onRemove: () => removeField('min_spring_touch_count'),
+    });
+  }
+  if (filters.min_spring_formation_days?.trim()) {
+    chips.push({
+      id: 'q-min_spring_formation_days',
+      label: `破底翻形成 ≥ ${filters.min_spring_formation_days}天`,
+      onRemove: () => removeField('min_spring_formation_days'),
+    });
+  }
+  if (filters.max_correction_ratio?.trim()) {
+    const op = filters.max_correction_ratio_exclusive === 'true' ? '<' : '≤';
+    chips.push({
+      id: 'q-max_correction_ratio',
+      label: `旗面回撤 ${op} ${formatRatioPct(filters.max_correction_ratio)}`,
+      onRemove: () => removeField('max_correction_ratio', 'max_correction_ratio_exclusive'),
+    });
+  }
+  if (filters.max_channel_width_ratio?.trim()) {
+    chips.push({
+      id: 'q-max_channel_width_ratio',
+      label: `通道宽度比 ≤ ${formatRatioPct(filters.max_channel_width_ratio)}`,
+      onRemove: () => removeField('max_channel_width_ratio'),
+    });
+  }
+  if (filters.min_pole_gain_pct?.trim()) {
+    chips.push({
+      id: 'q-min_pole_gain_pct',
+      label: `旗杆涨幅 ≥ ${formatRatioPct(filters.min_pole_gain_pct)}`,
+      onRemove: () => removeField('min_pole_gain_pct'),
+    });
+  }
+  if (filters.min_pole_er?.trim()) {
+    chips.push({
+      id: 'q-min_pole_er',
+      label: `旗杆效率比 ≥ ${formatRatioPct(filters.min_pole_er)}`,
+      onRemove: () => removeField('min_pole_er'),
+    });
+  }
+  if (filters.prior_high_cleared === 'true') {
+    chips.push({
+      id: 'q-prior_high_cleared',
+      label: '仅已突破前高',
+      onRemove: () => removeField('prior_high_cleared'),
+    });
+  }
+  return chips;
+}
+
 export function formatPatternQualityLine(pattern: ScanPatternLike): string {
   const q = pattern.quality;
   if (!q) return '';

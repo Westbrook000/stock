@@ -614,4 +614,202 @@ describe('AAC Workbench task flow & accessibility', () => {
       expect(screen.getByText('2.50R')).toBeInTheDocument();
     });
   });
+
+  it('toggles curated quality preset, scopes quality reset, shows smart chips, and avoids nested labels', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/v1/health')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                status: 'ok',
+                system: 'caisen',
+                rule_version: 'caisen-v17',
+                app_version: '0.1.0',
+                broker_orders: false,
+                scan_pattern_types: ['pure_neckline_bottom', 'bull_flag'],
+                recognition_experiment: 'unified_bull_flag_market',
+                source_identity: {},
+                pid: 1,
+                research_snapshot_date: '2026-12-07',
+              }),
+          };
+        }
+        if (url.includes('/api/v1/scans?page=1')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                items: [
+                  {
+                    run_id: 'scan-q1',
+                    status: 'completed',
+                    scanned: 1,
+                    total: 1,
+                    created_at: '2026-12-10T10:00:00',
+                    inventory: { stock_count: 1, etf_count: 0 },
+                    params: { timeframes: ['1d'] },
+                  },
+                ],
+                total: 1,
+                page: 1,
+                page_size: 50,
+              }),
+          };
+        }
+        if (url.includes('/api/v1/scans/scan-q1/results')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({ items: [], total: 0, page: 1, page_size: 50, detail_notice: '' }),
+          };
+        }
+        return { ok: false, status: 404, text: async () => '{}' };
+      }),
+    );
+
+    const { container } = renderApp('/scan?tab=history&run_id=scan-q1&action=CONSIDER_BUY');
+
+    const buyBtn = await screen.findByRole('button', { name: /^可考虑买入/ });
+    expect(buyBtn).toHaveAttribute('aria-pressed', 'true');
+
+    // Single unified <details> panel on History tab
+    const detailsEls = container.querySelectorAll('details');
+    expect(detailsEls).toHaveLength(1);
+    expect(detailsEls[0].querySelector('summary')).toHaveTextContent(/高级筛选与质量阈值/);
+
+    // Zero nested <label> elements (WCAG fix)
+    expect(container.querySelectorAll('label label')).toHaveLength(0);
+
+    // 严格小于 disabled when 旗面回撤 is empty
+    const exclusiveCheckbox = screen.getByRole('checkbox', { name: '严格小于' });
+    expect(exclusiveCheckbox).toBeDisabled();
+
+    // Activate 优质精选 -> aria-pressed=true, single summary chip
+    const presetBtn = screen.getByRole('button', { name: '优质精选' });
+    expect(presetBtn).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(presetBtn);
+    await waitFor(() => {
+      expect(presetBtn).toHaveAttribute('aria-pressed', 'true');
+    });
+    expect(screen.getByRole('button', { name: /质量：优质精选/ })).toBeInTheDocument();
+
+    // Second click on 优质精选 toggles OFF quality filters ONLY (keeps 可考虑买入)
+    fireEvent.click(presetBtn);
+    await waitFor(() => {
+      expect(presetBtn).toHaveAttribute('aria-pressed', 'false');
+    });
+    expect(screen.queryByRole('button', { name: /质量：优质精选/ })).not.toBeInTheDocument();
+    expect(buyBtn).toHaveAttribute('aria-pressed', 'true');
+
+    // Activate preset again, then edit one threshold -> preset deactivates & individual chip appears
+    fireEvent.click(presetBtn);
+    await waitFor(() => expect(presetBtn).toHaveAttribute('aria-pressed', 'true'));
+    const bottomDaysInput = screen.getByPlaceholderText('365');
+    fireEvent.change(bottomDaysInput, { target: { value: '180' } });
+    fireEvent.blur(bottomDaysInput);
+    await waitFor(() => {
+      expect(presetBtn).toHaveAttribute('aria-pressed', 'false');
+      expect(screen.getByRole('button', { name: /大底形成 ≥ 180天/ })).toBeInTheDocument();
+    });
+
+    // 清空质量筛选 clears ONLY quality params, keeping action=CONSIDER_BUY
+    fireEvent.click(screen.getByRole('button', { name: '清空质量筛选' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: /大底形成 ≥ 180天/ })).not.toBeInTheDocument();
+    });
+    expect(buyBtn).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('announces scan run deletion success via dismissible aria-live status banner', async () => {
+    let deleted = false;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method || 'GET';
+        if (url.includes('/api/v1/health')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                status: 'ok',
+                system: 'caisen',
+                rule_version: 'caisen-v17',
+                app_version: '0.1.0',
+                broker_orders: false,
+                scan_pattern_types: ['pure_neckline_bottom'],
+                recognition_experiment: 'unified_bull_flag_market',
+                source_identity: {},
+                pid: 1,
+                research_snapshot_date: '2026-12-07',
+              }),
+          };
+        }
+        if (url.includes('/api/v1/scans/scan-del') && method === 'DELETE') {
+          deleted = true;
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ run_id: 'scan-del', deleted: true }),
+          };
+        }
+        if (url.includes('/api/v1/scans?page=1')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                items: deleted
+                  ? []
+                  : [
+                      {
+                        run_id: 'scan-del',
+                        status: 'completed',
+                        scanned: 10,
+                        total: 10,
+                        created_at: '2026-12-10T10:00:00',
+                        inventory: { stock_count: 10, etf_count: 0 },
+                        params: { timeframes: ['1d'] },
+                      },
+                    ],
+                total: deleted ? 0 : 1,
+                page: 1,
+                page_size: 50,
+              }),
+          };
+        }
+        if (url.includes('/results')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({ items: [], total: 0, page: 1, page_size: 50, detail_notice: '' }),
+          };
+        }
+        return { ok: false, status: 404, text: async () => '{}' };
+      }),
+    );
+
+    renderApp('/scan?tab=history&run_id=scan-del');
+    const delBtn = await screen.findByRole('button', { name: '删除任务' });
+    await waitFor(() => expect(delBtn).not.toBeDisabled());
+    fireEvent.click(delBtn);
+    fireEvent.click(screen.getByRole('button', { name: '确认删除' }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/已删除扫描任务/)).toBeInTheDocument();
+    });
+    const statusBanner = screen.getByText(/已删除扫描任务/).closest('[role="status"]');
+    expect(statusBanner).toHaveAttribute('aria-live', 'polite');
+    fireEvent.click(screen.getByRole('button', { name: '关闭删除提示' }));
+    expect(screen.queryByText(/已删除扫描任务/)).not.toBeInTheDocument();
+  });
 });

@@ -351,3 +351,28 @@ def test_postgres_watch_label_filter_matches_the_same_scoped_watch_entry(
     )
     assert spring_total == 1
     assert [row["code"] for row in spring_rows] == ["000001"]
+
+
+def test_postgres_update_scan_result_names_enables_name_search(
+    pg_repo: PostgresStorageRepository,
+) -> None:
+    store.create_scan_run("pg-names", {}, total=2)
+    store.save_scan_result(
+        "pg-names",
+        0,
+        {"code": "000001", "kind": "stock", "name": "1", "action": "WAIT", "patterns": []},
+    )
+    store.save_scan_result(
+        "pg-names",
+        1,
+        {"code": "510300", "kind": "etf", "name": "510300", "action": "WAIT", "patterns": []},
+    )
+
+    changed = store.update_scan_result_names(
+        {"stock": {"000001": "平安银行"}, "etf": {"510300": "沪深300ETF"}}
+    )
+
+    assert changed == 2
+    rows, total = store.query_scan_results("pg-names", search="平安银行")
+    assert total == 1
+    assert rows[0]["name"] == "平安银行"

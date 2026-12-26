@@ -22,6 +22,8 @@ from caisen.plans import (  # pyright: ignore[reportUnknownVariableType]
     build_trade_plan as _raw_build_trade_plan,
 )
 
+from caisen.market_data.names import resolve_display_name
+
 from ..runtime import get_runtime
 from .recognition import (
     DISPLAY_DERIVATION_VERSION,
@@ -143,13 +145,22 @@ def analyze_instrument_service(
 
     runtime = get_runtime()
     if runtime.analyze_instrument is not None:
-        return runtime.analyze_instrument(
-            code=code,
-            kind=kind,
-            timeframe=timeframe,
-            experiment=experiment,
-            request=request,
+        result = dict(
+            runtime.analyze_instrument(
+                code=code,
+                kind=kind,
+                timeframe=timeframe,
+                experiment=experiment,
+                request=request,
+            )
         )
+        result["name"] = resolve_display_name(
+            runtime.root,
+            kind,
+            code,
+            result.get("name"),
+        )
+        return result
     try:
         recognition_cfg = _resolve_recognition_config(experiment)
     except ValueError as exc:
@@ -268,6 +279,8 @@ def analyze_instrument_service(
     ]
     other_tf = "1w" if timeframe == "1d" else "1d"
     other_patterns = decision_patterns_by_tf[other_tf]
+    symbol_bar_name = str(daily["name"].iloc[-1]) if "name" in daily and len(daily) else None
+    symbol_name = resolve_display_name(runtime.root, kind, code, symbol_bar_name)
     directions = {p.direction for p in decision_patterns_by_tf[timeframe] if p.state == "confirmed"}
     other_directions = {p.direction for p in other_patterns if p.state == "confirmed"}
     decision = runtime.synthesize_decision(
@@ -298,6 +311,7 @@ def analyze_instrument_service(
     return {
         "code": code,
         "kind": kind,
+        "name": symbol_name,
         "timeframe": timeframe,
         "latest_date": latest_daily_date,
         "_bars": chart_bars,

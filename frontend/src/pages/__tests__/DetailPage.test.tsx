@@ -183,6 +183,7 @@ describe('DetailPage', () => {
               JSON.stringify({
                 code: '000001',
                 kind: 'stock',
+                name: '1',
                 timeframe: '1d',
                 _bars: bars,
                 _chart_offset: 0,
@@ -246,6 +247,8 @@ describe('DetailPage', () => {
 
     renderDetail();
     await waitFor(() => expect(analysisCalls).toBe(1));
+    await waitFor(() => expect(screen.getByText('暂无形态')).toBeInTheDocument());
+    expect(screen.getByTestId('detail-symbol-label').textContent).toBe('000001');
 
     fireEvent.click(screen.getByRole('button', { name: '更新当前行情' }));
 
@@ -254,6 +257,70 @@ describe('DetailPage', () => {
     });
     expect(analysisCalls).toBeGreaterThanOrEqual(2);
     expect(screen.getAllByText(/AkShare Sina daily history/).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('shows the resolved stock name with its code in the page header', async () => {
+    const bars = makeBars(20);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/v1/analysis')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                code: '000001',
+                kind: 'stock',
+                name: '平安银行',
+                timeframe: '1d',
+                _bars: bars,
+                _chart_offset: 0,
+                chart_is_preview: false,
+                strategy_version: 'daily_four_patterns_measured_target_v2',
+                target_method: 'signal_pattern_first_measured_target',
+                display_derivation_version: 'v1',
+                recognition_experiment: 'baseline',
+                timeframe_comparison: {
+                  requested: '1d',
+                  other_timeframe: '1w',
+                  other_confirmed_patterns: [],
+                  conflict: false,
+                },
+                patterns: [],
+                decision: {
+                  action: 'WAIT',
+                  explanation: '暂无形态',
+                  reason_codes: ['no_current_pattern'],
+                  patterns: [],
+                  timeframe_conflict: false,
+                  rank: { confirmed_timeframes: 0 },
+                },
+              }),
+          };
+        }
+        if (url.includes('/api/v1/health')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                status: 'ok',
+                rule_version: 'test',
+                research_snapshot_date: '2026-01-01',
+              }),
+          };
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }),
+    );
+
+    renderDetail();
+
+    await waitFor(() => {
+      expect(screen.getByTestId('detail-symbol-label')).toHaveTextContent('平安银行（000001）');
+    });
   });
 });
 

@@ -52,6 +52,7 @@ import {
 } from '../lib/patternEvidence';
 import { buildPatternEvidenceSections } from '../lib/patternEvidenceSections';
 import { formatPatternStatusLine } from '../lib/patternFormation';
+import { displaySymbolName } from '../lib/symbolName';
 import { JOB_TERMINAL_STATUSES } from '../lib/jobs';
 import { formatRefreshSummary, type RefreshJobLike } from '../lib/refreshReport';
 import { isTerminalPattern } from '../lib/scanFilters';
@@ -269,6 +270,8 @@ export function DetailPage() {
   });
 
   const data: AnalysisResponse | undefined = analysisQuery.data;
+  const symbolName = displaySymbolName(data?.name, code);
+  const symbolLabel = symbolName ? `${symbolName}（${code}）` : code;
   const allBars: ChartBar[] = useMemo(() => (data?._bars ?? []) as ChartBar[], [data]);
 
   const patterns = useMemo(() => {
@@ -893,12 +896,15 @@ export function DetailPage() {
             </div>
           )}
 
-          <div>
+          <div className="flex flex-wrap items-baseline gap-2">
             <h1 className="inline text-base font-bold tracking-tight text-slate-900">
               形态详情
             </h1>
-            <span className="ml-2 text-xs text-slate-600">
-              {code} · {kind === 'etf' ? 'ETF' : '股票'}
+            <span
+              className="text-sm font-semibold text-[#176b87]"
+              data-testid="detail-symbol-label"
+            >
+              {symbolLabel}
             </span>
           </div>
         </div>

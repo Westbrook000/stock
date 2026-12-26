@@ -14,7 +14,14 @@ import {
   type WatchLike,
 } from '../lib/patternEvidence';
 import { isTerminalPattern } from '../lib/scanFilters';
-import { breakoutStatus, historyPatterns, thumbnailPattern } from '../lib/scanResults';
+import {
+  breakoutStatus,
+  formatPatternQualityLine,
+  historyPatterns,
+  isDecisionPattern,
+  thumbnailPattern,
+} from '../lib/scanResults';
+import { displaySymbolName } from '../lib/symbolName';
 import {
   applyCompareKeysToParams,
   encodeReturnParam,
@@ -75,9 +82,7 @@ export function ScanResultRowCard({
   const bestWatchHint = bestLabel ? formatWatchLabelDetail(bestLabel, watch?.close) : '';
   const plan = row.selected_plan;
 
-  const rawName = String(row.name ?? '').trim();
-  const hasDistinctName =
-    Boolean(rawName) && !(/^\d+$/.test(rawName) && rawName.padStart(6, '0') === row.code);
+  const displayName = displaySymbolName(row.name, row.code);
 
   const rowWarnings = Array.isArray(row.data_warnings) ? row.data_warnings : [];
   const planWarnings = Array.isArray(plan?.data_warnings) ? plan.data_warnings : [];
@@ -110,7 +115,7 @@ export function ScanResultRowCard({
       key: compareKey,
       code: row.code,
       kind: row.kind === 'etf' ? 'etf' : 'stock',
-      name: hasDistinctName ? rawName : row.code,
+      name: displayName || row.code,
       action: row.action,
       timeframe: tf,
       patternType: firstShape?.pattern_type,
@@ -168,10 +173,10 @@ export function ScanResultRowCard({
     >
       <div className="min-w-0">
         <div className="truncate font-semibold text-slate-900">
-          {hasDistinctName ? rawName : row.code}
+          {displayName ?? row.code}
         </div>
         <div className="mt-0.5 text-xs text-slate-500">
-          {hasDistinctName ? `${row.code} · ` : ''}
+          {displayName ? `${row.code} · ` : ''}
           {row.kind === 'etf' ? 'ETF' : '股票'}
         </div>
       </div>
@@ -201,19 +206,47 @@ export function ScanResultRowCard({
                   ? `形成 ${pattern.formed_at}`
                   : '日期未记录';
               const status = breakoutStatus(pattern);
+              const qualityLine = formatPatternQualityLine(pattern);
+              const isDecision = isDecisionPattern(row as unknown as ScanRowLike, pattern);
+              const priorHighCleared =
+                pattern.pattern_type === 'bull_flag' &&
+                typeof pattern.quality?.prior_high_cleared === 'boolean'
+                  ? pattern.quality.prior_high_cleared
+                  : null;
               return (
                 <li
                   key={pattern.pattern_id || `${pattern.timeframe}-${pattern.pattern_type}-${idx}`}
-                  className="flex flex-wrap items-baseline gap-x-1.5 text-xs"
+                  className="space-y-0.5 text-xs"
                 >
-                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">
-                    {period}
-                  </span>
-                  <strong className="font-medium text-slate-800">{patternName(pattern)}</strong>
-                  <span className="text-slate-500">
-                    {eventText}
-                    {status ? ` · ${status}` : ''}
-                  </span>
+                  <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">
+                      {period}
+                    </span>
+                    <strong className="font-medium text-slate-800">{patternName(pattern)}</strong>
+                    {isDecision && (
+                      <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
+                        触发
+                      </span>
+                    )}
+                    {priorHighCleared !== null && (
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                          priorHighCleared
+                            ? 'bg-amber-50 text-amber-800'
+                            : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {priorHighCleared ? '已破前高' : '未破前高'}
+                      </span>
+                    )}
+                    <span className="text-slate-500">
+                      {eventText}
+                      {status ? ` · ${status}` : ''}
+                    </span>
+                  </div>
+                  {qualityLine && (
+                    <div className="pl-0.5 text-[11px] text-slate-500">{qualityLine}</div>
+                  )}
                 </li>
               );
             })}

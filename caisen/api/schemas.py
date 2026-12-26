@@ -49,6 +49,7 @@ class HealthResponse(_ExtensibleModel):
     source_identity: Dict[str, Any]
     pid: int
     research_snapshot_date: str
+    research_snapshot_id: str
 
 
 class ScanCreateRequest(_ExtensibleModel):
@@ -104,6 +105,25 @@ class ScanBreakoutAttempt(_ExtensibleModel):
     events: Optional[List[Dict[str, Any]]] = None
 
 
+class ScanDeleteResponse(_ExtensibleModel):
+    run_id: str
+    deleted: bool
+
+
+class ScanPatternQuality(_ExtensibleModel):
+    formation_days: Optional[int] = None
+    annualized_slope: Optional[float] = None
+    touch_count: Optional[int] = None
+    position_ratio: Optional[float] = None
+    prepattern_drawdown: Optional[float] = None
+    volume_ratio: Optional[float] = None
+    correction_ratio: Optional[float] = None
+    channel_width_ratio: Optional[float] = None
+    pole_gain_pct: Optional[float] = None
+    pole_er: Optional[float] = None
+    prior_high_cleared: Optional[bool] = None
+
+
 class ScanPatternSummary(_PatternContractModel):
     pattern_id: Optional[str] = None
     pattern_type: str
@@ -114,9 +134,11 @@ class ScanPatternSummary(_PatternContractModel):
     confirmation_date: Optional[str] = None
     is_main_structure: Optional[bool] = None
     selected_main: Optional[bool] = None
+    decision_pattern: Optional[bool] = None
     evidence: List[Dict[str, Any]] = []
     thumbnail: Optional[Dict[str, Any]] = None
     breakout_attempt: Optional[ScanBreakoutAttempt] = None
+    quality: Optional[ScanPatternQuality] = None
 
 
 class ScanSelectedPlan(_ExtensibleModel):
@@ -208,6 +230,10 @@ class JobStatusResponse(_ExtensibleModel):
     success_count: Optional[int] = None
     failure_count: Optional[int] = None
     summary: Optional[Dict[str, Any]] = None
+    symbol_names_updated: Optional[bool] = None
+    symbol_names_updated_at: Optional[str] = None
+    symbol_names_updated_kinds: Optional[List[str]] = None
+    symbol_names_error: Optional[str] = None
 
 
 class ChartBar(_ExtensibleModel):
@@ -312,6 +338,7 @@ def _empty_chart_bars() -> List[ChartBar]:
 class AnalysisResponse(_ExtensibleModel):
     code: str
     kind: str
+    name: Optional[str] = None
     timeframe: str
     latest_date: Optional[str] = None
     bars: List[ChartBar] = Field(default_factory=_empty_chart_bars, alias="_bars")

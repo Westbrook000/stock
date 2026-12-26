@@ -41,6 +41,7 @@ describe('ScanResultRowCard watch labels', () => {
         <ScanResultRowCard row={row} />
       </MemoryRouter>,
     );
+    expect(screen.getByText('平安银行').closest('article')).toHaveTextContent('000001 · 股票');
     const pending = screen.getByText('站上颈线待确认');
     expect(pending).toHaveAttribute('data-label-kind', 'pending_breakout_confirmation');
     expect(pending.className).toContain('bg-sky-50');
@@ -216,4 +217,39 @@ describe('ScanResultRowCard watch labels', () => {
     expect(screen.getByTestId('detail-location')).toHaveTextContent('timeframe=1w');
   });
 
+  it('falls back to the code when the name is missing or equals the code', () => {
+    const baseRow = {
+      summary_version: 2,
+      code: '000001',
+      kind: 'stock',
+      action: 'WAIT',
+      reason_codes: [],
+      patterns: [],
+    };
+    const { rerender } = render(
+      <MemoryRouter>
+        <ScanResultRowCard row={{ ...baseRow, name: '000001' } as unknown as ScanResultRow} />
+      </MemoryRouter>,
+    );
+    const card = screen.getByText('000001').closest('article');
+    expect(card).not.toBeNull();
+    expect(card).not.toHaveTextContent('000001 · 股票');
+    expect(screen.getByText('股票')).toBeInTheDocument();
+
+    rerender(
+      <MemoryRouter>
+        <ScanResultRowCard row={{ ...baseRow, name: '1' } as unknown as ScanResultRow} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText('000001').closest('article')).not.toHaveTextContent(
+      '000001 · 股票',
+    );
+
+    rerender(
+      <MemoryRouter>
+        <ScanResultRowCard row={{ ...baseRow, name: '平安银行' } as unknown as ScanResultRow} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText('平安银行').closest('article')).toHaveTextContent('000001 · 股票');
+  });
 });

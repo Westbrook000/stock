@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import (
     Engine,
     and_,
     create_engine,
+    delete,
     func,
     literal,
     or_,
@@ -34,11 +35,18 @@ from .models import (
 )
 from .repository import (
     DEFAULT_DATABASE_URL,
+    LINKED_ACTION_TYPES,
+    QUALITY_SORT_KEYS,
+    SMALL_SAMPLE_TOTAL_THRESHOLD,
     UNSET,
     LifecycleEventConflict,
     as_any_list,
     as_str_dict,
     beijing_now,
+    filter_matching_patterns,
+    has_active_quality_filters,
+    is_small_sample_scan_run,
+    quality_sort_key,
     canonical_json,
     extract_lifecycle_event_rows,
     format_beijing_timestamp,
@@ -443,18 +451,32 @@ class PostgresStorageRepository:
         *,
         limit: int = 50,
         offset: int = 0,
+        include_small: bool = False,
     ) -> tuple[list[dict[str, Any]], int]:
         with Session(self._engine) as session:
-            total = int(
-                session.scalar(select(func.count()).select_from(ScanRunRow)) or 0
-            )
-            rows = session.scalars(
-                select(ScanRunRow)
-                .order_by(ScanRunRow.created_at.desc(), ScanRunRow.run_id.desc())
-                .limit(int(limit))
-                .offset(int(offset))
-            ).all()
+            stmt = select(ScanRunRow).order_by(ScanRunRow.created_at.desc(), ScanRunRow.run_id.desc())
+            if include_small:
+                total = int(
+                    session.scalar(select(func.count()).select_from(ScanRunRow)) or 0
+                )
+                rows = session.scalars(stmt.limit(int(limit)).offset(int(offset))).all()
+            else:
+                all_rows = session.scalars(
+                    stmt.where(ScanRunRow.total > SMALL_SAMPLE_TOTAL_THRESHOLD)
+                ).all()
+                filtered_rows = [
+                    row
+                    for row in all_rows
+                    if not is_small_sample_scan_run(row.params_json, int(row.total or 0))
+                ]
+                total = len(filtered_rows)
+                rows = filtered_rows[int(offset) : int(offset) + int(limit)]
         return [self._scan_run_to_dict(row) for row in rows], total
+
+    def delete_scan_run(self, run_id: str) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(delete(ScanRunRow).where(ScanRunRow.run_id == run_id))
+            return bool((result.rowcount or 0) > 0)
 
     def save_scan_result(
         self,
@@ -520,6 +542,28 @@ class PostgresStorageRepository:
                 ).scalar_one()
             )
 
+    def update_scan_result_names(
+        self,
+        names: Mapping[str, Mapping[str, str]],
+    ) -> int:
+        rows = [
+            {"name": mapped, "code": str(code), "kind": str(kind)}
+            for kind in ("stock", "etf")
+            for code, mapped in names.get(kind, {}).items()
+            if mapped
+        ]
+        if not rows:
+            return 0
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                text(
+                    "UPDATE scan_results SET name=:name "
+                    "WHERE code=:code AND kind=:kind AND name IS DISTINCT FROM :name"
+                ),
+                rows,
+            )
+            return int(result.rowcount or 0)
+
     def query_scan_results(
         self,
         run_id: str,
@@ -531,6 +575,7 @@ class PostgresStorageRepository:
         pattern_types: Sequence[str] | None = None,
         timeframes: Sequence[str] | None = None,
         watch_label_kinds: Sequence[str] | None = None,
+        quality_filters: Mapping[str, Any] | None = None,
         sort_by: str = "rank",
         sort_order: str = "asc",
         limit: int = 50,
@@ -543,7 +588,10 @@ class PostgresStorageRepository:
             "category": ScanResultRow.category,
             "action": ScanResultRow.action,
         }
-        if sort_by not in order_columns or sort_order not in ("asc", "desc"):
+        if (
+            (sort_by not in order_columns and sort_by not in QUALITY_SORT_KEYS)
+            or sort_order not in ("asc", "desc")
+        ):
             raise ValueError("invalid scan result sort")
 
         conditions: list[Any] = [ScanResultRow.run_id == run_id]
@@ -564,7 +612,11 @@ class PostgresStorageRepository:
 
         patterns = list(dict.fromkeys(pattern_types or []))
         periods = list(dict.fromkeys(timeframes or []))
-        if patterns or periods:
+        quality_active = has_active_quality_filters(quality_filters)
+        require_decision = bool(action in LINKED_ACTION_TYPES) and bool(
+            patterns or periods or quality_active
+        )
+        if patterns or periods or require_decision:
             elem = (
                 func.jsonb_array_elements(ScanResultRow.patterns_json)
                 .table_valued("value")
@@ -575,6 +627,8 @@ class PostgresStorageRepository:
                 sub_clauses.append(elem.c.value.op("->>")("pattern_type").in_(patterns))
             if periods:
                 sub_clauses.append(elem.c.value.op("->>")("timeframe").in_(periods))
+            if require_decision:
+                sub_clauses.append(elem.c.value.op("->>")("decision_pattern") == "true")
             conditions.append(select(text("1")).select_from(elem).where(and_(*sub_clauses)).exists())
 
         labels = list(dict.fromkeys(watch_label_kinds or []))
@@ -645,33 +699,79 @@ class PostgresStorageRepository:
             )
 
         where_expr = and_(*conditions)
-        order_col = order_columns[sort_by]
-        ordered_col = order_col.asc() if sort_order == "asc" else order_col.desc()
-
-        with self._engine.connect() as conn:
-            total = int(
-                conn.execute(
-                    select(func.count()).select_from(ScanResultRow).where(where_expr)
-                ).scalar_one()
-            )
-            rows = conn.execute(
-                select(
-                    ScanResultRow.payload_json,
-                    ScanResultRow.patterns_json,
-                    ScanResultRow.code,
-                    ScanResultRow.kind,
-                    ScanResultRow.name,
-                    ScanResultRow.category,
-                    ScanResultRow.action,
+        if quality_active or sort_by in QUALITY_SORT_KEYS:
+            patterns_set = set(patterns)
+            periods_set = set(periods)
+            with self._engine.connect() as conn:
+                rows = conn.execute(
+                    select(
+                        ScanResultRow.ordinal,
+                        ScanResultRow.payload_json,
+                        ScanResultRow.patterns_json,
+                        ScanResultRow.code,
+                        ScanResultRow.kind,
+                        ScanResultRow.name,
+                        ScanResultRow.category,
+                        ScanResultRow.action,
+                    )
+                    .where(where_expr)
+                    .order_by(ScanResultRow.ordinal.asc())
+                ).all()
+            matched_rows: list[tuple[Any, list[dict[str, Any]]]] = []
+            for row in rows:
+                matched_patterns = filter_matching_patterns(
+                    row.patterns_json,
+                    patterns_filter=patterns_set,
+                    periods_filter=periods_set,
+                    require_decision=require_decision,
+                    quality_active=quality_active,
+                    quality_filters=quality_filters,
                 )
-                .where(where_expr)
-                .order_by(ordered_col, ScanResultRow.ordinal.asc())
-                .limit(int(limit))
-                .offset(int(offset))
-            ).all()
+                if (patterns_set or periods_set or quality_active) and not matched_patterns:
+                    continue
+                matched_rows.append((row, matched_patterns))
+            if sort_by in QUALITY_SORT_KEYS:
+                matched_rows.sort(
+                    key=lambda item: quality_sort_key(
+                        item[1] or cast(list[dict[str, Any]], list(item[0].patterns_json)),
+                        sort_by,
+                        sort_order,
+                        int(item[0].ordinal),
+                    )
+                )
+            else:
+                attr = sort_by if sort_by != "rank" else "ordinal"
+                reverse = sort_order == "desc"
+                matched_rows.sort(key=lambda item: getattr(item[0], attr), reverse=reverse)
+            total = len(matched_rows)
+            selected_rows = [item[0] for item in matched_rows[int(offset) : int(offset) + int(limit)]]
+        else:
+            order_col = order_columns[sort_by]
+            ordered_col = order_col.asc() if sort_order == "asc" else order_col.desc()
+            with self._engine.connect() as conn:
+                total = int(
+                    conn.execute(
+                        select(func.count()).select_from(ScanResultRow).where(where_expr)
+                    ).scalar_one()
+                )
+                selected_rows = conn.execute(
+                    select(
+                        ScanResultRow.payload_json,
+                        ScanResultRow.patterns_json,
+                        ScanResultRow.code,
+                        ScanResultRow.kind,
+                        ScanResultRow.name,
+                        ScanResultRow.category,
+                        ScanResultRow.action,
+                    )
+                    .where(where_expr)
+                    .order_by(ordered_col, ScanResultRow.ordinal.asc())
+                    .limit(int(limit))
+                    .offset(int(offset))
+                ).all()
 
         results: list[dict[str, Any]] = []
-        for row in rows:
+        for row in selected_rows:
             payload = dict(row.payload_json)
             payload.update(
                 {

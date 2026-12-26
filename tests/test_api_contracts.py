@@ -193,7 +193,8 @@ def test_openapi_schema_exposes_all_v1_routes_and_pydantic_models() -> None:
         "reason_codes", {}
     ).get("items", {}).get("enum", [])
     assert "main_structure_not_selected_primary" not in str(schema)
-
+    health_props = components["HealthResponse"]["properties"]
+    assert "research_snapshot_id" in health_props
 
 def test_http_contract_health_retired_410_and_404_routes() -> None:
     client = _AsgiClient(api.app)

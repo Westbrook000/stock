@@ -152,7 +152,8 @@ export function WorkbenchLayout() {
           </div>
           {healthQuery.data?.research_snapshot_date && (
             <div className="mt-1.5 text-[11px] text-emerald-100/70">
-              快照：{healthQuery.data.research_snapshot_date}
+              快照：{healthQuery.data.research_snapshot_id} ·{' '}
+              {healthQuery.data.research_snapshot_date}
             </div>
           )}
           <div className="mt-1 text-[11px] text-emerald-100/60">本地研究环境</div>

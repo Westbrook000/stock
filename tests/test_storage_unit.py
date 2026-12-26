@@ -395,7 +395,7 @@ def test_api_reads_scans_and_backtests_from_repository() -> None:
             },
         )
 
-        scans = api.list_scans(page=1)
+        scans = api.list_scans(page=1, include_small=True)
         assert scans["items"][0]["run_id"] == "scan-mem-1"
 
         detail = api.scan_results("scan-mem-1")

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from .storage import (
@@ -104,6 +104,11 @@ def rank_saved_scan_results(run_id: str, ordinals: Sequence[int]) -> None:
     resolve_repository().rank_saved_scan_results(run_id, ordinals)
 
 
+def update_scan_result_names(names: Mapping[str, Mapping[str, str]]) -> int:
+    """Propagate a code-to-name map into persisted scan result rows."""
+    return resolve_repository().update_scan_result_names(names)
+
+
 def import_legacy_scan_jobs() -> int:
     """Idempotently copy legacy scan job snapshots into normalized scan history."""
     return resolve_repository().import_legacy_scan_jobs()
@@ -114,9 +119,22 @@ def interrupt_active_scan_runs() -> int:
     return resolve_repository().interrupt_active_scan_runs()
 
 
-def list_scan_runs(limit: int = 50, offset: int = 0) -> tuple[list[dict[str, Any]], int]:
+def list_scan_runs(
+    limit: int = 50,
+    offset: int = 0,
+    include_small: bool = False,
+) -> tuple[list[dict[str, Any]], int]:
     """List scan runs ordered newest-first."""
-    return resolve_repository().list_scan_runs(limit=limit, offset=offset)
+    return resolve_repository().list_scan_runs(
+        limit=limit,
+        offset=offset,
+        include_small=include_small,
+    )
+
+
+def delete_scan_run(run_id: str) -> bool:
+    """Delete a scan run and its persisted result rows."""
+    return resolve_repository().delete_scan_run(run_id)
 
 
 def get_scan_run(run_id: str) -> dict[str, Any] | None:
@@ -143,6 +161,7 @@ def query_scan_results(
     pattern_types: Sequence[str] | None = None,
     timeframes: Sequence[str] | None = None,
     watch_label_kinds: Sequence[str] | None = None,
+    quality_filters: Mapping[str, Any] | None = None,
     sort_by: str = "rank",
     sort_order: str = "asc",
     limit: int = 50,
@@ -158,6 +177,7 @@ def query_scan_results(
         pattern_types=pattern_types,
         timeframes=timeframes,
         watch_label_kinds=watch_label_kinds,
+        quality_filters=quality_filters,
         sort_by=sort_by,
         sort_order=sort_order,
         limit=limit,

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   createScan,
+  deleteScan,
   getHealth,
   getJob,
   getScanResults,
@@ -13,6 +14,7 @@ import {
 import { ActiveFilterChips, type FilterChipItem } from '../components/ActiveFilterChips';
 import { CompareDrawer } from '../components/CompareDrawer';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { ScanQualityFilterBar } from '../components/ScanQualityFilterBar';
 import { ScanResultRowCard } from '../components/ScanResultRowCard';
 import { EmptyState, ErrorBanner, TaskProgressCard } from '../components/StatusFeedback';
 import { JOB_TERMINAL_STATUSES } from '../lib/jobs';
@@ -25,6 +27,11 @@ import {
   formatTimestamp,
   getScanPatternOptions,
 } from '../lib/patternCatalog';
+import {
+  EMPTY_QUALITY_FILTERS,
+  qualityFiltersToParamUpdates,
+  readQualityFiltersFromSearch,
+} from '../lib/scanResults';
 import type { ScanRestoreLocationState } from '../lib/scanReturn';
 import {
   MAX_COMPARE_ITEMS,
@@ -55,6 +62,13 @@ const SORT_LABELS: Record<string, string> = {
   name: '名称',
   category: '类别',
   action: '行动',
+  formation_days: '形成周期',
+  annualized_slope: '年化斜率',
+  position_ratio: '历史位阶',
+  touch_count: '触点数',
+  volume_ratio: '突破量比',
+  correction_ratio: '旗面回撤',
+  channel_width_ratio: '通道宽度比',
 };
 
 interface HistoryTagOption {
@@ -108,6 +122,8 @@ export function ScanPage() {
 
   const [compareOpen, setCompareOpen] = useState(false);
   const [confirmRefreshOpen, setConfirmRefreshOpen] = useState(false);
+  const [confirmDeleteRun, setConfirmDeleteRun] = useState<ScanRunItem | null>(null);
+  const [deleteScanError, setDeleteScanError] = useState('');
 
   const tab = searchParams.get('tab') === 'new' ? 'new' : 'history';
   const requestedExperiment = searchParams.get('experiment');
@@ -130,6 +146,7 @@ export function ScanPage() {
 
   // --- History tab URL-synced state ---
   const urlRunId = searchParams.get('run_id') ?? '';
+  const includeSmallRuns = searchParams.get('include_small') === 'true';
   const historyPage = Math.max(1, Number(searchParams.get('page') ?? '1') || 1);
   const historyQ = searchParams.get('q') ?? '';
   const historyKind = searchParams.get('kind') ?? '';
@@ -146,8 +163,17 @@ export function ScanPage() {
     () => parseCsvParam(searchParams.get('watch_label_kinds')),
     [searchParams],
   );
+  const historyQuality = useMemo(
+    () => readQualityFiltersFromSearch(searchParams),
+    [searchParams],
+  );
+  const historyQualityKey = useMemo(() => JSON.stringify(historyQuality), [historyQuality]);
+  const hasHistoryQuality = useMemo(
+    () => Object.values(historyQuality).some((v) => v !== undefined && v !== null && v !== ''),
+    [historyQuality],
+  );
 
-  // Debounced search input synced with URL `q`
+  // Debounced search & category inputs synced with URL
   const [draftQ, setDraftQ] = useState(historyQ);
   const [draftCategory, setDraftCategory] = useState(historyCategory);
 
@@ -160,8 +186,8 @@ export function ScanPage() {
   }, [historyCategory]);
 
   const scansListQuery = useQuery({
-    queryKey: ['scans', 1],
-    queryFn: () => listScans(1),
+    queryKey: ['scans', 1, includeSmallRuns],
+    queryFn: () => listScans(1, includeSmallRuns),
     enabled: tab === 'history',
   });
 
@@ -190,6 +216,7 @@ export function ScanPage() {
       historyTimeframes,
       historySort,
       historyOrder,
+      historyQualityKey,
     ],
     queryFn: () =>
       getScanResults(activeRunId, {
@@ -203,6 +230,7 @@ export function ScanPage() {
         timeframes: historyTimeframes,
         sort: historySort,
         order: historyOrder,
+        ...historyQuality,
       }),
     enabled: tab === 'history' && Boolean(activeRunId),
   });
@@ -217,6 +245,21 @@ export function ScanPage() {
     queryKey: ['scan-overview-count', activeRunId, 'WATCH'],
     queryFn: () => getScanResults(activeRunId, { action: 'WATCH', page: 1 }),
     enabled: tab === 'history' && Boolean(activeRunId),
+  });
+
+  const deleteScanMutation = useMutation({
+    mutationFn: (runId: string) => deleteScan(runId),
+    onSuccess: (_res, deletedRunId) => {
+      setDeleteScanError('');
+      const next = new URLSearchParams(searchParams);
+      if (next.get('run_id') === deletedRunId) next.delete('run_id');
+      next.set('page', '1');
+      setSearchParams(next, { replace: true });
+      void queryClient.invalidateQueries({ queryKey: ['scans'] });
+    },
+    onError: (err: Error) => {
+      setDeleteScanError(`无法删除扫描任务：${err.message}`);
+    },
   });
 
   // --- New Scan tab state (draft persisted in sessionStorage) ---
@@ -281,6 +324,11 @@ export function ScanPage() {
     () => parseCsvParam(searchParams.get('new_watch_label_kinds')),
     [searchParams],
   );
+  const newScanQuality = useMemo(
+    () => readQualityFiltersFromSearch(searchParams, 'new_'),
+    [searchParams],
+  );
+  const newScanQualityKey = useMemo(() => JSON.stringify(newScanQuality), [newScanQuality]);
   const newScanPage = Math.max(1, Number(searchParams.get('new_page') ?? '1') || 1);
   const [draftNewQ, setDraftNewQ] = useState(newScanQ);
 
@@ -331,6 +379,7 @@ export function ScanPage() {
       newScanWatchLabelKinds.join(','),
       newScanSort,
       newScanOrder,
+      newScanQualityKey,
     ],
     queryFn: () =>
       getScanResults(activeJobId!, {
@@ -343,6 +392,7 @@ export function ScanPage() {
         watchLabelKinds: newScanWatchLabelKinds,
         sort: newScanSort,
         order: newScanOrder,
+        ...newScanQuality,
       }),
     enabled: tab === 'new' && jobFinishedWithResults,
   });
@@ -364,6 +414,9 @@ export function ScanPage() {
       next.delete('new_sort');
       next.delete('new_order');
       next.delete('new_page');
+      for (const key of Object.keys(qualityFiltersToParamUpdates(EMPTY_QUALITY_FILTERS, 'new_'))) {
+        next.delete(key);
+      }
       setSearchParams(next, { replace: true });
       saveActiveTask({
         kind: 'scan',
@@ -495,11 +548,26 @@ export function ScanPage() {
       order: null,
       pattern_types: null,
       watch_label_kinds: null,
+      ...qualityFiltersToParamUpdates(EMPTY_QUALITY_FILTERS),
+    });
+  };
+
+  const resetNewScanFilters = () => {
+    updateNewScanParams({
+      new_q: null,
+      new_kind: null,
+      new_timeframes: null,
+      new_action: null,
+      new_pattern_types: null,
+      new_watch_label_kinds: null,
+      new_sort: null,
+      new_order: null,
+      ...qualityFiltersToParamUpdates(EMPTY_QUALITY_FILTERS, 'new_'),
     });
   };
 
   const historyFilterChips = useMemo(() => {
-    const chips: Array<{ id: string; label: string; onRemove: () => void }> = [];
+    const chips: FilterChipItem[] = [];
     if (historyQ) {
       chips.push({
         id: 'q',
@@ -562,6 +630,13 @@ export function ScanPage() {
         onRemove: () => updateHistoryParams({ sort: null, order: null }),
       });
     }
+    if (hasHistoryQuality) {
+      chips.push({
+        id: 'quality',
+        label: '已启用质量筛选',
+        onRemove: () => updateHistoryParams(qualityFiltersToParamUpdates(EMPTY_QUALITY_FILTERS)),
+      });
+    }
     return chips;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -574,6 +649,7 @@ export function ScanPage() {
     historyWatchLabelKinds,
     historySort,
     historyOrder,
+    hasHistoryQuality,
   ]);
 
   const newScanFilterChips = useMemo(() => {
@@ -640,6 +716,7 @@ export function ScanPage() {
   const hasAdvancedHistoryFilters =
     historyPatterns.length > 0 ||
     historyWatchLabelKinds.length > 0 ||
+    hasHistoryQuality ||
     Boolean(historyCategory) ||
     historySort !== 'rank' ||
     historyOrder !== 'asc';
@@ -818,13 +895,13 @@ export function ScanPage() {
             />
           )}
 
-          {/* Run picker + high-frequency instant filters */}
+          {deleteScanError && <ErrorBanner message={deleteScanError} />}
+
+          {/* Run picker + small-sample toggle + delete + refresh */}
           <div className="flex flex-wrap items-center gap-2.5">
-            <label className="sr-only" htmlFor="history-run-select">
-              历史扫描任务
-            </label>
             <select
               id="history-run-select"
+              aria-label="历史扫描任务"
               value={activeRunId}
               onChange={(e) => updateHistoryParams({ run_id: e.target.value })}
               className="max-w-sm rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900"
@@ -848,6 +925,45 @@ export function ScanPage() {
               )}
             </select>
 
+            <label className="inline-flex items-center gap-1.5 text-xs text-slate-700">
+              <input
+                type="checkbox"
+                checked={includeSmallRuns}
+                onChange={(e) =>
+                  updateHistoryParams({
+                    include_small: e.target.checked ? 'true' : null,
+                  })
+                }
+              />
+              显示小样本/测试任务
+            </label>
+
+            <div className="ml-auto flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => queryClient.invalidateQueries({ queryKey: ['scans'] })}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                刷新任务列表
+              </button>
+              <button
+                type="button"
+                disabled={
+                  !activeRun ||
+                  deleteScanMutation.isPending ||
+                  activeRun.status === 'queued' ||
+                  activeRun.status === 'running'
+                }
+                onClick={() => activeRun && setConfirmDeleteRun(activeRun)}
+                className="rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-40"
+              >
+                删除任务
+              </button>
+            </div>
+          </div>
+
+          {/* High-frequency instant filters */}
+          <div className="flex flex-wrap items-center gap-2.5 border-t border-slate-100 pt-3">
             <input
               type="search"
               aria-label="代码或名称"
@@ -898,17 +1014,27 @@ export function ScanPage() {
                 </option>
               ))}
             </select>
-
-            <button
-              type="button"
-              onClick={() => queryClient.invalidateQueries({ queryKey: ['scans'] })}
-              className="ml-auto rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-            >
-              刷新任务列表
-            </button>
           </div>
 
-          {/* Progressive disclosure: tags, sorting, asset category, and rule notes */}
+          {/* Quality Filter Bar (with 优质精选 preset) */}
+          <ScanQualityFilterBar
+            compact
+            filters={historyQuality}
+            sort={historySort}
+            order={historyOrder}
+            onFiltersChange={(next) => {
+              updateHistoryParams(qualityFiltersToParamUpdates(next));
+            }}
+            onSortChange={(nextSort, nextOrder) => {
+              updateHistoryParams({
+                sort: nextSort !== 'rank' ? nextSort : null,
+                order: nextOrder !== 'asc' ? nextOrder : null,
+              });
+            }}
+            onResetFilters={resetHistoryFilters}
+          />
+
+          {/* Progressive disclosure: tags, asset category, and rule notes */}
           <details
             open={hasAdvancedHistoryFilters}
             className="rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-xs"
@@ -959,39 +1085,6 @@ export function ScanPage() {
                     placeholder="如 equity、bond"
                     className="w-32 rounded border border-slate-300 bg-white px-2 py-1 text-xs"
                   />
-                </label>
-                <label className="flex items-center gap-1.5">
-                  排序
-                  <select
-                    value={historySort}
-                    onChange={(e) =>
-                      updateHistoryParams({
-                        sort: e.target.value !== 'rank' ? e.target.value : null,
-                      })
-                    }
-                    className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
-                  >
-                    {Object.entries(SORT_LABELS).map(([k, label]) => (
-                      <option key={k} value={k}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="flex items-center gap-1.5">
-                  顺序
-                  <select
-                    value={historyOrder}
-                    onChange={(e) =>
-                      updateHistoryParams({
-                        order: e.target.value !== 'asc' ? e.target.value : null,
-                      })
-                    }
-                    className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
-                  >
-                    <option value="asc">升序</option>
-                    <option value="desc">降序</option>
-                  </select>
                 </label>
               </div>
               {activeRun && (
@@ -1309,18 +1402,7 @@ export function ScanPage() {
 
                   <button
                     type="button"
-                    onClick={() => {
-                      updateNewScanParams({
-                        new_q: null,
-                        new_kind: null,
-                        new_timeframes: null,
-                        new_action: null,
-                        new_pattern_types: null,
-                        new_watch_label_kinds: null,
-                        new_sort: null,
-                        new_order: null,
-                      });
-                    }}
+                    onClick={resetNewScanFilters}
                     className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                   >
                     重置筛选
@@ -1366,21 +1448,24 @@ export function ScanPage() {
                 </div>
               )}
 
-              <ActiveFilterChips
-                chips={newScanFilterChips}
-                onResetAll={() =>
+              <ScanQualityFilterBar
+                compact
+                filters={newScanQuality}
+                sort={newScanSort}
+                order={newScanOrder}
+                onFiltersChange={(next) => {
+                  updateNewScanParams(qualityFiltersToParamUpdates(next, 'new_'));
+                }}
+                onSortChange={(nextSort, nextOrder) => {
                   updateNewScanParams({
-                    new_q: null,
-                    new_kind: null,
-                    new_timeframes: null,
-                    new_action: null,
-                    new_pattern_types: null,
-                    new_watch_label_kinds: null,
-                    new_sort: null,
-                    new_order: null,
-                  })
-                }
+                    new_sort: nextSort !== 'rank' ? nextSort : null,
+                    new_order: nextOrder !== 'asc' ? nextOrder : null,
+                  });
+                }}
+                onResetFilters={resetNewScanFilters}
               />
+
+              <ActiveFilterChips chips={newScanFilterChips} onResetAll={resetNewScanFilters} />
 
               {newScanResultsQuery.isLoading ? (
                 <p className="py-6 text-center text-sm text-slate-600">正在加载扫描结果…</p>
@@ -1399,9 +1484,7 @@ export function ScanPage() {
                   title="没有标的符合当前筛选"
                   description="可重置筛选查看完整扫描结果。"
                   actionLabel="重置筛选"
-                  onAction={() =>
-                    updateNewScanParams({ new_action: null, new_pattern_types: null })
-                  }
+                  onAction={resetNewScanFilters}
                 />
               ) : (
                 <div className="space-y-3">
@@ -1482,6 +1565,24 @@ export function ScanPage() {
         onConfirm={() => {
           setConfirmRefreshOpen(false);
           refreshAllMutation.mutate();
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(confirmDeleteRun)}
+        title="删除历史扫描任务"
+        description={
+          confirmDeleteRun
+            ? `确认删除任务 ${formatTimestamp(confirmDeleteRun.created_at) || confirmDeleteRun.run_id} 及其全部扫描结果？此操作无法撤销。`
+            : ''
+        }
+        confirmLabel="确认删除"
+        cancelLabel="取消"
+        onCancel={() => setConfirmDeleteRun(null)}
+        onConfirm={() => {
+          const targetId = confirmDeleteRun?.run_id;
+          setConfirmDeleteRun(null);
+          if (targetId) deleteScanMutation.mutate(targetId);
         }}
       />
     </div>

@@ -4,15 +4,22 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Protocol, cast, runtime_checkable
+from typing import Any, Callable, Optional, Protocol, cast, runtime_checkable
 
-from caisen.scan_summary import scan_summary as _raw_scan_summary  # pyright: ignore[reportUnknownVariableType]
+from caisen.scan_summary import (
+    finite_float as _raw_finite_float,
+    scan_summary as _raw_scan_summary,  # pyright: ignore[reportUnknownVariableType]
+)
 
 _scan_summary: Callable[[dict[str, Any]], dict[str, Any]] = cast(
     Callable[[dict[str, Any]], dict[str, Any]],
     _raw_scan_summary,
+)
+_finite_number: Callable[[Any], Optional[float]] = cast(
+    Callable[[Any], Optional[float]],
+    _raw_finite_float,
 )
 
 BEIJING_TZ = timezone(timedelta(hours=8))
@@ -325,6 +332,199 @@ def is_scan_failure(result: Any) -> bool:
     )
 
 
+SMALL_SAMPLE_TOTAL_THRESHOLD = 10
+MAIN_BOTTOM_PATTERN_TYPES = frozenset({"pure_neckline_bottom", "triangle_bottom"})
+ACTIVE_QUALITY_PATTERN_TYPES = frozenset(
+    {"pure_neckline_bottom", "triangle_bottom", "support_spring", "bull_flag"}
+)
+LINKED_ACTION_TYPES = frozenset({"CONSIDER_BUY", "WATCH"})
+QUALITY_SORT_KEYS = frozenset(
+    {
+        "formation_days",
+        "annualized_slope",
+        "position_ratio",
+        "touch_count",
+        "volume_ratio",
+        "correction_ratio",
+        "channel_width_ratio",
+    }
+)
+
+
+def is_small_sample_scan_run(params: Mapping[str, Any] | None, total: int) -> bool:
+    """Return True when a scan run is a debug/test run (total <= 10 or explicit limit)."""
+    if int(total) <= SMALL_SAMPLE_TOTAL_THRESHOLD:
+        return True
+    if not isinstance(params, Mapping):
+        return False
+    limit_val = params.get("limit")
+    if limit_val is None:
+        return False
+    if isinstance(limit_val, str) and not limit_val.strip():
+        return False
+    return True
+
+
+def has_active_quality_filters(quality_filters: Mapping[str, Any] | None) -> bool:
+    if not quality_filters:
+        return False
+    return any(
+        value is not None
+        for key, value in quality_filters.items()
+        if key != "max_correction_ratio_exclusive"
+    )
+
+
+def pattern_matches_quality(
+    pattern: Mapping[str, Any],
+    quality_filters: Mapping[str, Any] | None,
+) -> bool:
+    """Check whether a single pattern satisfies every applicable quality filter."""
+    if not has_active_quality_filters(quality_filters):
+        return True
+    assert quality_filters is not None
+    ptype = str(pattern.get("pattern_type") or "")
+    quality = pattern.get("quality")
+    q: Mapping[str, Any] = cast(Mapping[str, Any], quality) if isinstance(quality, Mapping) else {}
+
+    def _gte(field: str, threshold: Any) -> bool:
+        val = _finite_number(q.get(field))
+        return val is not None and val >= float(threshold) - 1e-12
+
+    def _lte(field: str, threshold: Any, exclusive: bool = False) -> bool:
+        val = _finite_number(q.get(field))
+        if val is None:
+            return False
+        if exclusive:
+            return val < float(threshold)
+        return val <= float(threshold) + 1e-12
+
+    min_vol = quality_filters.get("min_volume_ratio")
+    if min_vol is not None and ptype in ACTIVE_QUALITY_PATTERN_TYPES:
+        if not _gte("volume_ratio", min_vol):
+            return False
+
+    min_days = quality_filters.get("min_formation_days")
+    if min_days is not None and ptype in ACTIVE_QUALITY_PATTERN_TYPES:
+        if not _gte("formation_days", min_days):
+            return False
+
+    if ptype in MAIN_BOTTOM_PATTERN_TYPES:
+        if quality_filters.get("min_bottom_formation_days") is not None:
+            if not _gte("formation_days", quality_filters["min_bottom_formation_days"]):
+                return False
+        if quality_filters.get("min_annualized_slope") is not None:
+            if not _gte("annualized_slope", quality_filters["min_annualized_slope"]):
+                return False
+        if quality_filters.get("max_bottom_position_ratio") is not None:
+            if not _lte("position_ratio", quality_filters["max_bottom_position_ratio"]):
+                return False
+        if quality_filters.get("min_prepattern_drawdown") is not None:
+            if not _gte("prepattern_drawdown", quality_filters["min_prepattern_drawdown"]):
+                return False
+        if quality_filters.get("min_bottom_touch_count") is not None:
+            if not _gte("touch_count", quality_filters["min_bottom_touch_count"]):
+                return False
+
+    elif ptype == "support_spring":
+        if quality_filters.get("max_spring_position_ratio") is not None:
+            if not _lte("position_ratio", quality_filters["max_spring_position_ratio"]):
+                return False
+        if quality_filters.get("min_spring_touch_count") is not None:
+            if not _gte("touch_count", quality_filters["min_spring_touch_count"]):
+                return False
+        if quality_filters.get("min_spring_formation_days") is not None:
+            if not _gte("formation_days", quality_filters["min_spring_formation_days"]):
+                return False
+
+    elif ptype == "bull_flag":
+        if quality_filters.get("max_correction_ratio") is not None:
+            exclusive = bool(quality_filters.get("max_correction_ratio_exclusive", False))
+            if not _lte("correction_ratio", quality_filters["max_correction_ratio"], exclusive=exclusive):
+                return False
+        if quality_filters.get("max_channel_width_ratio") is not None:
+            if not _lte("channel_width_ratio", quality_filters["max_channel_width_ratio"]):
+                return False
+        if quality_filters.get("min_pole_gain_pct") is not None:
+            if not _gte("pole_gain_pct", quality_filters["min_pole_gain_pct"]):
+                return False
+        if quality_filters.get("min_pole_er") is not None:
+            if not _gte("pole_er", quality_filters["min_pole_er"]):
+                return False
+        if quality_filters.get("prior_high_cleared") is not None:
+            val = q.get("prior_high_cleared")
+            if not isinstance(val, bool) or val is not bool(quality_filters["prior_high_cleared"]):
+                return False
+
+    return True
+
+
+def row_quality_sort_value(
+    patterns: Sequence[Mapping[str, Any]],
+    sort_by: str,
+    sort_order: str,
+) -> float | None:
+    """Pick the best numeric quality metric from matching patterns (preferring decision_pattern)."""
+    decision_vals: list[float] = []
+    other_vals: list[float] = []
+    for p in patterns:
+        raw_q = p.get("quality")
+        if not isinstance(raw_q, Mapping):
+            continue
+        q = cast(Mapping[str, Any], raw_q)
+        val = _finite_number(q.get(sort_by))
+        if val is None:
+            continue
+        if p.get("decision_pattern") is True:
+            decision_vals.append(val)
+        else:
+            other_vals.append(val)
+    pool = decision_vals or other_vals
+    if not pool:
+        return None
+    return max(pool) if sort_order == "desc" else min(pool)
+
+
+def filter_matching_patterns(
+    patterns: Sequence[Any],
+    *,
+    patterns_filter: set[str],
+    periods_filter: set[str],
+    require_decision: bool,
+    quality_active: bool,
+    quality_filters: Mapping[str, Any] | None,
+) -> list[dict[str, Any]]:
+    """Return patterns on one row that atomically satisfy all active filters."""
+    matched: list[dict[str, Any]] = []
+    for raw_p in patterns:
+        if not isinstance(raw_p, dict):
+            continue
+        p = cast(dict[str, Any], raw_p)
+        if patterns_filter and p.get("pattern_type") not in patterns_filter:
+            continue
+        if periods_filter and p.get("timeframe") not in periods_filter:
+            continue
+        if require_decision and p.get("decision_pattern") is not True:
+            continue
+        if quality_active and not pattern_matches_quality(p, quality_filters):
+            continue
+        matched.append(p)
+    return matched
+
+
+def quality_sort_key(
+    patterns: Sequence[Mapping[str, Any]],
+    sort_by: str,
+    sort_order: str,
+    ordinal: int,
+) -> tuple[int, float, int]:
+    """Build a sort tuple that always places rows missing the metric last."""
+    val = row_quality_sort_value(patterns, sort_by, sort_order)
+    if val is None:
+        return (1, 0.0, int(ordinal))
+    return (0, -val if sort_order == "desc" else val, int(ordinal))
+
+
 @runtime_checkable
 class StorageRepository(Protocol):
     """Domain-oriented persistence seam for patterns, lifecycle events, scans, jobs, and backtests."""
@@ -382,7 +582,10 @@ class StorageRepository(Protocol):
         *,
         limit: int = 50,
         offset: int = 0,
+        include_small: bool = False,
     ) -> tuple[list[dict[str, Any]], int]: ...
+
+    def delete_scan_run(self, run_id: str) -> bool: ...
 
     def save_scan_result(
         self,
@@ -399,6 +602,11 @@ class StorageRepository(Protocol):
 
     def scan_result_count(self, run_id: str) -> int: ...
 
+    def update_scan_result_names(
+        self,
+        names: Mapping[str, Mapping[str, str]],
+    ) -> int: ...
+
     def query_scan_results(
         self,
         run_id: str,
@@ -410,6 +618,7 @@ class StorageRepository(Protocol):
         pattern_types: Sequence[str] | None = None,
         timeframes: Sequence[str] | None = None,
         watch_label_kinds: Sequence[str] | None = None,
+        quality_filters: Mapping[str, Any] | None = None,
         sort_by: str = "rank",
         sort_order: str = "asc",
         limit: int = 50,

@@ -8,6 +8,8 @@ export type ScanCreateResponse = components['schemas']['ScanCreateResponse'];
 export type ScanRunItem = components['schemas']['ScanRunItem'];
 export type ScanListResponse = components['schemas']['ScanListResponse'];
 export type ScanBreakoutAttempt = components['schemas']['ScanBreakoutAttempt'];
+export type ScanDeleteResponse = components['schemas']['ScanDeleteResponse'];
+export type ScanPatternQuality = components['schemas']['ScanPatternQuality'];
 export type ScanPatternSummary = components['schemas']['ScanPatternSummary'];
 export type ScanResultRow = components['schemas']['ScanResultRow'];
 export type ScanResultsResponse = components['schemas']['ScanResultsResponse'];
@@ -39,8 +41,16 @@ export function createScan(payload: ScanCreateRequest): Promise<ScanCreateRespon
   });
 }
 
-export function listScans(page = 1): Promise<ScanListResponse> {
-  return fetchJson<ScanListResponse>(`/api/v1/scans?page=${encodeURIComponent(String(page))}`);
+export function listScans(page = 1, includeSmall = false): Promise<ScanListResponse> {
+  const query = new URLSearchParams({ page: String(page) });
+  if (includeSmall) query.set('include_small', 'true');
+  return fetchJson<ScanListResponse>(`/api/v1/scans?${query.toString()}`);
+}
+
+export function deleteScan(runId: string): Promise<ScanDeleteResponse> {
+  return fetchJson<ScanDeleteResponse>(`/api/v1/scans/${encodeURIComponent(runId)}`, {
+    method: 'DELETE',
+  });
 }
 
 export function getScanResults(

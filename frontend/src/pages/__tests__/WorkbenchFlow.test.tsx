@@ -725,6 +725,13 @@ describe('AAC Workbench task flow & accessibility', () => {
       expect(screen.queryByRole('button', { name: /大底形成 ≥ 180天/ })).not.toBeInTheDocument();
     });
     expect(buyBtn).toHaveAttribute('aria-pressed', 'true');
+
+    // Race check: typing then immediately clicking 优质精选 must NOT be clobbered after 350ms
+    fireEvent.change(bottomDaysInput, { target: { value: '999' } });
+    fireEvent.click(presetBtn);
+    await new Promise((resolve) => window.setTimeout(resolve, 400));
+    expect(presetBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: /质量：优质精选/ })).toBeInTheDocument();
   });
 
   it('announces scan run deletion success via dismissible aria-live status banner', async () => {

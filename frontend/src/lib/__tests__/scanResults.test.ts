@@ -4,6 +4,8 @@ import {
   breakoutStatus,
   buildScanResultsQuery,
   decodeMiniCandles,
+  buildQualityFilterChips,
+  isCuratedQualityPreset,
   formatPatternQualityLine,
   historyPatterns,
   thumbnailPattern,
@@ -216,5 +218,21 @@ describe('scanResults helpers', () => {
     );
     expect(picked.map((p) => p.pattern_id)).toEqual(['pnb-1', 'flg-1']);
     expect(picked.find((p) => p.pattern_id === 'flg-1')?.decision_pattern).toBe(true);
+  });
+
+  it('compares preset numerically and formats IEEE-754 ratios cleanly in chips', () => {
+    expect(
+      isCuratedQualityPreset({
+        ...CURATED_QUALITY_PRESET,
+        min_annualized_slope: '-0.1',
+        max_channel_width_ratio: '0.250',
+      }),
+    ).toBe(true);
+
+    const chips = buildQualityFilterChips(
+      { max_bottom_position_ratio: '0.29', min_pole_gain_pct: '0.14' },
+      () => {},
+    );
+    expect(chips.map((c) => c.label)).toEqual(['大底位阶 ≤ 29%', '旗杆涨幅 ≥ 14%']);
   });
 });

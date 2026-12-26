@@ -174,14 +174,16 @@ export function ScanPage() {
     [searchParams],
   );
   const historyQualityKey = useMemo(() => JSON.stringify(historyQuality), [historyQuality]);
-  const hasHistoryQuality = useMemo(
-    () => countActiveQualityFilters(historyQuality) > 0,
-    [historyQuality],
-  );
   const activeQualityCount = useMemo(
     () => countActiveQualityFilters(historyQuality),
     [historyQuality],
   );
+  const hasHistoryQuality = activeQualityCount > 0;
+  const historyAdvancedCount =
+    activeQualityCount +
+    historyPatterns.length +
+    historyWatchLabelKinds.length +
+    (historyCategory ? 1 : 0);
 
   // Debounced search & category inputs synced with URL
   const [draftQ, setDraftQ] = useState(historyQ);
@@ -341,6 +343,12 @@ export function ScanPage() {
     [searchParams],
   );
   const newScanQualityKey = useMemo(() => JSON.stringify(newScanQuality), [newScanQuality]);
+  const newScanQualityCount = useMemo(
+    () => countActiveQualityFilters(newScanQuality),
+    [newScanQuality],
+  );
+  const newScanAdvancedCount =
+    newScanQualityCount + newScanShapeFilter.length + newScanWatchLabelKinds.length;
   const newScanPage = Math.max(1, Number(searchParams.get('new_page') ?? '1') || 1);
   const [draftNewQ, setDraftNewQ] = useState(newScanQ);
 
@@ -1089,18 +1097,7 @@ export function ScanPage() {
           >
             <summary className="cursor-pointer font-medium text-slate-700">
               高级筛选与质量阈值
-              {activeQualityCount +
-                historyPatterns.length +
-                historyWatchLabelKinds.length +
-                (historyCategory ? 1 : 0) >
-              0
-                ? `（已启用 ${
-                    activeQualityCount +
-                    historyPatterns.length +
-                    historyWatchLabelKinds.length +
-                    (historyCategory ? 1 : 0)
-                  } 项）`
-                : ''}
+              {historyAdvancedCount > 0 ? `（已启用 ${historyAdvancedCount} 项）` : ''}
             </summary>
             <div className="mt-3 space-y-3">
               <HistoryTagGroup
@@ -1475,6 +1472,24 @@ export function ScanPage() {
                   >
                     重置筛选
                   </button>
+
+                  <ScanQualityToolbarControls
+                    filters={newScanQuality}
+                    sort={newScanSort}
+                    order={newScanOrder}
+                    onFiltersChange={(next, opts) => {
+                      updateNewScanParams(qualityFiltersToParamUpdates(next, 'new_'), true, opts);
+                    }}
+                    onSortChange={(nextSort, nextOrder) => {
+                      updateNewScanParams({
+                        new_sort: nextSort !== 'rank' ? nextSort : null,
+                        new_order: nextOrder !== 'asc' ? nextOrder : null,
+                      });
+                    }}
+                    onClearQualityFilters={() => {
+                      updateNewScanParams(qualityFiltersToParamUpdates(EMPTY_QUALITY_FILTERS, 'new_'));
+                    }}
+                  />
                 </div>
 
                 <span className="text-xs text-slate-600" aria-live="polite">
@@ -1484,70 +1499,56 @@ export function ScanPage() {
                 </span>
               </div>
 
-              {(jobData?.pattern_types?.length || availableScanPatterns.length) > 0 && (
-                <div className="flex flex-wrap gap-2 rounded-lg bg-slate-50 p-3 text-xs">
-                  {(jobData?.pattern_types ?? availableScanPatterns)
-                    .filter((p) => p !== 'triangle_top')
-                    .map((type) => {
-                      const active = newScanShapeFilter.includes(type);
-                      return (
-                        <button
-                          key={type}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() => {
-                            const nextShapes = active
-                              ? newScanShapeFilter.filter((item) => item !== type)
-                              : [...newScanShapeFilter, type];
-                            updateNewScanParams({
-                              new_pattern_types: nextShapes.length ? nextShapes.join(',') : null,
-                            });
-                          }}
-                          className={`rounded-full border px-2.5 py-0.5 font-medium ${
-                            active
-                              ? 'border-[#176b87] bg-[#176b87] text-white'
-                              : 'border-slate-300 bg-white text-slate-700'
-                          }`}
-                        >
-                          {PATTERN_NAMES[type] || type}
-                        </button>
-                      );
-                    })}
-                </div>
-              )}
-
-              <ScanQualityToolbarControls
-                filters={newScanQuality}
-                sort={newScanSort}
-                order={newScanOrder}
-                onFiltersChange={(next, opts) => {
-                  updateNewScanParams(qualityFiltersToParamUpdates(next, 'new_'), true, opts);
-                }}
-                onSortChange={(nextSort, nextOrder) => {
-                  updateNewScanParams({
-                    new_sort: nextSort !== 'rank' ? nextSort : null,
-                    new_order: nextOrder !== 'asc' ? nextOrder : null,
-                  });
-                }}
-                onClearQualityFilters={() => {
-                  updateNewScanParams(qualityFiltersToParamUpdates(EMPTY_QUALITY_FILTERS, 'new_'));
-                }}
-              />
-
-              <details className="rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs">
+              <details
+                open={newScanAdvancedCount > 0}
+                className="rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs"
+              >
                 <summary className="cursor-pointer font-medium text-slate-700">
                   高级筛选与质量阈值
-                  {countActiveQualityFilters(newScanQuality) > 0
-                    ? `（已启用 ${countActiveQualityFilters(newScanQuality)} 项）`
-                    : ''}
+                  {newScanAdvancedCount > 0 ? `（已启用 ${newScanAdvancedCount} 项）` : ''}
                 </summary>
-                <div className="mt-2.5">
-                  <ScanQualityThresholdsGrid
-                    filters={newScanQuality}
-                    onFiltersChange={(next, opts) => {
-                      updateNewScanParams(qualityFiltersToParamUpdates(next, 'new_'), true, opts);
-                    }}
-                  />
+                <div className="mt-2.5 space-y-3">
+                  {(jobData?.pattern_types?.length || availableScanPatterns.length) > 0 && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="w-16 shrink-0 font-medium text-slate-600">形态标签</span>
+                      {(jobData?.pattern_types ?? availableScanPatterns)
+                        .filter((p) => p !== 'triangle_top')
+                        .map((type) => {
+                          const active = newScanShapeFilter.includes(type);
+                          return (
+                            <button
+                              key={type}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => {
+                                const nextShapes = active
+                                  ? newScanShapeFilter.filter((item) => item !== type)
+                                  : [...newScanShapeFilter, type];
+                                updateNewScanParams({
+                                  new_pattern_types: nextShapes.length ? nextShapes.join(',') : null,
+                                });
+                              }}
+                              className={`rounded-full border px-2.5 py-0.5 font-medium ${
+                                active
+                                  ? 'border-[#176b87] bg-[#176b87] text-white'
+                                  : 'border-slate-300 bg-white text-slate-700'
+                              }`}
+                            >
+                              {PATTERN_NAMES[type] || type}
+                            </button>
+                          );
+                        })}
+                    </div>
+                  )}
+
+                  <div className="border-t border-slate-200/80 pt-2.5">
+                    <ScanQualityThresholdsGrid
+                      filters={newScanQuality}
+                      onFiltersChange={(next, opts) => {
+                        updateNewScanParams(qualityFiltersToParamUpdates(next, 'new_'), true, opts);
+                      }}
+                    />
+                  </div>
                 </div>
               </details>
 

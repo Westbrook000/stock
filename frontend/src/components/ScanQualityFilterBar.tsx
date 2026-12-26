@@ -1,7 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import {
   CURATED_QUALITY_PRESET,
-  EMPTY_QUALITY_FILTERS,
   QUALITY_SORT_OPTIONS,
   hasAnyQualityFilter,
   isCuratedQualityPreset,
@@ -92,6 +91,50 @@ export function ScanQualityToolbarControls({
   );
 }
 
+function NumericFilterField({
+  label,
+  value,
+  placeholder,
+  min,
+  max,
+  step,
+  className = '',
+  inputClassName = '',
+  onChange,
+  onKeyDown,
+  onBlur,
+}: {
+  label: string;
+  value: string;
+  placeholder: string;
+  min?: number;
+  max?: number;
+  step: number;
+  className?: string;
+  inputClassName?: string;
+  onChange: (value: string) => void;
+  onKeyDown: (e: React.KeyboardEvent<HTMLInputElement>) => void;
+  onBlur: () => void;
+}) {
+  return (
+    <label className={`flex flex-col gap-0.5 text-[11px] text-slate-600 ${className}`}>
+      {label}
+      <input
+        type="number"
+        min={min}
+        max={max}
+        step={step}
+        placeholder={placeholder}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={onKeyDown}
+        onBlur={onBlur}
+        className={`rounded border border-slate-300 px-2 py-1 text-xs ${inputClassName}`}
+      />
+    </label>
+  );
+}
+
 interface ScanQualityThresholdsGridProps {
   filters: QualityFilterParams;
   onFiltersChange: (next: QualityFilterParams, opts?: { replace?: boolean }) => void;
@@ -110,6 +153,11 @@ export function ScanQualityThresholdsGrid({
 
   const filtersKey = JSON.stringify(filters);
   useEffect(() => {
+    // Cancel any pending debounce timer so external preset/clear/chip updates are never clobbered.
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
     setDraft(filters);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filtersKey]);
@@ -160,6 +208,7 @@ export function ScanQualityThresholdsGrid({
     }
   };
 
+  const fieldHandlers = { onKeyDown: handleKeyDown, onBlur: handleBlur };
   const hasCorrectionRatio = Boolean(draft.max_correction_ratio?.trim());
 
   return (
@@ -169,167 +218,120 @@ export function ScanQualityThresholdsGrid({
       </p>
 
       <div className="flex flex-wrap items-end gap-3 rounded-md border border-slate-200 bg-white px-2.5 py-2">
-        <label className="flex flex-col gap-0.5 text-[11px] text-slate-600">
-          通用形成周期 ≥（天，全部形态）
-          <input
-            type="number"
-            min={0}
-            step={1}
-            placeholder="不限"
-            value={draft.min_formation_days ?? ''}
-            onChange={(e) => setDebouncedField('min_formation_days', e.target.value)}
-            onKeyDown={handleKeyDown}
-            onBlur={handleBlur}
-            className="w-40 rounded border border-slate-300 px-2 py-1 text-xs"
-          />
-        </label>
-        <label className="flex flex-col gap-0.5 text-[11px] text-slate-600">
-          通用突破量比 ≥（倍，全部形态）
-          <input
-            type="number"
-            min={0}
-            step={0.1}
-            placeholder="1.5"
-            value={draft.min_volume_ratio ?? ''}
-            onChange={(e) => setDebouncedField('min_volume_ratio', e.target.value)}
-            onKeyDown={handleKeyDown}
-            onBlur={handleBlur}
-            className="w-40 rounded border border-slate-300 px-2 py-1 text-xs"
-          />
-        </label>
+        <NumericFilterField
+          label="通用形成周期 ≥（天，全部形态）"
+          value={draft.min_formation_days ?? ''}
+          placeholder="不限"
+          min={0}
+          step={1}
+          inputClassName="w-40"
+          onChange={(v) => setDebouncedField('min_formation_days', v)}
+          {...fieldHandlers}
+        />
+        <NumericFilterField
+          label="通用突破量比 ≥（倍，全部形态）"
+          value={draft.min_volume_ratio ?? ''}
+          placeholder="1.5"
+          min={0}
+          step={0.1}
+          inputClassName="w-40"
+          onChange={(v) => setDebouncedField('min_volume_ratio', v)}
+          {...fieldHandlers}
+        />
       </div>
 
       <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
         <div className="space-y-2 rounded-md border border-slate-200 bg-white p-2.5">
           <div className="font-medium text-slate-800">纯颈线大底 / 收敛三角形底部</div>
           <div className="grid grid-cols-2 gap-2">
-            <label className="flex flex-col gap-0.5 text-[11px] text-slate-600">
-              形成周期 ≥（天）
-              <input
-                type="number"
-                min={0}
-                step={1}
-                placeholder="365"
-                value={draft.min_bottom_formation_days ?? ''}
-                onChange={(e) => setDebouncedField('min_bottom_formation_days', e.target.value)}
-                onKeyDown={handleKeyDown}
-                onBlur={handleBlur}
-                className="rounded border border-slate-300 px-2 py-1 text-xs"
-              />
-            </label>
-            <label className="flex flex-col gap-0.5 text-[11px] text-slate-600">
-              年化斜率 ≥（如 -0.10=-10%）
-              <input
-                type="number"
-                step={0.01}
-                placeholder="-0.10"
-                value={draft.min_annualized_slope ?? ''}
-                onChange={(e) => setDebouncedField('min_annualized_slope', e.target.value)}
-                onKeyDown={handleKeyDown}
-                onBlur={handleBlur}
-                className="rounded border border-slate-300 px-2 py-1 text-xs"
-              />
-            </label>
-            <label className="flex flex-col gap-0.5 text-[11px] text-slate-600">
-              历史位置 ≤（0.35=35%）
-              <input
-                type="number"
-                min={0}
-                max={1}
-                step={0.01}
-                placeholder="0.35"
-                value={draft.max_bottom_position_ratio ?? ''}
-                onChange={(e) => setDebouncedField('max_bottom_position_ratio', e.target.value)}
-                onKeyDown={handleKeyDown}
-                onBlur={handleBlur}
-                className="rounded border border-slate-300 px-2 py-1 text-xs"
-              />
-            </label>
-            <label className="flex flex-col gap-0.5 text-[11px] text-slate-600">
-              独立触点 ≥（次）
-              <input
-                type="number"
-                min={1}
-                step={1}
-                placeholder="3"
-                value={draft.min_bottom_touch_count ?? ''}
-                onChange={(e) => setDebouncedField('min_bottom_touch_count', e.target.value)}
-                onKeyDown={handleKeyDown}
-                onBlur={handleBlur}
-                className="rounded border border-slate-300 px-2 py-1 text-xs"
-              />
-            </label>
-            <label className="col-span-2 flex flex-col gap-0.5 text-[11px] text-slate-600">
-              前置回撤 ≥（0.40=40%）
-              <input
-                type="number"
-                min={0}
-                max={1}
-                step={0.01}
-                placeholder="0.40"
-                value={draft.min_prepattern_drawdown ?? ''}
-                onChange={(e) => setDebouncedField('min_prepattern_drawdown', e.target.value)}
-                onKeyDown={handleKeyDown}
-                onBlur={handleBlur}
-                className="rounded border border-slate-300 px-2 py-1 text-xs"
-              />
-            </label>
+            <NumericFilterField
+              label="形成周期 ≥（天）"
+              value={draft.min_bottom_formation_days ?? ''}
+              placeholder="365"
+              min={0}
+              step={1}
+              onChange={(v) => setDebouncedField('min_bottom_formation_days', v)}
+              {...fieldHandlers}
+            />
+            <NumericFilterField
+              label="年化斜率 ≥（如 -0.10=-10%）"
+              value={draft.min_annualized_slope ?? ''}
+              placeholder="-0.10"
+              step={0.01}
+              onChange={(v) => setDebouncedField('min_annualized_slope', v)}
+              {...fieldHandlers}
+            />
+            <NumericFilterField
+              label="历史位置 ≤（0.35=35%）"
+              value={draft.max_bottom_position_ratio ?? ''}
+              placeholder="0.35"
+              min={0}
+              max={1}
+              step={0.01}
+              onChange={(v) => setDebouncedField('max_bottom_position_ratio', v)}
+              {...fieldHandlers}
+            />
+            <NumericFilterField
+              label="独立触点 ≥（次）"
+              value={draft.min_bottom_touch_count ?? ''}
+              placeholder="3"
+              min={1}
+              step={1}
+              onChange={(v) => setDebouncedField('min_bottom_touch_count', v)}
+              {...fieldHandlers}
+            />
+            <NumericFilterField
+              label="前置回撤 ≥（0.40=40%）"
+              value={draft.min_prepattern_drawdown ?? ''}
+              placeholder="0.40"
+              min={0}
+              max={1}
+              step={0.01}
+              className="col-span-2"
+              onChange={(v) => setDebouncedField('min_prepattern_drawdown', v)}
+              {...fieldHandlers}
+            />
           </div>
         </div>
 
         <div className="space-y-2 rounded-md border border-slate-200 bg-white p-2.5">
           <div className="font-medium text-slate-800">水平破底翻</div>
           <div className="grid grid-cols-2 gap-2">
-            <label className="flex flex-col gap-0.5 text-[11px] text-slate-600">
-              历史位置 ≤（0.25=25%）
-              <input
-                type="number"
-                min={0}
-                max={1}
-                step={0.01}
-                placeholder="0.25"
-                value={draft.max_spring_position_ratio ?? ''}
-                onChange={(e) => setDebouncedField('max_spring_position_ratio', e.target.value)}
-                onKeyDown={handleKeyDown}
-                onBlur={handleBlur}
-                className="rounded border border-slate-300 px-2 py-1 text-xs"
-              />
-            </label>
-            <label className="flex flex-col gap-0.5 text-[11px] text-slate-600">
-              支撑触点 ≥（次）
-              <input
-                type="number"
-                min={1}
-                step={1}
-                placeholder="2"
-                value={draft.min_spring_touch_count ?? ''}
-                onChange={(e) => setDebouncedField('min_spring_touch_count', e.target.value)}
-                onKeyDown={handleKeyDown}
-                onBlur={handleBlur}
-                className="rounded border border-slate-300 px-2 py-1 text-xs"
-              />
-            </label>
-            <label className="col-span-2 flex flex-col gap-0.5 text-[11px] text-slate-600">
-              形成周期 ≥（天，可选）
-              <input
-                type="number"
-                min={0}
-                step={1}
-                placeholder="不限"
-                value={draft.min_spring_formation_days ?? ''}
-                onChange={(e) => setDebouncedField('min_spring_formation_days', e.target.value)}
-                onKeyDown={handleKeyDown}
-                onBlur={handleBlur}
-                className="rounded border border-slate-300 px-2 py-1 text-xs"
-              />
-            </label>
+            <NumericFilterField
+              label="历史位置 ≤（0.25=25%）"
+              value={draft.max_spring_position_ratio ?? ''}
+              placeholder="0.25"
+              min={0}
+              max={1}
+              step={0.01}
+              onChange={(v) => setDebouncedField('max_spring_position_ratio', v)}
+              {...fieldHandlers}
+            />
+            <NumericFilterField
+              label="支撑触点 ≥（次）"
+              value={draft.min_spring_touch_count ?? ''}
+              placeholder="2"
+              min={1}
+              step={1}
+              onChange={(v) => setDebouncedField('min_spring_touch_count', v)}
+              {...fieldHandlers}
+            />
+            <NumericFilterField
+              label="形成周期 ≥（天，可选）"
+              value={draft.min_spring_formation_days ?? ''}
+              placeholder="不限"
+              min={0}
+              step={1}
+              className="col-span-2"
+              onChange={(v) => setDebouncedField('min_spring_formation_days', v)}
+              {...fieldHandlers}
+            />
           </div>
         </div>
 
         <div className="space-y-2 rounded-md border border-slate-200 bg-white p-2.5">
           <div className="font-medium text-slate-800">下飘旗形</div>
           <div className="grid grid-cols-2 gap-2">
-            {/* Fixed WCAG: sibling label + explicit htmlFor/id instead of nested <label> */}
             <div className="col-span-2 flex flex-col gap-0.5 text-[11px] text-slate-600">
               <label htmlFor={corrInputId}>
                 旗面回撤{draft.max_correction_ratio_exclusive === 'true' ? ' <' : ' ≤'}（0.25=25%）
@@ -366,50 +368,35 @@ export function ScanQualityThresholdsGrid({
               </div>
             </div>
 
-            <label className="flex flex-col gap-0.5 text-[11px] text-slate-600">
-              通道宽度比 ≤（0.25=25%）
-              <input
-                type="number"
-                min={0}
-                max={1}
-                step={0.01}
-                placeholder="0.25"
-                value={draft.max_channel_width_ratio ?? ''}
-                onChange={(e) => setDebouncedField('max_channel_width_ratio', e.target.value)}
-                onKeyDown={handleKeyDown}
-                onBlur={handleBlur}
-                className="rounded border border-slate-300 px-2 py-1 text-xs"
-              />
-            </label>
-            <label className="flex flex-col gap-0.5 text-[11px] text-slate-600">
-              旗杆涨幅 ≥（0.15=15%）
-              <input
-                type="number"
-                min={0}
-                step={0.01}
-                placeholder="0.15"
-                value={draft.min_pole_gain_pct ?? ''}
-                onChange={(e) => setDebouncedField('min_pole_gain_pct', e.target.value)}
-                onKeyDown={handleKeyDown}
-                onBlur={handleBlur}
-                className="rounded border border-slate-300 px-2 py-1 text-xs"
-              />
-            </label>
-            <label className="flex flex-col gap-0.5 text-[11px] text-slate-600">
-              旗杆效率比 ≥（0.60=60%）
-              <input
-                type="number"
-                min={0}
-                max={1}
-                step={0.01}
-                placeholder="0.60"
-                value={draft.min_pole_er ?? ''}
-                onChange={(e) => setDebouncedField('min_pole_er', e.target.value)}
-                onKeyDown={handleKeyDown}
-                onBlur={handleBlur}
-                className="rounded border border-slate-300 px-2 py-1 text-xs"
-              />
-            </label>
+            <NumericFilterField
+              label="通道宽度比 ≤（0.25=25%）"
+              value={draft.max_channel_width_ratio ?? ''}
+              placeholder="0.25"
+              min={0}
+              max={1}
+              step={0.01}
+              onChange={(v) => setDebouncedField('max_channel_width_ratio', v)}
+              {...fieldHandlers}
+            />
+            <NumericFilterField
+              label="旗杆涨幅 ≥（0.15=15%）"
+              value={draft.min_pole_gain_pct ?? ''}
+              placeholder="0.15"
+              min={0}
+              step={0.01}
+              onChange={(v) => setDebouncedField('min_pole_gain_pct', v)}
+              {...fieldHandlers}
+            />
+            <NumericFilterField
+              label="旗杆效率比 ≥（0.60=60%）"
+              value={draft.min_pole_er ?? ''}
+              placeholder="0.60"
+              min={0}
+              max={1}
+              step={0.01}
+              onChange={(v) => setDebouncedField('min_pole_er', v)}
+              {...fieldHandlers}
+            />
             <label className="col-span-2 inline-flex items-center gap-1.5 pt-1 text-[11px] text-slate-700">
               <input
                 type="checkbox"
@@ -423,53 +410,6 @@ export function ScanQualityThresholdsGrid({
           </div>
         </div>
       </div>
-    </div>
-  );
-}
-
-interface ScanQualityFilterBarProps {
-  filters: QualityFilterParams;
-  sort: string;
-  order: string;
-  onFiltersChange: (next: QualityFilterParams, opts?: { replace?: boolean }) => void;
-  onSortChange: (sort: string, order: string) => void;
-  onResetFilters: () => void;
-  compact?: boolean;
-}
-
-export function ScanQualityFilterBar({
-  filters,
-  sort,
-  order,
-  onFiltersChange,
-  onSortChange,
-  onResetFilters,
-  compact = false,
-}: ScanQualityFilterBarProps) {
-  const hasActiveFilters = hasAnyQualityFilter(filters);
-  return (
-    <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <ScanQualityToolbarControls
-          filters={filters}
-          sort={sort}
-          order={order}
-          onFiltersChange={onFiltersChange}
-          onSortChange={onSortChange}
-          onClearQualityFilters={() => {
-            onFiltersChange({ ...EMPTY_QUALITY_FILTERS });
-            onResetFilters();
-          }}
-        />
-      </div>
-      <details open={!compact && hasActiveFilters} className="space-y-2">
-        <summary className="cursor-pointer font-medium text-slate-700">
-          展开各形态质量阈值{hasActiveFilters ? '（已启用）' : ''}
-        </summary>
-        <div className="mt-2">
-          <ScanQualityThresholdsGrid filters={filters} onFiltersChange={onFiltersChange} />
-        </div>
-      </details>
     </div>
   );
 }

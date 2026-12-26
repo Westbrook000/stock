@@ -19,6 +19,7 @@ import {
 } from '../lib/patternCatalog';
 import {
   TASK_PHASE_LABELS,
+  saveActiveTask,
   taskStatusLabel,
   withWorkbenchContext,
 } from '../lib/workbenchState';
@@ -83,10 +84,13 @@ export function DailyBacktestPage() {
     queryFn: () => listDailyBacktests(1),
   });
 
+  const historyItems = historyQuery.data?.items ?? [];
+  const effectiveJobId = selectedJobId || historyItems[0]?.job_id || '';
+
   const jobQuery = useQuery({
-    queryKey: ['daily-backtest-job', selectedJobId],
-    queryFn: () => getDailyBacktest(selectedJobId),
-    enabled: Boolean(selectedJobId),
+    queryKey: ['daily-backtest-job', effectiveJobId],
+    queryFn: () => getDailyBacktest(effectiveJobId),
+    enabled: Boolean(effectiveJobId),
     refetchInterval: (query) => {
       const status = query.state.data?.status;
       if (status && JOB_TERMINAL_STATUSES.has(status)) return false;
@@ -107,6 +111,12 @@ export function DailyBacktestPage() {
       const next = new URLSearchParams(searchParams);
       next.set('job_id', res.job_id);
       setSearchParams(next);
+      saveActiveTask({
+        kind: 'backtest',
+        jobId: res.job_id,
+        label: '日线策略回测',
+        href: `/daily-backtest?job_id=${encodeURIComponent(res.job_id)}`,
+      });
       void queryClient.invalidateQueries({ queryKey: ['daily-backtests', 1] });
     },
   });
@@ -170,8 +180,6 @@ export function DailyBacktestPage() {
     Number.isFinite(Number(savedStopFraction))
       ? `止损 ${Number(savedStopFraction) * 100}%`
       : '止损 8%';
-
-  const historyItems = historyQuery.data?.items ?? [];
 
   return (
     <div className="mx-auto max-w-5xl space-y-5 pb-12">
@@ -414,7 +422,7 @@ export function DailyBacktestPage() {
             <div className="space-y-2">
               {historyItems.map((job) => {
                 const status = taskStatusLabel(job.status);
-                const isSelected = job.job_id === selectedJobId;
+                const isSelected = job.job_id === effectiveJobId;
                 const itemSummary = asRecord(job.summary);
                 return (
                   <article

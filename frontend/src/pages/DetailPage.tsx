@@ -6,6 +6,7 @@ import {
   getAnalysis,
   getJob,
   getScanResults,
+  listScans,
   startDataRefresh,
   type AnalysisPattern,
   type AnalysisResponse,
@@ -57,6 +58,9 @@ import { isTerminalPattern } from '../lib/scanFilters';
 import type { ScanRestoreLocationState, ScanReturnLocationState } from '../lib/scanReturn';
 import {
   MAX_COMPARE_ITEMS,
+  PATTERN_CLEARED_SENTINEL,
+  applyCompareKeysToParams,
+  buildReviewQueueFromRows,
   decodeReturnParam,
   makeCompareKey,
   parseCompareParam,
@@ -107,13 +111,26 @@ export function DetailPage() {
   const returnRaw = searchParams.get('return');
   const returnSearch = decodeReturnParam(returnRaw);
   const handleBackToScan = () => {
+    const mergeContext = (rawSearch: string) => {
+      const qs = new URLSearchParams(rawSearch.startsWith('?') ? rawSearch.slice(1) : rawSearch);
+      const curCompare = searchParams.get('compare');
+      if (curCompare) qs.set('compare', curCompare);
+      else qs.delete('compare');
+      const curExperiment = searchParams.get('experiment');
+      if (curExperiment) qs.set('experiment', curExperiment);
+      const out = qs.toString();
+      return out ? `?${out}` : '';
+    };
     if (scanReturn) {
       const state: ScanRestoreLocationState = { scanScrollY: scanReturn.scrollY };
-      navigate(`${scanReturn.pathname}${scanReturn.search}`, { replace: true, state });
+      navigate(`${scanReturn.pathname}${mergeContext(scanReturn.search)}`, {
+        replace: true,
+        state,
+      });
       return;
     }
     if (returnSearch) {
-      navigate(`/scan${returnSearch}`, { replace: true });
+      navigate(`/scan${mergeContext(returnSearch)}`, { replace: true });
       return;
     }
     navigate(withWorkbenchContext('/scan', searchParams));
@@ -123,7 +140,7 @@ export function DetailPage() {
   const kind = searchParams.get('kind') === 'etf' ? 'etf' : 'stock';
   const timeframe = searchParams.get('timeframe') === '1w' ? '1w' : '1d';
   const urlPatternId = searchParams.get('pattern_id') || '';
-  const isPatternExplicitlyCleared = urlPatternId === 'none';
+  const isPatternExplicitlyCleared = urlPatternId === PATTERN_CLEARED_SENTINEL;
   const requestedExperiment = searchParams.get('experiment');
   const experiment = UNIFIED_FLAG_EXPERIMENTS.includes(
     requestedExperiment as (typeof UNIFIED_FLAG_EXPERIMENTS)[number],
@@ -148,21 +165,27 @@ export function DetailPage() {
   // Chart viewport state (initialized from URL when present)
   const urlRange = searchParams.get('range');
   const urlCenterRaw = searchParams.get('center');
+  const urlBarsRaw = searchParams.get('bars');
   const parsedUrlCenter =
     urlCenterRaw && Number.isFinite(Number(urlCenterRaw)) ? Number(urlCenterRaw) : null;
+  const parsedUrlBars =
+    urlBarsRaw && Number.isFinite(Number(urlBarsRaw)) && Number(urlBarsRaw) > 0
+      ? Number(urlBarsRaw)
+      : 120;
   const [rangePreset, setRangePreset] = useState<string>(
     urlRange || (timeframe === '1w' ? '60' : '120'),
   );
-  const [customWindowBars, setCustomWindowBars] = useState<number>(120);
+  const [customWindowBars, setCustomWindowBars] = useState<number>(parsedUrlBars);
   const [chartCenter, setChartCenter] = useState<number | null>(parsedUrlCenter);
   const [clearedSelection, setClearedSelection] = useState(isPatternExplicitlyCleared);
   const [geometryError, setGeometryError] = useState<string | null>(null);
-  const hasHydratedUrlViewportRef = useRef(Boolean(urlRange || parsedUrlCenter !== null));
+  const hasHydratedUrlViewportRef = useRef(
+    Boolean(urlRange || parsedUrlCenter !== null || urlBarsRaw),
+  );
 
   useEffect(() => {
-    if (isPatternExplicitlyCleared) setClearedSelection(true);
-    else if (urlPatternId) setClearedSelection(false);
-  }, [isPatternExplicitlyCleared, urlPatternId]);
+    setClearedSelection(isPatternExplicitlyCleared);
+  }, [code, kind, isPatternExplicitlyCleared]);
 
   // Review queue recovery (sessionStorage first, API fallback from `return` param)
   const cachedQueue = useMemo(
@@ -176,36 +199,47 @@ export function DetailPage() {
   const returnRunId = returnParams?.get('run_id') || returnParams?.get('job_id') || '';
   const queueRecoveryQuery = useQuery({
     queryKey: ['detail-return-queue', returnRunId, returnSearch],
-    queryFn: () =>
-      getScanResults(returnRunId, {
-        page: Math.max(1, Number(returnParams?.get('page') || returnParams?.get('new_page') || '1') || 1),
-        q: returnParams?.get('q') || '',
-        kind: returnParams?.get('kind') || '',
-        category: returnParams?.get('category') || '',
+    queryFn: async () => {
+      let targetRunId = returnRunId;
+      if (!targetRunId) {
+        const list = await listScans(1);
+        targetRunId = list.items?.[0]?.run_id || '';
+      }
+      if (!targetRunId) return null;
+      const parseCsv = (raw: string | null) =>
+        raw ? raw.split(',').map((s) => s.trim()).filter(Boolean) : [];
+      return getScanResults(targetRunId, {
+        page: Math.max(
+          1,
+          Number(returnParams?.get('page') || returnParams?.get('new_page') || '1') || 1,
+        ),
+        q: returnParams?.get('q') || returnParams?.get('new_q') || '',
+        kind: returnParams?.get('kind') || returnParams?.get('new_kind') || '',
+        category: returnParams?.get('category') || returnParams?.get('new_category') || '',
         action: returnParams?.get('action') || returnParams?.get('new_action') || '',
-        timeframes: returnParams?.get('timeframes') || '',
-        sort: returnParams?.get('sort') || 'rank',
-        order: returnParams?.get('order') || 'asc',
-      }),
-    enabled: Boolean(returnSearch && returnRunId && cachedQueue.length === 0),
+        patternTypes: parseCsv(
+          returnParams?.get('pattern_types') || returnParams?.get('new_pattern_types') || null,
+        ),
+        watchLabelKinds: parseCsv(
+          returnParams?.get('watch_label_kinds') ||
+            returnParams?.get('new_watch_label_kinds') ||
+            null,
+        ),
+        timeframes: returnParams?.get('timeframes') || returnParams?.get('new_timeframes') || '',
+        sort: returnParams?.get('sort') || returnParams?.get('new_sort') || 'rank',
+        order: returnParams?.get('order') || returnParams?.get('new_order') || 'asc',
+      });
+    },
+    enabled: Boolean(returnSearch && cachedQueue.length === 0),
   });
   const reviewQueue: ReviewQueueItem[] = useMemo(() => {
     if (cachedQueue.length > 0) return cachedQueue;
     const recoveredItems = queueRecoveryQuery.data?.items ?? [];
     if (!recoveredItems.length || !returnSearch) return [];
-    const built: ReviewQueueItem[] = recoveredItems.map((row) => {
-      const tfParam = returnParams?.get('timeframes') || '';
-      const firstPattern = row.patterns?.find((p) => !tfParam || p.timeframe === tfParam);
-      const tf: '1d' | '1w' =
-        tfParam === '1w' ? '1w' : tfParam === '1d' ? '1d' : firstPattern?.timeframe === '1w' ? '1w' : '1d';
-      return {
-        code: row.code,
-        kind: row.kind === 'etf' ? 'etf' : 'stock',
-        name: String(row.name ?? '').trim() || row.code,
-        timeframe: tf,
-        pattern_id: firstPattern?.pattern_id || undefined,
-      };
-    });
+    const built = buildReviewQueueFromRows(
+      recoveredItems,
+      returnParams?.get('timeframes') || returnParams?.get('new_timeframes') || '',
+    );
     saveReviewQueue(returnSearch, built);
     return built;
   }, [cachedQueue, queueRecoveryQuery.data, returnSearch, returnParams]);
@@ -288,7 +322,7 @@ export function DetailPage() {
   // Determine the selected pattern
   const selectedPattern = useMemo(() => {
     if (clearedSelection || !data) return null;
-    if (urlPatternId && urlPatternId !== 'none') {
+    if (urlPatternId && urlPatternId !== PATTERN_CLEARED_SENTINEL) {
       const matched = patterns.find(
         (p) => p.pattern_id === urlPatternId && p.timeframe === data.timeframe,
       );
@@ -339,21 +373,28 @@ export function DetailPage() {
     const timer = window.setTimeout(() => {
       const curRange = searchParams.get('range') || '';
       const curCenter = searchParams.get('center') || '';
+      const curBars = searchParams.get('bars') || '';
       const nextCenter =
         chartCenter !== null && Number.isFinite(chartCenter)
           ? String(Math.round(chartCenter))
           : '';
-      if (curRange === rangePreset && curCenter === nextCenter) return;
+      const nextBars =
+        rangePreset === 'custom' && customWindowBars > 0
+          ? String(Math.round(customWindowBars))
+          : '';
+      if (curRange === rangePreset && curCenter === nextCenter && curBars === nextBars) return;
       const next = new URLSearchParams(searchParams);
       if (rangePreset) next.set('range', rangePreset);
       else next.delete('range');
       if (nextCenter) next.set('center', nextCenter);
       else next.delete('center');
+      if (nextBars) next.set('bars', nextBars);
+      else next.delete('bars');
       setSearchParams(next, { replace: true });
     }, 300);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rangePreset, chartCenter]);
+  }, [rangePreset, chartCenter, customWindowBars]);
 
   // Build ECharts option
   const chartModel = useMemo(() => {
@@ -659,8 +700,9 @@ export function DetailPage() {
     const defaultRange = timeframe === '1w' ? '60' : '120';
     setRangePreset(defaultRange);
     const next = new URLSearchParams(searchParams);
-    next.set('pattern_id', 'none');
+    next.set('pattern_id', PATTERN_CLEARED_SENTINEL);
     next.delete('center');
+    next.delete('bars');
     next.set('range', defaultRange);
     setSearchParams(next, { replace: true });
   };
@@ -727,10 +769,7 @@ export function DetailPage() {
       invalidationText: selectedPattern ? formatInvalidationReference(selectedPattern) : undefined,
     });
     const nextKeys = toggleCompareParam(compareKeys, compareKey);
-    const next = new URLSearchParams(searchParams);
-    if (nextKeys.length) next.set('compare', nextKeys.join(','));
-    else next.delete('compare');
-    setSearchParams(next, { replace: true });
+    setSearchParams(applyCompareKeysToParams(searchParams, nextKeys), { replace: true });
   };
 
   const goToBacktest = (shape?: string) => {

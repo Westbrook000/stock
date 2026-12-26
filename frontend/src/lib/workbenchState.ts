@@ -1,4 +1,8 @@
+import type { ScanResultRow } from '../api/caisenApi';
+
 export const MAX_COMPARE_ITEMS = 4;
+export const PATTERN_CLEARED_SENTINEL = 'none';
+export const WORKBENCH_TASK_EVENT = 'caisen-workbench-task-change';
 
 export type CompareKey = `${'stock' | 'etf'}:${string}`;
 
@@ -28,6 +32,22 @@ export interface ReviewQueueItem {
   pattern_id?: string;
 }
 
+export interface NewScanDraft {
+  timeframes: string[];
+  kinds: string[];
+  limit: string;
+  dateFrom: string;
+  dateTo: string;
+  patterns: string[];
+}
+
+export interface ActiveWorkbenchTask {
+  kind: 'scan' | 'refresh' | 'backtest';
+  jobId: string;
+  label: string;
+  href: string;
+}
+
 export const TASK_STATUS_LABELS: Record<string, string> = {
   queued: '排队中',
   running: '运行中',
@@ -48,6 +68,8 @@ export const TASK_PHASE_LABELS: Record<string, string> = {
 const COMPARE_STORAGE_KEY = 'caisen_workbench_compare_snapshots_v1';
 const QUEUE_STORAGE_KEY = 'caisen_workbench_review_queue_v1';
 const SCROLL_STORAGE_KEY = 'caisen_workbench_scan_scroll_y_v1';
+const NEW_SCAN_DRAFT_KEY = 'caisen_workbench_new_scan_draft_v1';
+const ACTIVE_TASK_KEY = 'caisen_workbench_active_task_v1';
 
 export function taskStatusLabel(status?: string | null): string {
   if (!status) return '未知';
@@ -56,6 +78,14 @@ export function taskStatusLabel(status?: string | null): string {
 
 export function makeCompareKey(kind: 'stock' | 'etf', code: string): CompareKey {
   return `${kind}:${code}`;
+}
+
+export function parseCompareKey(key: string): { kind: 'stock' | 'etf'; code: string } {
+  const colonIdx = key.indexOf(':');
+  if (colonIdx <= 0) return { kind: 'stock', code: key };
+  const rawKind = key.slice(0, colonIdx);
+  const code = key.slice(colonIdx + 1).trim();
+  return { kind: rawKind === 'etf' ? 'etf' : 'stock', code: code || key };
 }
 
 export function parseCompareParam(raw: string | null): CompareKey[] {
@@ -67,10 +97,9 @@ export function parseCompareParam(raw: string | null): CompareKey[] {
     if (!trimmed) continue;
     const colonIdx = trimmed.indexOf(':');
     if (colonIdx <= 0) continue;
-    const rawKind = trimmed.slice(0, colonIdx);
-    const rawCode = trimmed.slice(colonIdx + 1).trim();
-    if (!rawCode) continue;
-    const key: CompareKey = `${rawKind === 'etf' ? 'etf' : 'stock'}:${rawCode}`;
+    const { kind, code } = parseCompareKey(trimmed);
+    if (!code) continue;
+    const key: CompareKey = `${kind}:${code}`;
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(key);
@@ -87,6 +116,43 @@ export function toggleCompareParam(currentKeys: CompareKey[], key: CompareKey): 
     return [...currentKeys.slice(1), key];
   }
   return [...currentKeys, key];
+}
+
+export function applyCompareKeysToParams(
+  currentParams: URLSearchParams,
+  nextKeys: CompareKey[],
+): URLSearchParams {
+  const next = new URLSearchParams(currentParams);
+  if (nextKeys.length) next.set('compare', nextKeys.join(','));
+  else next.delete('compare');
+  return next;
+}
+
+export function buildReviewQueueFromRows(
+  rows: ScanResultRow[],
+  selectedTimeframe = '',
+): ReviewQueueItem[] {
+  return rows.map((row) => {
+    const firstPattern = row.patterns?.find(
+      (p) => !selectedTimeframe || p.timeframe === selectedTimeframe,
+    );
+    const tf: '1d' | '1w' =
+      selectedTimeframe === '1w'
+        ? '1w'
+        : selectedTimeframe === '1d'
+          ? '1d'
+          : firstPattern?.timeframe === '1w'
+            ? '1w'
+            : '1d';
+    const rawName = String(row.name ?? '').trim();
+    return {
+      code: row.code,
+      kind: row.kind === 'etf' ? 'etf' : 'stock',
+      name: rawName || row.code,
+      timeframe: tf,
+      pattern_id: firstPattern?.pattern_id || undefined,
+    };
+  });
 }
 
 export function readCompareSnapshots(): Record<string, CompareItemSnapshot> {
@@ -170,6 +236,80 @@ export function consumeScanScrollY(search: string): number | null {
     return parsed.scrollY;
   } catch {
     return null;
+  }
+}
+
+export function saveNewScanDraft(draft: NewScanDraft): void {
+  try {
+    window.sessionStorage.setItem(NEW_SCAN_DRAFT_KEY, JSON.stringify(draft));
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+export function readNewScanDraft(): NewScanDraft | null {
+  try {
+    const raw = window.sessionStorage.getItem(NEW_SCAN_DRAFT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<NewScanDraft>;
+    if (!parsed || typeof parsed !== 'object') return null;
+    return {
+      timeframes: Array.isArray(parsed.timeframes) ? parsed.timeframes : ['1d', '1w'],
+      kinds: Array.isArray(parsed.kinds) ? parsed.kinds : ['stock', 'etf'],
+      limit: typeof parsed.limit === 'string' ? parsed.limit : '',
+      dateFrom: typeof parsed.dateFrom === 'string' ? parsed.dateFrom : '',
+      dateTo: typeof parsed.dateTo === 'string' ? parsed.dateTo : '',
+      patterns: Array.isArray(parsed.patterns) ? parsed.patterns : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
+function notifyActiveTaskChange(): void {
+  try {
+    window.dispatchEvent(new CustomEvent(WORKBENCH_TASK_EVENT));
+  } catch {
+    // Ignore event dispatch errors in non-DOM contexts.
+  }
+}
+
+export function saveActiveTask(task: ActiveWorkbenchTask): void {
+  try {
+    window.sessionStorage.setItem(ACTIVE_TASK_KEY, JSON.stringify(task));
+    notifyActiveTaskChange();
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+export function readActiveTask(): ActiveWorkbenchTask | null {
+  try {
+    const raw = window.sessionStorage.getItem(ACTIVE_TASK_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ActiveWorkbenchTask>;
+    if (!parsed?.jobId || !parsed?.kind || !parsed?.href) return null;
+    return {
+      kind: parsed.kind,
+      jobId: parsed.jobId,
+      label: parsed.label || '后台任务',
+      href: parsed.href,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function clearActiveTask(expectedJobId?: string): void {
+  try {
+    if (expectedJobId) {
+      const current = readActiveTask();
+      if (current && current.jobId !== expectedJobId) return;
+    }
+    window.sessionStorage.removeItem(ACTIVE_TASK_KEY);
+    notifyActiveTaskChange();
+  } catch {
+    // Ignore storage errors.
   }
 }
 

@@ -1,13 +1,24 @@
-import { useEffect, useId, useRef } from 'react';
+import { useQueries } from '@tanstack/react-query';
+import { useId, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { formatNumber } from '../lib/patternCatalog';
+import { getAnalysis } from '../api/caisenApi';
+import { formatNumber, patternName } from '../lib/patternCatalog';
+import {
+  formatInvalidationReference,
+  type TradePlanLike,
+} from '../lib/patternEvidence';
 import {
   MAX_COMPARE_ITEMS,
+  applyCompareKeysToParams,
+  parseCompareKey,
   parseCompareParam,
   readCompareSnapshots,
+  saveCompareSnapshot,
   withWorkbenchContext,
+  type CompareItemSnapshot,
 } from '../lib/workbenchState';
 import { ActionPill } from './ActionPill';
+import { useModalDialog } from './useModalDialog';
 
 export function CompareDrawer({
   open,
@@ -20,43 +31,68 @@ export function CompareDrawer({
   const navigate = useNavigate();
   const titleId = useId();
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  useModalDialog(open, onClose, closeBtnRef);
 
   const compareKeys = parseCompareParam(searchParams.get('compare'));
   const snapshots = readCompareSnapshots();
+  const experiment = searchParams.get('experiment');
 
-  useEffect(() => {
-    if (!open) return;
-    previousFocusRef.current = document.activeElement as HTMLElement | null;
-    closeBtnRef.current?.focus();
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      previousFocusRef.current?.focus();
-    };
-  }, [open, onClose]);
+  // Hydrate missing snapshots from API when opening a shared `?compare=...` URL
+  const hydrationQueries = useQueries({
+    queries: compareKeys.map((key) => {
+      const { kind, code } = parseCompareKey(key);
+      const hasSnapshot = Boolean(snapshots[key]);
+      return {
+        queryKey: ['compare-hydrate', kind, code, experiment],
+        queryFn: async (): Promise<CompareItemSnapshot> => {
+          const res = await getAnalysis({ code, kind, timeframe: '1d', experiment });
+          const patterns = res.decision?.patterns?.length
+            ? res.decision.patterns
+            : res.patterns ?? [];
+          const firstPattern = patterns[0];
+          const plan = (res.decision?.selected_plan ?? firstPattern?.trade_plan) as unknown as
+            | TradePlanLike
+            | undefined;
+          const bars = (res._bars ?? []) as Array<{ close?: number }>;
+          const snap: CompareItemSnapshot = {
+            key,
+            code,
+            kind,
+            name: (res as { name?: string }).name || code,
+            action: res.decision?.action,
+            timeframe: '1d',
+            patternType: firstPattern?.pattern_type,
+            patternName: firstPattern ? patternName(firstPattern) : undefined,
+            latestClose: bars.length ? bars[bars.length - 1].close ?? null : null,
+            plannedRiskPct: plan?.planned_risk_pct ?? null,
+            rewardRisk: plan?.reward_risk ?? null,
+            targetText:
+              plan?.measured_target_price != null
+                ? `首目标 ${formatNumber(plan.measured_target_price)}`
+                : undefined,
+            invalidationText: firstPattern
+              ? formatInvalidationReference(firstPattern as Parameters<typeof formatInvalidationReference>[0])
+              : undefined,
+          };
+          saveCompareSnapshot(snap);
+          return snap;
+        },
+        enabled: open && !hasSnapshot,
+        staleTime: 60_000,
+      };
+    }),
+  });
 
   if (!open) return null;
 
   const removeItem = (key: string) => {
     const nextKeys = compareKeys.filter((item) => item !== key);
-    const next = new URLSearchParams(searchParams);
-    if (nextKeys.length) next.set('compare', nextKeys.join(','));
-    else next.delete('compare');
-    setSearchParams(next, { replace: true });
+    setSearchParams(applyCompareKeysToParams(searchParams, nextKeys), { replace: true });
   };
 
   const clearAll = () => {
-    const next = new URLSearchParams(searchParams);
-    next.delete('compare');
-    setSearchParams(next, { replace: true });
+    setSearchParams(applyCompareKeysToParams(searchParams, []), { replace: true });
   };
 
   return (
@@ -108,12 +144,10 @@ export function CompareDrawer({
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              {compareKeys.map((key) => {
-                const snap = snapshots[key];
-                const colonIdx = key.indexOf(':');
-                const kind: 'stock' | 'etf' =
-                  key.slice(0, colonIdx) === 'etf' ? 'etf' : 'stock';
-                const code = key.slice(colonIdx + 1) || key;
+              {compareKeys.map((key, idx) => {
+                const hydrated = hydrationQueries[idx];
+                const snap = snapshots[key] ?? hydrated?.data;
+                const { kind, code } = parseCompareKey(key);
                 const timeframe = snap?.timeframe || '1d';
 
                 return (
@@ -144,6 +178,10 @@ export function CompareDrawer({
 
                       {snap?.action ? (
                         <ActionPill action={snap.action} />
+                      ) : hydrated?.isLoading ? (
+                        <span className="inline-block rounded-full bg-slate-200 px-2 py-0.5 text-[11px] text-slate-700">
+                          正在补全摘要…
+                        </span>
                       ) : (
                         <span className="inline-block rounded-full bg-slate-200 px-2 py-0.5 text-[11px] text-slate-700">
                           待加载摘要

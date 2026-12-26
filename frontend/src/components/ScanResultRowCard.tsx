@@ -16,6 +16,7 @@ import {
 import { isTerminalPattern } from '../lib/scanFilters';
 import { breakoutStatus, historyPatterns, thumbnailPattern } from '../lib/scanResults';
 import {
+  applyCompareKeysToParams,
   encodeReturnParam,
   makeCompareKey,
   parseCompareParam,
@@ -131,10 +132,7 @@ export function ScanResultRowCard({
   const toggleCompare = () => {
     saveCompareSnapshot(buildSnapshot());
     const nextKeys = toggleCompareParam(compareKeys, compareKey);
-    const next = new URLSearchParams(searchParams);
-    if (nextKeys.length) next.set('compare', nextKeys.join(','));
-    else next.delete('compare');
-    setSearchParams(next, { replace: true });
+    setSearchParams(applyCompareKeysToParams(searchParams, nextKeys), { replace: true });
   };
 
   const openDetail = () => {

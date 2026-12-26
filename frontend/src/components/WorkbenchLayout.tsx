@@ -1,7 +1,16 @@
 import { useQuery } from '@tanstack/react-query';
-import { NavLink, Outlet, useLocation, useSearchParams } from 'react-router-dom';
-import { getHealth } from '../api/caisenApi';
-import { withWorkbenchContext } from '../lib/workbenchState';
+import { useEffect, useState } from 'react';
+import { Link, NavLink, Outlet, useLocation, useSearchParams } from 'react-router-dom';
+import { getDailyBacktest, getHealth, getJob } from '../api/caisenApi';
+import { JOB_TERMINAL_STATUSES } from '../lib/jobs';
+import {
+  WORKBENCH_TASK_EVENT,
+  clearActiveTask,
+  readActiveTask,
+  taskStatusLabel,
+  withWorkbenchContext,
+  type ActiveWorkbenchTask,
+} from '../lib/workbenchState';
 
 const NAV_ITEMS = [
   { to: '/scan', label: '市场扫描' },
@@ -12,6 +21,41 @@ const NAV_ITEMS = [
 export function WorkbenchLayout() {
   const location = useLocation();
   const [searchParams] = useSearchParams();
+  const [activeTask, setActiveTask] = useState<ActiveWorkbenchTask | null>(() =>
+    readActiveTask(),
+  );
+
+  useEffect(() => {
+    const syncTask = () => setActiveTask(readActiveTask());
+    window.addEventListener(WORKBENCH_TASK_EVENT, syncTask);
+    return () => window.removeEventListener(WORKBENCH_TASK_EVENT, syncTask);
+  }, []);
+
+  const activeTaskQuery = useQuery({
+    queryKey: ['workbench-active-task', activeTask?.kind, activeTask?.jobId],
+    queryFn: async () => {
+      if (!activeTask) return null;
+      if (activeTask.kind === 'backtest') {
+        const res = await getDailyBacktest(activeTask.jobId);
+        return {
+          status: res.status || 'running',
+          progress: res.progress ?? 0,
+        };
+      }
+      const res = await getJob(activeTask.jobId);
+      return {
+        status: res.status || 'running',
+        progress: res.progress ?? 0,
+      };
+    },
+    enabled: Boolean(activeTask),
+    refetchInterval: (query) => {
+      const status = query.state.data?.status;
+      if (status && JOB_TERMINAL_STATUSES.has(status)) return false;
+      return 3000;
+    },
+  });
+
   const healthQuery = useQuery({
     queryKey: ['health'],
     queryFn: getHealth,
@@ -123,6 +167,32 @@ export function WorkbenchLayout() {
           </span>
           <time className="text-xs text-slate-500">{todayLabel}</time>
         </header>
+
+        {activeTask && activeTaskQuery.data && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-sky-200 bg-sky-50 px-6 py-2 text-xs text-sky-950"
+          >
+            <span>
+              <strong>{activeTask.label}</strong>：{taskStatusLabel(activeTaskQuery.data.status)} ·{' '}
+              {Math.round((activeTaskQuery.data.progress ?? 0) * 100)}%
+            </span>
+            <div className="flex items-center gap-3">
+              <Link to={activeTask.href} className="font-medium text-[#176b87] underline">
+                查看任务
+              </Link>
+              <button
+                type="button"
+                onClick={() => clearActiveTask(activeTask.jobId)}
+                className="text-slate-600 hover:text-slate-900"
+                aria-label="收起任务提示"
+              >
+                ×
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="mx-auto w-full max-w-7xl flex-1 p-6">
           <Outlet />

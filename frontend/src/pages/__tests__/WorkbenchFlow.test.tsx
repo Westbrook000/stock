@@ -384,4 +384,234 @@ describe('AAC Workbench task flow & accessibility', () => {
     expect(screen.getAllByText('65.00%').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('聚焦形态：纯颈线大底')).toBeInTheDocument();
   });
+
+  it('auto-selects latest backtest run when navigating to /daily-backtest?shape=... without job_id', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/v1/health')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                status: 'ok',
+                system: 'caisen',
+                rule_version: 'caisen-v17',
+                app_version: '0.1.0',
+                broker_orders: false,
+                scan_pattern_types: ['pure_neckline_bottom'],
+                recognition_experiment: 'unified_bull_flag_market',
+                source_identity: {},
+                pid: 1,
+                research_snapshot_date: '2026-12-07',
+              }),
+          };
+        }
+        if (url.includes('/api/v1/backtests?page=1')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                items: [{ job_id: 'bt-latest', status: 'completed', progress: 1, completed: 1000, total: 1000 }],
+                total: 1,
+                page: 1,
+                page_size: 50,
+              }),
+          };
+        }
+        if (url.includes('/api/v1/backtests/bt-latest')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                job_id: 'bt-latest',
+                status: 'completed',
+                progress: 1,
+                completed: 1000,
+                total: 1000,
+                summary: {
+                  trade_count: 50,
+                  by_shape: {
+                    pure_neckline_bottom: {
+                      trade_count: 18,
+                      win_rate: 0.72,
+                      avg_return_pct: 0.09,
+                      avg_r_multiple: 2.2,
+                      take_profit_rate: 0.6,
+                      stop_loss_rate: 0.15,
+                    },
+                  },
+                },
+              }),
+          };
+        }
+        return { ok: false, status: 404, text: async () => '{}' };
+      }),
+    );
+
+    renderApp('/daily-backtest?shape=pure_neckline_bottom');
+
+    await waitFor(() => {
+      expect(screen.getByText('当前聚焦')).toBeInTheDocument();
+    });
+    expect(screen.getAllByText('72.00%').length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('persists pattern_id=none on reload and restores default pattern on click', async () => {
+    const bars = makeBars(30);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/v1/health')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                status: 'ok',
+                system: 'caisen',
+                rule_version: 'caisen-v17',
+                app_version: '0.1.0',
+                broker_orders: false,
+                scan_pattern_types: ['pure_neckline_bottom'],
+                recognition_experiment: 'unified_bull_flag_market',
+                source_identity: {},
+                pid: 1,
+                research_snapshot_date: '2026-12-07',
+              }),
+          };
+        }
+        if (url.includes('/api/v1/analysis')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                code: '000001',
+                kind: 'stock',
+                timeframe: '1d',
+                _bars: bars,
+                _chart_offset: 0,
+                chart_is_preview: false,
+                patterns: [
+                  {
+                    pattern_id: 'p1',
+                    code: '000001',
+                    kind: 'stock',
+                    timeframe: '1d',
+                    pattern_type: 'pure_neckline_bottom',
+                    direction: 'bullish',
+                    state: 'confirmed',
+                    formed_at: bars[5].date,
+                    confirmation_date: bars[20].date,
+                    key_points: {
+                      pivot_1_index: 5,
+                      pivot_1_date: bars[5].date,
+                      pivot_1: 9.8,
+                      pivot_2_index: 12,
+                      pivot_2_date: bars[12].date,
+                      pivot_2: 10.6,
+                      pivot_3_index: 18,
+                      pivot_3_date: bars[18].date,
+                      pivot_3: 9.9,
+                    },
+                    evidence: [],
+                  },
+                ],
+                decision: {
+                  action: 'CONSIDER_BUY',
+                  explanation: '确认突破',
+                  reason_codes: [],
+                  patterns: [],
+                  timeframe_conflict: false,
+                  rank: { confirmed_timeframes: 1 },
+                },
+              }),
+          };
+        }
+        return { ok: false, status: 404, text: async () => '{}' };
+      }),
+    );
+
+    renderApp('/detail?code=000001&kind=stock&timeframe=1d&pattern_id=none');
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '定位到默认形态' })).toBeInTheDocument();
+    });
+    expect(screen.getByText('当前图示：仅显示行情')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '定位到默认形态' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: '定位到默认形态' })).not.toBeInTheDocument();
+    });
+  });
+
+  it('hydrates shared compare URL in a fresh session without sessionStorage', async () => {
+    const bars = makeBars(20);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/v1/health')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                status: 'ok',
+                system: 'caisen',
+                rule_version: 'caisen-v17',
+                app_version: '0.1.0',
+                broker_orders: false,
+                scan_pattern_types: ['pure_neckline_bottom'],
+                recognition_experiment: 'unified_bull_flag_market',
+                source_identity: {},
+                pid: 1,
+                research_snapshot_date: '2026-12-07',
+              }),
+          };
+        }
+        if (url.includes('/api/v1/scans?page=1')) {
+          return { ok: true, status: 200, text: async () => '{"items":[],"total":0,"page":1,"page_size":50}' };
+        }
+        if (url.includes('/api/v1/analysis')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                code: '000001',
+                kind: 'stock',
+                timeframe: '1d',
+                _bars: bars,
+                _chart_offset: 0,
+                chart_is_preview: false,
+                patterns: [],
+                decision: {
+                  action: 'CONSIDER_BUY',
+                  explanation: '买入',
+                  reason_codes: [],
+                  patterns: [],
+                  selected_plan: { planned_risk_pct: 0.08, reward_risk: 2.5 },
+                  timeframe_conflict: false,
+                  rank: { confirmed_timeframes: 1 },
+                },
+              }),
+          };
+        }
+        return { ok: false, status: 404, text: async () => '{}' };
+      }),
+    );
+
+    renderApp('/scan?compare=stock:000001');
+    fireEvent.click(await screen.findByRole('button', { name: '打开对比' }));
+    await waitFor(() => {
+      expect(screen.getByText('2.50R')).toBeInTheDocument();
+    });
+  });
 });

@@ -8,9 +8,9 @@ import {
   getScanResults,
   listScans,
   startDataRefresh,
-  type ScanResultRow,
   type ScanRunItem,
 } from '../api/caisenApi';
+import { ActiveFilterChips, type FilterChipItem } from '../components/ActiveFilterChips';
 import { CompareDrawer } from '../components/CompareDrawer';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { ScanResultRowCard } from '../components/ScanResultRowCard';
@@ -29,11 +29,14 @@ import type { ScanRestoreLocationState } from '../lib/scanReturn';
 import {
   MAX_COMPARE_ITEMS,
   TASK_STATUS_LABELS,
+  buildReviewQueueFromRows,
   consumeScanScrollY,
   parseCompareParam,
+  readNewScanDraft,
+  saveActiveTask,
+  saveNewScanDraft,
   saveReviewQueue,
   withWorkbenchContext,
-  type ReviewQueueItem,
 } from '../lib/workbenchState';
 
 function parseCsvParam(raw: string | null): string[] {
@@ -93,33 +96,6 @@ function HistoryTagGroup({
       })}
     </div>
   );
-}
-
-function buildQueueFromRows(
-  rows: ScanResultRow[],
-  selectedTimeframe: string,
-): ReviewQueueItem[] {
-  return rows.map((row) => {
-    const firstPattern = row.patterns?.find(
-      (p) => !selectedTimeframe || p.timeframe === selectedTimeframe,
-    );
-    const tf: '1d' | '1w' =
-      selectedTimeframe === '1w'
-        ? '1w'
-        : selectedTimeframe === '1d'
-          ? '1d'
-          : firstPattern?.timeframe === '1w'
-            ? '1w'
-            : '1d';
-    const rawName = String(row.name ?? '').trim();
-    return {
-      code: row.code,
-      kind: row.kind === 'etf' ? 'etf' : 'stock',
-      name: rawName || row.code,
-      timeframe: tf,
-      pattern_id: firstPattern?.pattern_id || undefined,
-    };
-  });
 }
 
 export function ScanPage() {
@@ -243,14 +219,21 @@ export function ScanPage() {
     enabled: tab === 'history' && Boolean(activeRunId),
   });
 
-  // --- New Scan tab state ---
-  const [scanTimeframes, setScanTimeframes] = useState<string[]>(['1d', '1w']);
-  const [scanKinds, setScanKinds] = useState<string[]>(['stock', 'etf']);
-  const [scanLimit, setScanLimit] = useState('');
-  const [scanDateFrom, setScanDateFrom] = useState('');
-  const [scanDateTo, setScanDateTo] = useState('');
-  const [scanPatterns, setScanPatterns] = useState<string[]>([]);
-  const [scanPatternsInitialized, setScanPatternsInitialized] = useState(false);
+  // --- New Scan tab state (draft persisted in sessionStorage) ---
+  const initialDraft = useMemo(() => readNewScanDraft(), []);
+  const [scanTimeframes, setScanTimeframes] = useState<string[]>(
+    initialDraft?.timeframes ?? ['1d', '1w'],
+  );
+  const [scanKinds, setScanKinds] = useState<string[]>(
+    initialDraft?.kinds ?? ['stock', 'etf'],
+  );
+  const [scanLimit, setScanLimit] = useState(initialDraft?.limit ?? '');
+  const [scanDateFrom, setScanDateFrom] = useState(initialDraft?.dateFrom ?? '');
+  const [scanDateTo, setScanDateTo] = useState(initialDraft?.dateTo ?? '');
+  const [scanPatterns, setScanPatterns] = useState<string[]>(initialDraft?.patterns ?? []);
+  const [scanPatternsInitialized, setScanPatternsInitialized] = useState(
+    Boolean(initialDraft?.patterns && initialDraft.patterns.length > 0),
+  );
   const [scanError, setScanError] = useState('');
 
   useEffect(() => {
@@ -259,6 +242,17 @@ export function ScanPage() {
       setScanPatternsInitialized(true);
     }
   }, [availableScanPatterns, scanPatternsInitialized]);
+
+  useEffect(() => {
+    saveNewScanDraft({
+      timeframes: scanTimeframes,
+      kinds: scanKinds,
+      limit: scanLimit,
+      dateFrom: scanDateFrom,
+      dateTo: scanDateTo,
+      patterns: scanPatterns,
+    });
+  }, [scanTimeframes, scanKinds, scanLimit, scanDateFrom, scanDateTo, scanPatterns]);
 
   const urlJobId = searchParams.get('job_id');
   const urlRefreshJobId = searchParams.get('refresh_job_id');
@@ -274,11 +268,25 @@ export function ScanPage() {
   }, [urlRefreshJobId]);
 
   const newScanActionFilter = searchParams.get('new_action') ?? '';
+  const newScanQ = searchParams.get('new_q') ?? '';
+  const newScanKind = searchParams.get('new_kind') ?? '';
+  const newScanTimeframes = searchParams.get('new_timeframes') ?? '';
+  const newScanSort = searchParams.get('new_sort') ?? 'rank';
+  const newScanOrder = searchParams.get('new_order') ?? 'asc';
   const newScanShapeFilter = useMemo(
     () => parseCsvParam(searchParams.get('new_pattern_types')),
     [searchParams],
   );
+  const newScanWatchLabelKinds = useMemo(
+    () => parseCsvParam(searchParams.get('new_watch_label_kinds')),
+    [searchParams],
+  );
   const newScanPage = Math.max(1, Number(searchParams.get('new_page') ?? '1') || 1);
+  const [draftNewQ, setDraftNewQ] = useState(newScanQ);
+
+  useEffect(() => {
+    setDraftNewQ(newScanQ);
+  }, [newScanQ]);
 
   const jobQuery = useQuery({
     queryKey: ['job', activeJobId],
@@ -315,14 +323,26 @@ export function ScanPage() {
       'new-scan-results',
       activeJobId,
       newScanPage,
+      newScanQ,
+      newScanKind,
+      newScanTimeframes,
       newScanActionFilter,
       newScanShapeFilter.join(','),
+      newScanWatchLabelKinds.join(','),
+      newScanSort,
+      newScanOrder,
     ],
     queryFn: () =>
       getScanResults(activeJobId!, {
         page: newScanPage,
+        q: newScanQ,
+        kind: newScanKind,
+        timeframes: newScanTimeframes,
         action: newScanActionFilter,
         patternTypes: newScanShapeFilter,
+        watchLabelKinds: newScanWatchLabelKinds,
+        sort: newScanSort,
+        order: newScanOrder,
       }),
     enabled: tab === 'new' && jobFinishedWithResults,
   });
@@ -337,8 +357,20 @@ export function ScanPage() {
       next.set('job_id', res.job_id);
       next.delete('new_action');
       next.delete('new_pattern_types');
+      next.delete('new_watch_label_kinds');
+      next.delete('new_q');
+      next.delete('new_kind');
+      next.delete('new_timeframes');
+      next.delete('new_sort');
+      next.delete('new_order');
       next.delete('new_page');
       setSearchParams(next, { replace: true });
+      saveActiveTask({
+        kind: 'scan',
+        jobId: res.job_id,
+        label: '市场扫描',
+        href: `/scan?tab=new&job_id=${encodeURIComponent(res.job_id)}`,
+      });
     },
     onError: (err: Error) => {
       setScanError(`扫描无法启动：${err.message}`);
@@ -352,6 +384,12 @@ export function ScanPage() {
       const next = new URLSearchParams(searchParams);
       next.set('refresh_job_id', res.job_id);
       setSearchParams(next, { replace: true });
+      saveActiveTask({
+        kind: 'refresh',
+        jobId: res.job_id,
+        label: '全量行情更新',
+        href: `/scan?tab=new&refresh_job_id=${encodeURIComponent(res.job_id)}`,
+      });
     },
     onError: (err: Error) => {
       setScanError(`行情更新无法启动：${err.message}`);
@@ -539,7 +577,28 @@ export function ScanPage() {
   ]);
 
   const newScanFilterChips = useMemo(() => {
-    const chips: Array<{ id: string; label: string; onRemove: () => void }> = [];
+    const chips: FilterChipItem[] = [];
+    if (newScanQ) {
+      chips.push({
+        id: 'new-q',
+        label: `搜索：${newScanQ}`,
+        onRemove: () => updateNewScanParams({ new_q: null }),
+      });
+    }
+    if (newScanKind) {
+      chips.push({
+        id: 'new-kind',
+        label: `标的类型：${newScanKind === 'etf' ? 'ETF' : '股票'}`,
+        onRemove: () => updateNewScanParams({ new_kind: null }),
+      });
+    }
+    if (newScanTimeframes) {
+      chips.push({
+        id: 'new-tf',
+        label: `周期：${newScanTimeframes === '1w' ? '周线' : '日线'}`,
+        onRemove: () => updateNewScanParams({ new_timeframes: null }),
+      });
+    }
     if (newScanActionFilter) {
       chips.push({
         id: 'new-action',
@@ -557,9 +616,26 @@ export function ScanPage() {
         },
       });
     }
+    for (const wl of newScanWatchLabelKinds) {
+      chips.push({
+        id: `new-wl-${wl}`,
+        label: `关注：${WATCH_LABEL_NAMES[wl] || wl}`,
+        onRemove: () => {
+          const next = newScanWatchLabelKinds.filter((x) => x !== wl);
+          updateNewScanParams({ new_watch_label_kinds: next.length ? next.join(',') : null });
+        },
+      });
+    }
     return chips;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [newScanActionFilter, newScanShapeFilter]);
+  }, [
+    newScanQ,
+    newScanKind,
+    newScanTimeframes,
+    newScanActionFilter,
+    newScanShapeFilter,
+    newScanWatchLabelKinds,
+  ]);
 
   const hasAdvancedHistoryFilters =
     historyPatterns.length > 0 ||
@@ -599,12 +675,12 @@ export function ScanPage() {
 
   const handleSaveHistoryQueue = () => {
     const rows = historyResultsQuery.data?.items ?? [];
-    saveReviewQueue(location.search, buildQueueFromRows(rows, historyTimeframes));
+    saveReviewQueue(location.search, buildReviewQueueFromRows(rows, historyTimeframes));
   };
 
   const handleSaveNewScanQueue = () => {
     const rows = newScanResultsQuery.data?.items ?? [];
-    saveReviewQueue(location.search, buildQueueFromRows(rows, ''));
+    saveReviewQueue(location.search, buildReviewQueueFromRows(rows, newScanTimeframes));
   };
 
   const goToBacktest = () => {
@@ -929,29 +1005,7 @@ export function ScanPage() {
             </div>
           </details>
 
-          {/* Active filter chips */}
-          {historyFilterChips.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs">
-              <span className="font-medium text-slate-600">已生效筛选：</span>
-              {historyFilterChips.map((chip) => (
-                <button
-                  key={chip.id}
-                  type="button"
-                  onClick={chip.onRemove}
-                  className="inline-flex items-center gap-1 rounded-full border border-[#176b87]/35 bg-white px-2.5 py-0.5 font-medium text-[#176b87] hover:bg-[#176b87]/10"
-                >
-                  {chip.label} <span aria-hidden="true">×</span>
-                </button>
-              ))}
-              <button
-                type="button"
-                onClick={resetHistoryFilters}
-                className="ml-auto font-medium text-slate-700 underline hover:text-slate-900"
-              >
-                重置筛选
-              </button>
-            </div>
-          )}
+          <ActiveFilterChips chips={historyFilterChips} onResetAll={resetHistoryFilters} />
 
           {/* Live result count summary */}
           <div className="flex items-center justify-between text-xs text-slate-600" aria-live="polite">
@@ -1181,6 +1235,42 @@ export function ScanPage() {
             <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2.5">
+                  <input
+                    type="search"
+                    aria-label="代码或名称"
+                    value={draftNewQ}
+                    onChange={(e) => setDraftNewQ(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        updateNewScanParams({ new_q: draftNewQ.trim() || null });
+                      }
+                    }}
+                    placeholder="搜代码或名称"
+                    className="w-40 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-900"
+                  />
+                  <select
+                    aria-label="标的类型"
+                    value={newScanKind}
+                    onChange={(e) => updateNewScanParams({ new_kind: e.target.value || null })}
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="">股票 + ETF</option>
+                    <option value="stock">股票</option>
+                    <option value="etf">ETF</option>
+                  </select>
+                  <select
+                    aria-label="周期"
+                    value={newScanTimeframes}
+                    onChange={(e) =>
+                      updateNewScanParams({ new_timeframes: e.target.value || null })
+                    }
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="">日线 + 周线</option>
+                    <option value="1d">日线</option>
+                    <option value="1w">周线</option>
+                  </select>
                   <label className="flex items-center gap-1.5 text-xs font-medium text-slate-700">
                     行动
                     <select
@@ -1220,7 +1310,16 @@ export function ScanPage() {
                   <button
                     type="button"
                     onClick={() => {
-                      updateNewScanParams({ new_action: null, new_pattern_types: null });
+                      updateNewScanParams({
+                        new_q: null,
+                        new_kind: null,
+                        new_timeframes: null,
+                        new_action: null,
+                        new_pattern_types: null,
+                        new_watch_label_kinds: null,
+                        new_sort: null,
+                        new_order: null,
+                      });
                     }}
                     className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                   >
@@ -1267,30 +1366,21 @@ export function ScanPage() {
                 </div>
               )}
 
-              {newScanFilterChips.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs">
-                  <span className="font-medium text-slate-600">已生效筛选：</span>
-                  {newScanFilterChips.map((chip) => (
-                    <button
-                      key={chip.id}
-                      type="button"
-                      onClick={chip.onRemove}
-                      className="inline-flex items-center gap-1 rounded-full border border-[#176b87]/35 bg-white px-2.5 py-0.5 font-medium text-[#176b87]"
-                    >
-                      {chip.label} <span aria-hidden="true">×</span>
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateNewScanParams({ new_action: null, new_pattern_types: null })
-                    }
-                    className="ml-auto font-medium text-slate-700 underline"
-                  >
-                    重置筛选
-                  </button>
-                </div>
-              )}
+              <ActiveFilterChips
+                chips={newScanFilterChips}
+                onResetAll={() =>
+                  updateNewScanParams({
+                    new_q: null,
+                    new_kind: null,
+                    new_timeframes: null,
+                    new_action: null,
+                    new_pattern_types: null,
+                    new_watch_label_kinds: null,
+                    new_sort: null,
+                    new_order: null,
+                  })
+                }
+              />
 
               {newScanResultsQuery.isLoading ? (
                 <p className="py-6 text-center text-sm text-slate-600">正在加载扫描结果…</p>

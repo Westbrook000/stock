@@ -170,7 +170,7 @@ export function DailyBacktestPage() {
           savedTargetFraction !== '' &&
           Number.isFinite(Number(savedTargetFraction))
         ? `固定止盈 ${Number(savedTargetFraction) * 100}%`
-        : '止盈规则未记录';
+        : '止盈规则 未记录';
 
   const savedStopFraction = trading.stop_fraction ?? params.stop_pct;
   const stopText =
@@ -179,7 +179,7 @@ export function DailyBacktestPage() {
     savedStopFraction !== '' &&
     Number.isFinite(Number(savedStopFraction))
       ? `止损 ${Number(savedStopFraction) * 100}%`
-      : '止损 8%';
+      : '止损规则 未记录';
 
   return (
     <div className="mx-auto max-w-5xl space-y-5 pb-12">

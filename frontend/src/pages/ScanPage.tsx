@@ -1157,7 +1157,7 @@ export function ScanPage() {
                   {TASK_STATUS_LABELS[activeRun.status] || activeRun.status} · 已扫描{' '}
                   {activeRun.scanned ?? 0} / {activeRun.total ?? 0}
                   {typeof inv.failed_count === 'number' ? ` · 失败 ${inv.failed_count}` : ''} · 规则{' '}
-                  {activeRun.rule_version || '未记录'}（列表显示任务快照，打开详情加载最新行情）
+                  {activeRun.rule_version || '未记录'}（列表显示任务当时保存的结果；打开详情会加载最新行情）
                 </p>
               )}
             </div>

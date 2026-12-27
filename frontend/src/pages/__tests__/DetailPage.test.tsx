@@ -183,6 +183,7 @@ describe('DetailPage', () => {
               JSON.stringify({
                 code: '000001',
                 kind: 'stock',
+                name: '1',
                 timeframe: '1d',
                 _bars: bars,
                 _chart_offset: 0,
@@ -246,6 +247,8 @@ describe('DetailPage', () => {
 
     renderDetail();
     await waitFor(() => expect(analysisCalls).toBe(1));
+    await waitFor(() => expect(screen.getByText('暂无形态')).toBeInTheDocument());
+    expect(screen.getByTestId('detail-symbol-label').textContent).toBe('000001');
 
     fireEvent.click(screen.getByRole('button', { name: '更新当前行情' }));
 
@@ -254,6 +257,70 @@ describe('DetailPage', () => {
     });
     expect(analysisCalls).toBeGreaterThanOrEqual(2);
     expect(screen.getAllByText(/AkShare Sina daily history/).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('shows the resolved stock name with its code in the page header', async () => {
+    const bars = makeBars(20);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/v1/analysis')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                code: '000001',
+                kind: 'stock',
+                name: '平安银行',
+                timeframe: '1d',
+                _bars: bars,
+                _chart_offset: 0,
+                chart_is_preview: false,
+                strategy_version: 'daily_four_patterns_measured_target_v2',
+                target_method: 'signal_pattern_first_measured_target',
+                display_derivation_version: 'v1',
+                recognition_experiment: 'baseline',
+                timeframe_comparison: {
+                  requested: '1d',
+                  other_timeframe: '1w',
+                  other_confirmed_patterns: [],
+                  conflict: false,
+                },
+                patterns: [],
+                decision: {
+                  action: 'WAIT',
+                  explanation: '暂无形态',
+                  reason_codes: ['no_current_pattern'],
+                  patterns: [],
+                  timeframe_conflict: false,
+                  rank: { confirmed_timeframes: 0 },
+                },
+              }),
+          };
+        }
+        if (url.includes('/api/v1/health')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                status: 'ok',
+                rule_version: 'test',
+                research_snapshot_date: '2026-01-01',
+              }),
+          };
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }),
+    );
+
+    renderDetail();
+
+    await waitFor(() => {
+      expect(screen.getByTestId('detail-symbol-label')).toHaveTextContent('平安银行（000001）');
+    });
   });
 });
 
@@ -395,13 +462,16 @@ describe('DetailPage optimization behaviors', () => {
     expect(screen.queryByText(/日线与周线方向冲突/)).not.toBeInTheDocument();
     expect(screen.queryByText(/量能仅作辅助/)).not.toBeInTheDocument();
     expect(screen.queryByText(/显示 \d+ \/ \d+ 根/)).not.toBeInTheDocument();
-    expect(screen.getByText('查看识别依据').closest('details')).toHaveAttribute('open');
+    const evidenceSummary = screen.getByText('查看识别依据');
+    expect(evidenceSummary.closest('details')).not.toHaveAttribute('open');
+    fireEvent.click(evidenceSummary);
+    expect(evidenceSummary.closest('details')).toHaveAttribute('open');
     expect(screen.getByText('旗杆区间')).toBeInTheDocument();
     expect(screen.getAllByText(/形成 .* ~ .*（9根K）/).length).toBeGreaterThanOrEqual(2);
     expect(screen.queryByText(/引擎 |规则集 |raw-json-should-not-render|unknown_debug_payload/)).not.toBeInTheDocument();
   });
 
-  it('expands only the selected pattern evidence by default', async () => {
+  it('collapses all pattern evidence by default and expands on click', async () => {
     const bars = makeBars(30);
     const base = {
       code: '001313',
@@ -464,8 +534,10 @@ describe('DetailPage optimization behaviors', () => {
 
     await waitFor(() => expect(screen.getAllByText('查看识别依据')).toHaveLength(2));
     const summaries = screen.getAllByText('查看识别依据');
-    expect(summaries[0].closest('details')).toHaveAttribute('open');
+    expect(summaries[0].closest('details')).not.toHaveAttribute('open');
     expect(summaries[1].closest('details')).not.toHaveAttribute('open');
+    fireEvent.click(summaries[0]);
+    expect(summaries[0].closest('details')).toHaveAttribute('open');
     expect(screen.getByText('旗杆')).toBeInTheDocument();
     expect(screen.getByText('支撑底价').closest('details')).toBe(summaries[1].closest('details'));
     expect(screen.getByText('支撑底价').closest('details')).not.toHaveAttribute('open');

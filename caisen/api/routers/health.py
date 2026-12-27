@@ -14,12 +14,14 @@ from caisen import (  # pyright: ignore[reportUnknownVariableType]
 )
 from caisen.market_data.snapshot import (  # pyright: ignore[reportUnknownVariableType]
     SNAPSHOT_DATE as _RAW_SNAPSHOT_DATE,
+    SNAPSHOT_ID as _RAW_SNAPSHOT_ID,
 )
 
 from ..schemas import HealthResponse
 from ..services.recognition import MARKET_SCAN_PATTERN_TYPES, _scan_version_metadata
 
 SNAPSHOT_DATE: str = cast(str, _RAW_SNAPSHOT_DATE)
+SNAPSHOT_ID: str = cast(str, _RAW_SNAPSHOT_ID)
 router = APIRouter(tags=["health"])
 
 
@@ -38,5 +40,6 @@ def health() -> Dict[str, Any]:
         "source_identity": versions["source_identity"],
         "pid": os.getpid(),
         "research_snapshot_date": SNAPSHOT_DATE,
+        "research_snapshot_id": SNAPSHOT_ID,
     }
     return HealthResponse.model_validate(payload).model_dump(by_alias=True, exclude_unset=True)

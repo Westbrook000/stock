@@ -3,21 +3,27 @@
 from __future__ import annotations
 
 import copy
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from .repository import (
     IMMUTABLE_LIFECYCLE_FIELDS,
+    LINKED_ACTION_TYPES,
+    QUALITY_SORT_KEYS,
     UNSET,
     LifecycleEventConflict,
     as_any_list,
     as_str_dict,
     beijing_now_str,
     extract_lifecycle_event_rows,
+    filter_matching_patterns,
+    has_active_quality_filters,
     is_legacy_scan_job,
     is_scan_failure,
+    is_small_sample_scan_run,
     normalize_scan_result_row,
     payload_to_dict,
+    quality_sort_key,
     watch_item_label_kinds,
     validate_lifecycle_event_batch,
 )
@@ -252,12 +258,19 @@ class InMemoryStorageRepository:
         *,
         limit: int = 50,
         offset: int = 0,
+        include_small: bool = False,
     ) -> tuple[list[dict[str, Any]], int]:
         ordered = sorted(
             self.scan_runs.values(),
             key=lambda r: (r["created_at"], r["run_id"]),
             reverse=True,
         )
+        if not include_small:
+            ordered = [
+                r
+                for r in ordered
+                if not is_small_sample_scan_run(r.get("params"), int(r.get("total") or 0))
+            ]
         total = len(ordered)
         sliced = ordered[int(offset) : int(offset) + int(limit)]
         return [
@@ -277,6 +290,15 @@ class InMemoryStorageRepository:
             }
             for r in sliced
         ], total
+
+    def delete_scan_run(self, run_id: str) -> bool:
+        if run_id not in self.scan_runs:
+            return False
+        del self.scan_runs[run_id]
+        stale_keys = [key for key in self.scan_results if key[0] == run_id]
+        for key in stale_keys:
+            del self.scan_results[key]
+        return True
 
     def save_scan_result(
         self,
@@ -318,6 +340,18 @@ class InMemoryStorageRepository:
     def scan_result_count(self, run_id: str) -> int:
         return sum(1 for (rid, _) in self.scan_results if rid == run_id)
 
+    def update_scan_result_names(
+        self,
+        names: Mapping[str, Mapping[str, str]],
+    ) -> int:
+        changed = 0
+        for row in self.scan_results.values():
+            mapped = names.get(str(row["kind"]), {}).get(str(row["code"]))
+            if mapped and row["name"] != mapped:
+                row["name"] = mapped
+                changed += 1
+        return changed
+
     def query_scan_results(
         self,
         run_id: str,
@@ -329,6 +363,7 @@ class InMemoryStorageRepository:
         pattern_types: Sequence[str] | None = None,
         timeframes: Sequence[str] | None = None,
         watch_label_kinds: Sequence[str] | None = None,
+        quality_filters: Mapping[str, Any] | None = None,
         sort_by: str = "rank",
         sort_order: str = "asc",
         limit: int = 50,
@@ -341,14 +376,21 @@ class InMemoryStorageRepository:
             "category": "category",
             "action": "action",
         }
-        if sort_by not in order_columns or sort_order not in ("asc", "desc"):
+        if (
+            (sort_by not in order_columns and sort_by not in QUALITY_SORT_KEYS)
+            or sort_order not in ("asc", "desc")
+        ):
             raise ValueError("invalid scan result sort")
         patterns_filter = set(dict.fromkeys(pattern_types or []))
         periods_filter = set(dict.fromkeys(timeframes or []))
         labels_filter = set(dict.fromkeys(watch_label_kinds or []))
+        quality_active = has_active_quality_filters(quality_filters)
+        require_decision = bool(action in LINKED_ACTION_TYPES) and bool(
+            patterns_filter or periods_filter or quality_active
+        )
         search_lower = search.lower() if search else None
 
-        filtered: list[dict[str, Any]] = []
+        filtered: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
         for (rid, _), row in self.scan_results.items():
             if rid != run_id:
                 continue
@@ -363,17 +405,16 @@ class InMemoryStorageRepository:
                 continue
             if kind and row["kind"] != kind:
                 continue
-            if patterns_filter or periods_filter:
-                matched_pattern = False
-                for p in row["patterns"]:
-                    if patterns_filter and p.get("pattern_type") not in patterns_filter:
-                        continue
-                    if periods_filter and p.get("timeframe") not in periods_filter:
-                        continue
-                    matched_pattern = True
-                    break
-                if not matched_pattern:
-                    continue
+            matched_patterns = filter_matching_patterns(
+                row["patterns"],
+                patterns_filter=patterns_filter,
+                periods_filter=periods_filter,
+                require_decision=require_decision,
+                quality_active=quality_active,
+                quality_filters=quality_filters,
+            )
+            if (patterns_filter or periods_filter or quality_active) and not matched_patterns:
+                continue
             if labels_filter:
                 if row["action"] != "WATCH":
                     continue
@@ -394,18 +435,27 @@ class InMemoryStorageRepository:
                         break
                 if not matched_watch:
                     continue
-            filtered.append(row)
+            filtered.append((row, matched_patterns))
 
-        sort_col = order_columns[sort_by]
-        reverse = sort_order == "desc"
-        # Stable sort: secondary key is always ordinal ascending.
-        filtered.sort(key=lambda r: r["ordinal"])
-        filtered.sort(key=lambda r: r[sort_col], reverse=reverse)
+        if sort_by in QUALITY_SORT_KEYS:
+            filtered.sort(
+                key=lambda item: quality_sort_key(
+                    item[1] or item[0]["patterns"],
+                    sort_by,
+                    sort_order,
+                    int(item[0]["ordinal"]),
+                )
+            )
+        else:
+            sort_col = order_columns[sort_by]
+            reverse = sort_order == "desc"
+            filtered.sort(key=lambda item: item[0]["ordinal"])
+            filtered.sort(key=lambda item: item[0][sort_col], reverse=reverse)
 
         total = len(filtered)
         sliced = filtered[int(offset) : int(offset) + int(limit)]
         results: list[dict[str, Any]] = []
-        for row in sliced:
+        for row, _ in sliced:
             payload = copy.deepcopy(row["payload"])
             payload.update(
                 {

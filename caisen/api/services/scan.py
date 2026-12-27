@@ -9,6 +9,7 @@ from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wai
 from dataclasses import replace
 from datetime import date
 from multiprocessing import get_context
+from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple, cast
 
 import pandas as _pd
@@ -21,12 +22,14 @@ from caisen import (  # pyright: ignore[reportUnknownVariableType]
 from caisen.decision import (  # pyright: ignore[reportUnknownVariableType]
     rank_scan_results as _raw_rank_scan_results,
 )
+from caisen.market_data.names import load_symbol_names, resolve_display_name
 from caisen.research_config import (  # pyright: ignore[reportUnknownVariableType]
     MARKET_RECOGNITION_EXPERIMENT as _RAW_MARKET_RECOGNITION_EXPERIMENT,
     PRODUCTION_SCAN_PATTERN_TYPES as _RAW_PRODUCTION_SCAN_PATTERN_TYPES,
     UNIFIED_BULL_FLAG_EXPERIMENTS as _RAW_UNIFIED_BULL_FLAG_EXPERIMENTS,
 )
 from caisen.scan_summary import (  # pyright: ignore[reportUnknownVariableType]
+    extract_pattern_quality,
     pattern_thumbnail as _raw_pattern_thumbnail,
     representative_patterns as _raw_representative_patterns,
     scan_summary as _raw_scan_summary,
@@ -34,11 +37,13 @@ from caisen.scan_summary import (  # pyright: ignore[reportUnknownVariableType]
 )
 from caisen.storage import beijing_now_iso
 from caisen.store import (  # pyright: ignore[reportUnknownVariableType]
+    delete_scan_run as _raw_delete_scan_run,
     get_scan_run as _raw_get_scan_run,
     list_scan_runs as _raw_list_scan_runs,
     query_scan_results as _raw_query_scan_results,
     rank_saved_scan_results as _raw_rank_saved_scan_results,
     save_scan_result as _raw_save_scan_result,
+    update_scan_result_names as _raw_update_scan_result_names,
 )
 
 from ..runtime import get_runtime
@@ -64,10 +69,12 @@ pattern_thumbnail = cast(Any, _raw_pattern_thumbnail)
 representative_patterns = cast(Any, _raw_representative_patterns)
 scan_summary = cast(Any, _raw_scan_summary)
 get_scan_run = cast(Any, _raw_get_scan_run)
+delete_scan_run = cast(Any, _raw_delete_scan_run)
 list_scan_runs = cast(Any, _raw_list_scan_runs)
 query_scan_results = cast(Any, _raw_query_scan_results)
 rank_saved_scan_results = cast(Any, _raw_rank_saved_scan_results)
 save_scan_result = cast(Any, _raw_save_scan_result)
+update_scan_result_names = cast(Any, _raw_update_scan_result_names)
 
 
 def _scan_progress(
@@ -289,11 +296,13 @@ def _analyze_scan_instrument(
                     "selected_main": selected_main,
                 }
             )
+        bar_name = str(daily["name"].iloc[-1]) if "name" in daily and len(daily) else code
+        row_name = resolve_display_name(resolved_root, kind, code, bar_name) or code
         row: Dict[str, Any] = {
             **decision,
             "patterns": pattern_rows,
             "category": category,
-            "name": str(daily["name"].iloc[-1]) if "name" in daily and len(daily) else code,
+            "name": row_name,
             "latest_date": str(daily["date"].iloc[-1].date()) if len(daily) else None,
             "latest_close": float(daily["close"].iloc[-1]) if len(daily) else None,
         }
@@ -313,6 +322,13 @@ def _analyze_scan_instrument(
             )
             if geometry is not None:
                 item["thumbnail"] = geometry
+            quality = extract_pattern_quality(
+                pattern_index[item["pattern_id"]],
+                bars=pattern_bars_by_tf[tf],
+                by_date=dates_by_tf[tf],
+            )
+            if quality is not None:
+                item["quality"] = quality
         row.update(summary_version=2, patterns=representatives)
         summary = scan_summary(row)
         return {**summary, "rank": decision["rank"]}, bool(daily_result.warnings)
@@ -609,17 +625,41 @@ def start_scan_service(raw_params: Dict[str, Any]) -> Dict[str, Any]:
     return {"job_id": job_id, "status": "queued"}
 
 
-def list_scans_service(page: int = 1) -> Dict[str, Any]:
+def list_scans_service(page: int = 1, include_small: bool = False) -> Dict[str, Any]:
     if page < 1:
         raise HTTPException(400, "page must be a positive integer")
-    items, total = list_scan_runs(limit=50, offset=(page - 1) * 50)
+    items, total = list_scan_runs(limit=50, offset=(page - 1) * 50, include_small=include_small)
     return {"items": items, "total": total, "page": page, "page_size": 50}
+
+
+def delete_scan_service(run_id: str) -> Dict[str, Any]:
+    run = get_scan_run(run_id)
+    if run is None:
+        raise HTTPException(404, "scan not found")
+    if str(run.get("status") or "") in ("queued", "running"):
+        raise HTTPException(409, "cannot delete an active scan run")
+    deleted = bool(delete_scan_run(run_id))
+    if not deleted:
+        raise HTTPException(404, "scan not found")
+    return {"run_id": run_id, "deleted": True}
 
 
 def _strip_legacy_pattern_fields(item: Dict[str, Any]) -> Dict[str, Any]:
     """Silently ignore suppressed parent/child fields left in historical scan rows."""
     cleaned = strip_legacy_suppression_metadata(dict(item))
     return cast(Dict[str, Any], cleaned)
+
+
+def sync_scan_result_names(root: str | Path) -> int:
+    """Copy the latest local symbol names into persisted scan result rows."""
+    return int(update_scan_result_names(load_symbol_names(root)))
+
+
+def _apply_symbol_name(root: str, item: Dict[str, Any]) -> Dict[str, Any]:
+    resolved = resolve_display_name(root, str(item.get("kind") or ""), str(item.get("code") or ""), item.get("name"))
+    if resolved and resolved != item.get("name"):
+        return {**item, "name": resolved}
+    return item
 
 
 def scan_results_service(
@@ -631,6 +671,22 @@ def scan_results_service(
     pattern_types: Optional[str] = None,
     timeframes: Optional[str] = None,
     watch_label_kinds: Optional[str] = None,
+    min_formation_days: Optional[int] = None,
+    min_bottom_formation_days: Optional[int] = None,
+    min_annualized_slope: Optional[float] = None,
+    max_bottom_position_ratio: Optional[float] = None,
+    min_prepattern_drawdown: Optional[float] = None,
+    min_bottom_touch_count: Optional[int] = None,
+    max_spring_position_ratio: Optional[float] = None,
+    min_spring_touch_count: Optional[int] = None,
+    min_spring_formation_days: Optional[int] = None,
+    min_volume_ratio: Optional[float] = None,
+    max_correction_ratio: Optional[float] = None,
+    max_correction_ratio_exclusive: bool = False,
+    max_channel_width_ratio: Optional[float] = None,
+    min_pole_gain_pct: Optional[float] = None,
+    min_pole_er: Optional[float] = None,
+    prior_high_cleared: Optional[bool] = None,
     page: int = 1,
     sort: str = "rank",
     order: str = "asc",
@@ -646,6 +702,24 @@ def scan_results_service(
     if any(value not in ("1d", "1w") for value in periods):
         raise HTTPException(400, "timeframes may contain only 1d and 1w")
     labels = [value for value in (watch_label_kinds or "").split(",") if value]
+    quality_filters: Dict[str, Any] = {
+        "min_formation_days": min_formation_days,
+        "min_bottom_formation_days": min_bottom_formation_days,
+        "min_annualized_slope": min_annualized_slope,
+        "max_bottom_position_ratio": max_bottom_position_ratio,
+        "min_prepattern_drawdown": min_prepattern_drawdown,
+        "min_bottom_touch_count": min_bottom_touch_count,
+        "max_spring_position_ratio": max_spring_position_ratio,
+        "min_spring_touch_count": min_spring_touch_count,
+        "min_spring_formation_days": min_spring_formation_days,
+        "min_volume_ratio": min_volume_ratio,
+        "max_correction_ratio": max_correction_ratio,
+        "max_correction_ratio_exclusive": bool(max_correction_ratio_exclusive),
+        "max_channel_width_ratio": max_channel_width_ratio,
+        "min_pole_gain_pct": min_pole_gain_pct,
+        "min_pole_er": min_pole_er,
+        "prior_high_cleared": prior_high_cleared,
+    }
     try:
         items, total = query_scan_results(
             scan_id,
@@ -656,6 +730,7 @@ def scan_results_service(
             pattern_types=patterns,
             timeframes=periods,
             watch_label_kinds=labels,
+            quality_filters=quality_filters,
             sort_by=sort,
             sort_order=order,
             limit=50,
@@ -663,8 +738,11 @@ def scan_results_service(
         )
     except ValueError as exc:
         raise HTTPException(400, str(exc))
+    root = str(get_runtime().root)
     return {
-        "items": [_strip_legacy_pattern_fields(item) for item in items],
+        "items": [
+            _apply_symbol_name(root, _strip_legacy_pattern_fields(item)) for item in items
+        ],
         "total": total,
         "page": page,
         "page_size": 50,

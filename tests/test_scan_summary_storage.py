@@ -454,3 +454,127 @@ def test_store_uses_beijing_time() -> None:
         bj_now = datetime.now(BEIJING_TZ).replace(tzinfo=None)
         created_dt = datetime.strptime(run["created_at"], "%Y-%m-%d %H:%M:%S")
         assert abs((bj_now - created_dt).total_seconds()) < 10
+
+
+def test_scan_summary_projects_quality_for_all_active_patterns() -> None:
+    from caisen.scan_summary import extract_pattern_quality
+
+    # 2-year (730 day) neckline dropping from 10.0 to 8.0 (-20% cumulative => -10%/yr annualized)
+    pure_bottom = {
+        "pattern_id": "pnb-1",
+        "pattern_type": "pure_neckline_bottom",
+        "timeframe": "1d",
+        "state": "confirmed",
+        "formed_at": "2024-01-01",
+        "confirmation_date": "2026-01-10",
+        "key_points": {"pivot_1_index": 100, "latest_anchor_index": 600},
+        "neckline": {"slope": -0.004, "intercept": 10.4},
+        "evidence": [
+            {
+                "code": "main_structure",
+                "value": {
+                    "first_trough_date": "2024-01-01",
+                    "frozen_at": "2025-12-31",
+                    "frozen_at_index": 600,
+                    "neckline_independent_test_count": 4,
+                },
+            },
+            {
+                "code": "neckline_selection",
+                "value": {
+                    "effective_start_date": "2024-01-01",
+                    "freeze_date": "2025-12-31",
+                    "coverage": {"start_index": 100, "end_index": 600},
+                },
+            },
+            {
+                "code": "low_position",
+                "value": {"position_ratio": 0.22, "prepattern_drawdown": 0.48},
+            },
+            {
+                "code": "volume_confirmation",
+                "value": {"volume_ratio": 1.85},
+            },
+        ],
+    }
+    pnb_quality = extract_pattern_quality(pure_bottom)
+    assert pnb_quality is not None
+    assert pnb_quality["formation_days"] == 730
+    assert abs(pnb_quality["annualized_slope"] - (-0.10)) < 1e-6
+    assert pnb_quality["touch_count"] == 4
+    assert pnb_quality["position_ratio"] == 0.22
+    assert pnb_quality["prepattern_drawdown"] == 0.48
+    assert pnb_quality["volume_ratio"] == 1.85
+
+    spring = {
+        "pattern_id": "spr-1",
+        "pattern_type": "support_spring",
+        "timeframe": "1d",
+        "state": "confirmed",
+        "formed_at": "2025-09-01",
+        "confirmation_date": "2025-12-01",
+        "evidence": [
+            {"code": "support_floor", "value": {"floor": 7.5, "touch_count": 3}},
+            {"code": "spring_reclaim", "value": {"base_duration_days": 85}},
+            {"code": "low_position", "value": {"pos_ratio": 0.14}},
+        ],
+    }
+    spr_quality = extract_pattern_quality(spring)
+    assert spr_quality == {
+        "formation_days": 85,
+        "touch_count": 3,
+        "position_ratio": 0.14,
+    }
+
+    flag = {
+        "pattern_id": "flg-1",
+        "pattern_type": "bull_flag",
+        "timeframe": "1d",
+        "state": "confirmed",
+        "formed_at": "2025-11-01",
+        "confirmation_date": "2025-11-25",
+        "evidence": [
+            {
+                "code": "flag_geometry",
+                "value": {
+                    "pole_lo0_date": "2025-11-01",
+                    "known_at": "2025-11-20",
+                    "correction_ratio": 0.21,
+                    "channel_width_ratio": 0.18,
+                    "pole_gain_pct": 0.28,
+                    "pole_er": 0.82,
+                },
+            },
+            {
+                "code": "flag_breakout",
+                "value": {"date": "2025-11-25", "close": 15.5, "prior_high": 15.0},
+            },
+        ],
+    }
+    flg_quality = extract_pattern_quality(flag)
+    assert flg_quality == {
+        "formation_days": 19,
+        "correction_ratio": 0.21,
+        "channel_width_ratio": 0.18,
+        "pole_gain_pct": 0.28,
+        "pole_er": 0.82,
+        "prior_high_cleared": True,
+    }
+
+    reps = list(
+        representative_patterns(
+            {
+                "action": "CONSIDER_BUY",
+                "selected_plan": {"pattern_id": "pnb-1"},
+                "patterns": [pure_bottom, spring, flag],
+            },
+            by_type=True,
+        )
+    )
+    by_type = {item["pattern_type"]: item for item in reps}
+    assert by_type["pure_neckline_bottom"]["decision_pattern"] is True
+    assert by_type["pure_neckline_bottom"]["quality"]["touch_count"] == 4
+    assert by_type["support_spring"]["decision_pattern"] is False
+    assert by_type["support_spring"]["quality"]["position_ratio"] == 0.14
+    assert by_type["bull_flag"]["quality"]["prior_high_cleared"] is True
+    assert all("evidence" not in item for item in reps)

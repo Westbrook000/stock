@@ -1,7 +1,260 @@
 import type { ScanBreakoutAttempt } from '../api/caisenApi';
 import { TERMINAL_PATTERN_STATES } from './scanFilters';
 
-export interface ScanResultsQueryParams {
+export interface ScanPatternQualityLike {
+  formation_days?: number | null;
+  annualized_slope?: number | null;
+  touch_count?: number | null;
+  position_ratio?: number | null;
+  prepattern_drawdown?: number | null;
+  volume_ratio?: number | null;
+  correction_ratio?: number | null;
+  channel_width_ratio?: number | null;
+  pole_gain_pct?: number | null;
+  pole_er?: number | null;
+  prior_high_cleared?: boolean | null;
+}
+
+export interface QualityFilterParams {
+  min_formation_days?: string;
+  min_bottom_formation_days?: string;
+  min_annualized_slope?: string;
+  max_bottom_position_ratio?: string;
+  min_prepattern_drawdown?: string;
+  min_bottom_touch_count?: string;
+  max_spring_position_ratio?: string;
+  min_spring_touch_count?: string;
+  min_spring_formation_days?: string;
+  min_volume_ratio?: string;
+  max_correction_ratio?: string;
+  max_correction_ratio_exclusive?: string;
+  max_channel_width_ratio?: string;
+  min_pole_gain_pct?: string;
+  min_pole_er?: string;
+  prior_high_cleared?: string;
+}
+
+export const QUALITY_FILTER_KEYS: Array<keyof QualityFilterParams> = [
+  'min_formation_days',
+  'min_bottom_formation_days',
+  'min_annualized_slope',
+  'max_bottom_position_ratio',
+  'min_prepattern_drawdown',
+  'min_bottom_touch_count',
+  'max_spring_position_ratio',
+  'min_spring_touch_count',
+  'min_spring_formation_days',
+  'min_volume_ratio',
+  'max_correction_ratio',
+  'max_correction_ratio_exclusive',
+  'max_channel_width_ratio',
+  'min_pole_gain_pct',
+  'min_pole_er',
+  'prior_high_cleared',
+];
+
+export const CURATED_QUALITY_PRESET: QualityFilterParams = {
+  min_bottom_formation_days: '365',
+  min_annualized_slope: '-0.10',
+  max_bottom_position_ratio: '0.35',
+  min_bottom_touch_count: '3',
+  max_spring_position_ratio: '0.25',
+  min_spring_touch_count: '2',
+  max_correction_ratio: '0.25',
+  max_correction_ratio_exclusive: 'true',
+  max_channel_width_ratio: '0.25',
+};
+
+export const EMPTY_QUALITY_FILTERS: QualityFilterParams = {};
+
+export const QUALITY_SORT_OPTIONS: Array<{ value: string; label: string; defaultOrder: 'asc' | 'desc' }> = [
+  { value: 'rank', label: '保持买入优先', defaultOrder: 'asc' },
+  { value: 'formation_days', label: '形成周期（长→短）', defaultOrder: 'desc' },
+  { value: 'annualized_slope', label: '颈线年化斜率（水平→陡降）', defaultOrder: 'desc' },
+  { value: 'position_ratio', label: '历史位置分位（低→高）', defaultOrder: 'asc' },
+  { value: 'touch_count', label: '独立触点数（多→少）', defaultOrder: 'desc' },
+  { value: 'volume_ratio', label: '突破量比（高→低）', defaultOrder: 'desc' },
+  { value: 'correction_ratio', label: '旗面回撤（浅→深）', defaultOrder: 'asc' },
+  { value: 'channel_width_ratio', label: '通道宽度比（窄→宽）', defaultOrder: 'asc' },
+  { value: 'code', label: '代码', defaultOrder: 'asc' },
+  { value: 'name', label: '名称', defaultOrder: 'asc' },
+  { value: 'category', label: '类别', defaultOrder: 'asc' },
+  { value: 'action', label: '行动', defaultOrder: 'asc' },
+];
+
+export function readQualityFiltersFromSearch(
+  searchParams: URLSearchParams,
+  prefix = '',
+): QualityFilterParams {
+  const result: QualityFilterParams = {};
+  for (const key of QUALITY_FILTER_KEYS) {
+    const val = searchParams.get(`${prefix}${key}`);
+    if (val && val.trim()) {
+      result[key] = val.trim();
+    }
+  }
+  return result;
+}
+
+export function qualityFiltersToParamUpdates(
+  filters: QualityFilterParams,
+  prefix = '',
+): Record<string, string | null> {
+  const updates: Record<string, string | null> = {};
+  for (const key of QUALITY_FILTER_KEYS) {
+    const val = filters[key]?.trim();
+    updates[`${prefix}${key}`] = val ? val : null;
+  }
+  return updates;
+}
+
+export function hasAnyQualityFilter(filters: QualityFilterParams): boolean {
+  return QUALITY_FILTER_KEYS.some(
+    (key) => key !== 'max_correction_ratio_exclusive' && Boolean(filters[key]?.trim()),
+  );
+}
+
+export function countActiveQualityFilters(filters: QualityFilterParams): number {
+  return QUALITY_FILTER_KEYS.filter(
+    (key) => key !== 'max_correction_ratio_exclusive' && Boolean(filters[key]?.trim()),
+  ).length;
+}
+
+export function isCuratedQualityPreset(filters: QualityFilterParams): boolean {
+  return QUALITY_FILTER_KEYS.every((key) => {
+    const actual = filters[key]?.trim() ?? '';
+    const expected = CURATED_QUALITY_PRESET[key]?.trim() ?? '';
+    if (actual === expected) return true;
+    if (!actual || !expected) return false;
+    const actualNum = Number(actual);
+    const expectedNum = Number(expected);
+    if (Number.isFinite(actualNum) && Number.isFinite(expectedNum)) {
+      return actualNum === expectedNum;
+    }
+    return false;
+  });
+}
+
+function formatRatioPct(raw: string): string {
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return raw;
+  const rounded = Number((num * 100).toFixed(1));
+  return `${Number.isInteger(rounded) ? rounded : rounded.toFixed(1)}%`;
+}
+
+interface QualityChipDescriptor {
+  id: string;
+  key: keyof QualityFilterParams;
+  format: (value: string, filters: QualityFilterParams) => string;
+  extraRemoveKeys?: Array<keyof QualityFilterParams>;
+}
+
+const QUALITY_CHIP_DESCRIPTORS: QualityChipDescriptor[] = [
+  { id: 'q-min_formation_days', key: 'min_formation_days', format: (v) => `通用形成 ≥ ${v}天` },
+  { id: 'q-min_volume_ratio', key: 'min_volume_ratio', format: (v) => `通用量比 ≥ ${v}倍` },
+  { id: 'q-min_bottom_formation_days', key: 'min_bottom_formation_days', format: (v) => `大底形成 ≥ ${v}天` },
+  { id: 'q-min_annualized_slope', key: 'min_annualized_slope', format: (v) => `年化斜率 ≥ ${formatRatioPct(v)}` },
+  { id: 'q-max_bottom_position_ratio', key: 'max_bottom_position_ratio', format: (v) => `大底位阶 ≤ ${formatRatioPct(v)}` },
+  { id: 'q-min_bottom_touch_count', key: 'min_bottom_touch_count', format: (v) => `大底触点 ≥ ${v}次` },
+  { id: 'q-min_prepattern_drawdown', key: 'min_prepattern_drawdown', format: (v) => `前置回撤 ≥ ${formatRatioPct(v)}` },
+  { id: 'q-max_spring_position_ratio', key: 'max_spring_position_ratio', format: (v) => `破底翻位阶 ≤ ${formatRatioPct(v)}` },
+  { id: 'q-min_spring_touch_count', key: 'min_spring_touch_count', format: (v) => `支撑触点 ≥ ${v}次` },
+  { id: 'q-min_spring_formation_days', key: 'min_spring_formation_days', format: (v) => `破底翻形成 ≥ ${v}天` },
+  {
+    id: 'q-max_correction_ratio',
+    key: 'max_correction_ratio',
+    format: (v, f) => `旗面回撤 ${f.max_correction_ratio_exclusive === 'true' ? '<' : '≤'} ${formatRatioPct(v)}`,
+    extraRemoveKeys: ['max_correction_ratio_exclusive'],
+  },
+  { id: 'q-max_channel_width_ratio', key: 'max_channel_width_ratio', format: (v) => `通道宽度比 ≤ ${formatRatioPct(v)}` },
+  { id: 'q-min_pole_gain_pct', key: 'min_pole_gain_pct', format: (v) => `旗杆涨幅 ≥ ${formatRatioPct(v)}` },
+  { id: 'q-min_pole_er', key: 'min_pole_er', format: (v) => `旗杆效率比 ≥ ${formatRatioPct(v)}` },
+];
+
+export function buildQualityFilterChips(
+  filters: QualityFilterParams,
+  onUpdate: (next: QualityFilterParams) => void,
+): Array<{ id: string; label: string; onRemove: () => void }> {
+  if (!hasAnyQualityFilter(filters)) return [];
+  if (isCuratedQualityPreset(filters)) {
+    return [
+      {
+        id: 'quality-curated-preset',
+        label: '质量：优质精选',
+        onRemove: () => onUpdate({ ...EMPTY_QUALITY_FILTERS }),
+      },
+    ];
+  }
+
+  const removeField = (...keys: Array<keyof QualityFilterParams>) => {
+    const next: QualityFilterParams = { ...filters };
+    for (const k of keys) delete next[k];
+    onUpdate(next);
+  };
+
+  const chips: Array<{ id: string; label: string; onRemove: () => void }> = [];
+  for (const desc of QUALITY_CHIP_DESCRIPTORS) {
+    const raw = filters[desc.key]?.trim();
+    if (!raw) continue;
+    chips.push({
+      id: desc.id,
+      label: desc.format(raw, filters),
+      onRemove: () => removeField(desc.key, ...(desc.extraRemoveKeys ?? [])),
+    });
+  }
+  if (filters.prior_high_cleared === 'true') {
+    chips.push({
+      id: 'q-prior_high_cleared',
+      label: '仅已突破前高',
+      onRemove: () => removeField('prior_high_cleared'),
+    });
+  }
+  return chips;
+}
+
+export function formatPatternQualityLine(pattern: ScanPatternLike): string {
+  const q = pattern.quality;
+  if (!q) return '';
+  const parts: string[] = [];
+  const ptype = pattern.pattern_type ?? '';
+  if (ptype === 'pure_neckline_bottom' || ptype === 'triangle_bottom') {
+    if (q.formation_days != null) parts.push(`${q.formation_days}天`);
+    if (q.annualized_slope != null) {
+      parts.push(`斜率 ${(q.annualized_slope * 100).toFixed(1)}%/年`);
+    }
+    if (q.position_ratio != null) {
+      parts.push(`位阶 ${(q.position_ratio * 100).toFixed(0)}%`);
+    }
+    if (q.touch_count != null) parts.push(`${q.touch_count}触点`);
+    if (q.prepattern_drawdown != null) {
+      parts.push(`回撤 ${(q.prepattern_drawdown * 100).toFixed(0)}%`);
+    }
+    if (q.volume_ratio != null) parts.push(`量比 ${q.volume_ratio.toFixed(1)}x`);
+  } else if (ptype === 'support_spring') {
+    if (q.position_ratio != null) {
+      parts.push(`位阶 ${(q.position_ratio * 100).toFixed(0)}%`);
+    }
+    if (q.touch_count != null) parts.push(`${q.touch_count}触点`);
+    if (q.formation_days != null) parts.push(`${q.formation_days}天`);
+    if (q.volume_ratio != null) parts.push(`量比 ${q.volume_ratio.toFixed(1)}x`);
+  } else if (ptype === 'bull_flag') {
+    if (q.correction_ratio != null) {
+      parts.push(`回撤 ${(q.correction_ratio * 100).toFixed(0)}%`);
+    }
+    if (q.channel_width_ratio != null) {
+      parts.push(`宽度 ${(q.channel_width_ratio * 100).toFixed(0)}%`);
+    }
+    if (q.pole_gain_pct != null) {
+      parts.push(`杆涨 +${(q.pole_gain_pct * 100).toFixed(0)}%`);
+    }
+    if (q.pole_er != null) parts.push(`ER ${q.pole_er.toFixed(2)}`);
+    if (q.formation_days != null) parts.push(`${q.formation_days}天`);
+    if (q.volume_ratio != null) parts.push(`量比 ${q.volume_ratio.toFixed(1)}x`);
+  }
+  return parts.join(' · ');
+}
+
+export interface ScanResultsQueryParams extends QualityFilterParams {
   page?: number;
   action?: string;
   patternTypes?: string[];
@@ -27,6 +280,7 @@ export interface ScanPatternLike {
   selected_main?: boolean | null;
   decision_pattern?: boolean | null;
   breakout_attempt?: BreakoutAttemptLike | null;
+  quality?: ScanPatternQualityLike | null;
 }
 
 export interface ScanRowLike {
@@ -74,7 +328,26 @@ export function buildScanResultsQuery(params: ScanResultsQueryParams = {}): stri
   if (patternTypes.length) query.set('pattern_types', patternTypes.join(','));
   if (watchLabelKinds.length) query.set('watch_label_kinds', watchLabelKinds.join(','));
   if (timeframes) query.set('timeframes', timeframes);
+  for (const key of QUALITY_FILTER_KEYS) {
+    const val = params[key]?.trim();
+    if (val) query.set(key, val);
+  }
   return query.toString();
+}
+
+export function isDecisionPattern(
+  row: ScanRowLike,
+  pattern: ScanPatternLike,
+  relevantIds?: Array<string | null | undefined>,
+): boolean {
+  if (row.action !== 'CONSIDER_BUY' && row.action !== 'WATCH') return false;
+  const relevant =
+    relevantIds ??
+    (row.action === 'WATCH'
+      ? (row.watch ?? []).map((item) => item.pattern_id).filter(Boolean)
+      : [row.selected_plan?.pattern_id].filter(Boolean));
+  if (pattern.pattern_id && relevant.includes(pattern.pattern_id)) return true;
+  return pattern.decision_pattern === true;
 }
 
 export function historyPatterns<T extends ScanPatternLike>(
@@ -111,9 +384,7 @@ export function historyPatterns<T extends ScanPatternLike>(
                 item.pattern_type === patternType &&
                 !TERMINAL_PATTERN_STATES.has(item.state ?? ''),
             );
-            const triggered = matches.find(
-              (item) => item.pattern_id && relevant.includes(item.pattern_id),
-            );
+            const triggered = matches.find((item) => isDecisionPattern(row, item, relevant));
             const sorted = [...matches].sort((a, b) =>
               (b.confirmation_date || b.formed_at || '').localeCompare(
                 a.confirmation_date || a.formed_at || '',
@@ -140,9 +411,7 @@ export function historyPatterns<T extends ScanPatternLike>(
     if (row.summary_version === 2) {
       return matches[0] ? [matches[0]] : [];
     }
-    const triggered = matches.find(
-      (item) => item.pattern_id && relevant.includes(item.pattern_id),
-    );
+    const triggered = matches.find((item) => isDecisionPattern(row, item, relevant));
     const main = matches.filter((item) => item.selected_main || item.is_main_structure);
     const pool = main.length ? main : matches;
     const latest = pool.reduce<T | null>((best, item) => {

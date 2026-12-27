@@ -217,6 +217,16 @@
               "default": 1,
               "title": "Page"
             }
+          },
+          {
+            "name": "include_small",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Small"
+            }
           }
         ],
         "responses": {
@@ -226,6 +236,48 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ScanListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/scans/{scan_id}": {
+      "delete": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "Delete Scan",
+        "operationId": "delete_scan_api_v1_scans__scan_id__delete",
+        "parameters": [
+          {
+            "name": "scan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Scan Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanDeleteResponse"
                 }
               }
             }
@@ -370,6 +422,256 @@
                 }
               ],
               "title": "Watch Label Kinds"
+            }
+          },
+          {
+            "name": "min_formation_days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Min Formation Days"
+            }
+          },
+          {
+            "name": "min_bottom_formation_days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Min Bottom Formation Days"
+            }
+          },
+          {
+            "name": "min_annualized_slope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Min Annualized Slope"
+            }
+          },
+          {
+            "name": "max_bottom_position_ratio",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Max Bottom Position Ratio"
+            }
+          },
+          {
+            "name": "min_prepattern_drawdown",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Min Prepattern Drawdown"
+            }
+          },
+          {
+            "name": "min_bottom_touch_count",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Min Bottom Touch Count"
+            }
+          },
+          {
+            "name": "max_spring_position_ratio",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Max Spring Position Ratio"
+            }
+          },
+          {
+            "name": "min_spring_touch_count",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Min Spring Touch Count"
+            }
+          },
+          {
+            "name": "min_spring_formation_days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Min Spring Formation Days"
+            }
+          },
+          {
+            "name": "min_volume_ratio",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Min Volume Ratio"
+            }
+          },
+          {
+            "name": "max_correction_ratio",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Max Correction Ratio"
+            }
+          },
+          {
+            "name": "max_correction_ratio_exclusive",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Max Correction Ratio Exclusive"
+            }
+          },
+          {
+            "name": "max_channel_width_ratio",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Max Channel Width Ratio"
+            }
+          },
+          {
+            "name": "min_pole_gain_pct",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Min Pole Gain Pct"
+            }
+          },
+          {
+            "name": "min_pole_er",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Min Pole Er"
+            }
+          },
+          {
+            "name": "prior_high_cleared",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Prior High Cleared"
             }
           },
           {
@@ -1122,6 +1424,17 @@
           "kind": {
             "type": "string",
             "title": "Kind"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
           },
           "timeframe": {
             "type": "string",
@@ -2659,6 +2972,10 @@
           "research_snapshot_date": {
             "type": "string",
             "title": "Research Snapshot Date"
+          },
+          "research_snapshot_id": {
+            "type": "string",
+            "title": "Research Snapshot Id"
           }
         },
         "additionalProperties": true,
@@ -2673,7 +2990,8 @@
           "recognition_experiment",
           "source_identity",
           "pid",
-          "research_snapshot_date"
+          "research_snapshot_date",
+          "research_snapshot_id"
         ],
         "title": "HealthResponse"
       },
@@ -2871,6 +3189,53 @@
               }
             ],
             "title": "Summary"
+          },
+          "symbol_names_updated": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol Names Updated"
+          },
+          "symbol_names_updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol Names Updated At"
+          },
+          "symbol_names_updated_kinds": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol Names Updated Kinds"
+          },
+          "symbol_names_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol Names Error"
           }
         },
         "additionalProperties": true,
@@ -3108,6 +3473,25 @@
         ],
         "title": "ScanCreateResponse"
       },
+      "ScanDeleteResponse": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "title": "Run Id"
+          },
+          "deleted": {
+            "type": "boolean",
+            "title": "Deleted"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "run_id",
+          "deleted"
+        ],
+        "title": "ScanDeleteResponse"
+      },
       "ScanListResponse": {
         "properties": {
           "items": {
@@ -3139,6 +3523,134 @@
           "page_size"
         ],
         "title": "ScanListResponse"
+      },
+      "ScanPatternQuality": {
+        "properties": {
+          "formation_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Formation Days"
+          },
+          "annualized_slope": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Annualized Slope"
+          },
+          "touch_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Touch Count"
+          },
+          "position_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position Ratio"
+          },
+          "prepattern_drawdown": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prepattern Drawdown"
+          },
+          "volume_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volume Ratio"
+          },
+          "correction_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correction Ratio"
+          },
+          "channel_width_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel Width Ratio"
+          },
+          "pole_gain_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pole Gain Pct"
+          },
+          "pole_er": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pole Er"
+          },
+          "prior_high_cleared": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prior High Cleared"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "ScanPatternQuality"
       },
       "ScanPatternSummary": {
         "properties": {
@@ -3227,6 +3739,17 @@
             ],
             "title": "Selected Main"
           },
+          "decision_pattern": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Pattern"
+          },
           "evidence": {
             "items": {
               "additionalProperties": true,
@@ -3252,6 +3775,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/ScanBreakoutAttempt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quality": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScanPatternQuality"
               },
               {
                 "type": "null"

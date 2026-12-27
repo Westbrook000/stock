@@ -3,12 +3,21 @@
 @layer base {
   :root {
     color-scheme: light;
+    --caisen-primary: #122e2d;
+    --caisen-accent: #176b87;
+    --caisen-bg: #f4f7f8;
+    --caisen-text: #172126;
   }
 
   body {
     font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
       "Microsoft YaHei", "Segoe UI", sans-serif;
     font-variant-numeric: tabular-nums;
+  }
+
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid #176b87;
+    outline-offset: 2px;
   }
 }
 

@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CURATED_QUALITY_PRESET,
   breakoutStatus,
   buildScanResultsQuery,
   decodeMiniCandles,
+  buildQualityFilterChips,
+  isCuratedQualityPreset,
+  formatPatternQualityLine,
   historyPatterns,
   thumbnailPattern,
 } from '../scanResults';
@@ -137,5 +141,98 @@ describe('scanResults helpers', () => {
     expect(thumbnailPattern({ patterns: [first, preferred] }, ['pure_neckline_bottom', 'bull_flag'], '1d')).toEqual(
       preferred,
     );
+  });
+
+  it('builds quality preset query params and formats per-pattern quality lines', () => {
+    const qs = buildScanResultsQuery({
+      page: 1,
+      sort: 'formation_days',
+      order: 'desc',
+      ...CURATED_QUALITY_PRESET,
+    });
+    expect(qs).toContain('min_bottom_formation_days=365');
+    expect(qs).toContain('min_annualized_slope=-0.10');
+    expect(qs).toContain('max_bottom_position_ratio=0.35');
+    expect(qs).toContain('min_bottom_touch_count=3');
+    expect(qs).toContain('max_spring_position_ratio=0.25');
+    expect(qs).toContain('min_spring_touch_count=2');
+    expect(qs).not.toContain('min_spring_formation_days');
+    expect(qs).toContain('max_correction_ratio=0.25');
+    expect(qs).toContain('max_correction_ratio_exclusive=true');
+    expect(qs).toContain('max_channel_width_ratio=0.25');
+    expect(qs).not.toContain('min_volume_ratio');
+
+    expect(
+      formatPatternQualityLine({
+        pattern_type: 'pure_neckline_bottom',
+        quality: {
+          formation_days: 412,
+          annualized_slope: -0.042,
+          position_ratio: 0.18,
+          touch_count: 3,
+          volume_ratio: 1.8,
+        },
+      }),
+    ).toBe('412天 · 斜率 -4.2%/年 · 位阶 18% · 3触点 · 量比 1.8x');
+
+    expect(
+      formatPatternQualityLine({
+        pattern_type: 'support_spring',
+        quality: { position_ratio: 0.14, touch_count: 2, formation_days: 95 },
+      }),
+    ).toBe('位阶 14% · 2触点 · 95天');
+
+    expect(
+      formatPatternQualityLine({
+        pattern_type: 'bull_flag',
+        quality: { correction_ratio: 0.19, channel_width_ratio: 0.17, pole_gain_pct: 0.24, pole_er: 0.78 },
+      }),
+    ).toBe('回撤 19% · 宽度 17% · 杆涨 +24% · ER 0.78');
+  });
+
+  it('historyPatterns falls back to decision_pattern when selected_plan omits pattern_id', () => {
+    const formingBottom = {
+      pattern_id: 'pnb-1',
+      pattern_type: 'pure_neckline_bottom',
+      timeframe: '1d',
+      state: 'forming',
+      decision_pattern: false,
+      formed_at: '2026-12-01',
+    };
+    const confirmedFlag = {
+      pattern_id: 'flg-1',
+      pattern_type: 'bull_flag',
+      timeframe: '1d',
+      state: 'confirmed',
+      decision_pattern: true,
+      formed_at: '2026-11-01',
+      confirmation_date: '2026-12-02',
+    };
+    const picked = historyPatterns(
+      {
+        action: 'CONSIDER_BUY',
+        selected_plan: {},
+        patterns: [formingBottom, confirmedFlag],
+      },
+      { timeframes: ['1d'], patternTypes: ['pure_neckline_bottom', 'bull_flag'] },
+    );
+    expect(picked.map((p) => p.pattern_id)).toEqual(['pnb-1', 'flg-1']);
+    expect(picked.find((p) => p.pattern_id === 'flg-1')?.decision_pattern).toBe(true);
+  });
+
+  it('compares preset numerically and formats IEEE-754 ratios cleanly in chips', () => {
+    expect(
+      isCuratedQualityPreset({
+        ...CURATED_QUALITY_PRESET,
+        min_annualized_slope: '-0.1',
+        max_channel_width_ratio: '0.250',
+      }),
+    ).toBe(true);
+
+    const chips = buildQualityFilterChips(
+      { max_bottom_position_ratio: '0.29', min_pole_gain_pct: '0.14' },
+      () => {},
+    );
+    expect(chips.map((c) => c.label)).toEqual(['大底位阶 ≤ 29%', '旗杆涨幅 ≥ 14%']);
   });
 });

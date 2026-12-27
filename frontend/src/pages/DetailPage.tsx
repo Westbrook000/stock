@@ -5,13 +5,17 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   getAnalysis,
   getJob,
+  getScanResults,
+  listScans,
   startDataRefresh,
   type AnalysisPattern,
   type AnalysisResponse,
   type JobStatusResponse,
 } from '../api/caisenApi';
 import { ActionPill } from '../components/ActionPill';
+import { CompareDrawer } from '../components/CompareDrawer';
 import { DetailAlertBanner } from '../components/DetailAlertBanner';
+import { TaskProgressCard } from '../components/StatusFeedback';
 import { WatchLabelPills } from '../components/WatchLabelPills';
 import {
   UNIFIED_FLAG_EXPERIMENTS,
@@ -48,10 +52,26 @@ import {
 } from '../lib/patternEvidence';
 import { buildPatternEvidenceSections } from '../lib/patternEvidenceSections';
 import { formatPatternStatusLine } from '../lib/patternFormation';
+import { displaySymbolName } from '../lib/symbolName';
 import { JOB_TERMINAL_STATUSES } from '../lib/jobs';
 import { formatRefreshSummary, type RefreshJobLike } from '../lib/refreshReport';
 import { isTerminalPattern } from '../lib/scanFilters';
 import type { ScanRestoreLocationState, ScanReturnLocationState } from '../lib/scanReturn';
+import {
+  MAX_COMPARE_ITEMS,
+  PATTERN_CLEARED_SENTINEL,
+  applyCompareKeysToParams,
+  buildReviewQueueFromRows,
+  decodeReturnParam,
+  makeCompareKey,
+  parseCompareParam,
+  readReviewQueue,
+  saveCompareSnapshot,
+  saveReviewQueue,
+  toggleCompareParam,
+  withWorkbenchContext,
+  type ReviewQueueItem,
+} from '../lib/workbenchState';
 
 function isSelectedMain(pattern: PatternLike): boolean {
   return (
@@ -87,26 +107,50 @@ export function DetailPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const location = useLocation();
+  const [compareOpen, setCompareOpen] = useState(false);
   const scanReturn = (location.state as ScanReturnLocationState | null)?.fromScan;
+  const returnRaw = searchParams.get('return');
+  const returnSearch = decodeReturnParam(returnRaw);
   const handleBackToScan = () => {
-    if (!scanReturn) {
-      navigate('/scan');
+    const mergeContext = (rawSearch: string) => {
+      const qs = new URLSearchParams(rawSearch.startsWith('?') ? rawSearch.slice(1) : rawSearch);
+      const curCompare = searchParams.get('compare');
+      if (curCompare) qs.set('compare', curCompare);
+      else qs.delete('compare');
+      const curExperiment = searchParams.get('experiment');
+      if (curExperiment) qs.set('experiment', curExperiment);
+      const out = qs.toString();
+      return out ? `?${out}` : '';
+    };
+    if (scanReturn) {
+      const state: ScanRestoreLocationState = { scanScrollY: scanReturn.scrollY };
+      navigate(`${scanReturn.pathname}${mergeContext(scanReturn.search)}`, {
+        replace: true,
+        state,
+      });
       return;
     }
-    const state: ScanRestoreLocationState = { scanScrollY: scanReturn.scrollY };
-    navigate(`${scanReturn.pathname}${scanReturn.search}`, { replace: true, state });
+    if (returnSearch) {
+      navigate(`/scan${mergeContext(returnSearch)}`, { replace: true });
+      return;
+    }
+    navigate(withWorkbenchContext('/scan', searchParams));
   };
 
   const code = searchParams.get('code') || '000001';
   const kind = searchParams.get('kind') === 'etf' ? 'etf' : 'stock';
   const timeframe = searchParams.get('timeframe') === '1w' ? '1w' : '1d';
   const urlPatternId = searchParams.get('pattern_id') || '';
+  const isPatternExplicitlyCleared = urlPatternId === PATTERN_CLEARED_SENTINEL;
   const requestedExperiment = searchParams.get('experiment');
   const experiment = UNIFIED_FLAG_EXPERIMENTS.includes(
     requestedExperiment as (typeof UNIFIED_FLAG_EXPERIMENTS)[number],
   )
     ? requestedExperiment
     : null;
+  const compareKeys = parseCompareParam(searchParams.get('compare'));
+  const compareKey = makeCompareKey(kind, code);
+  const isCompared = compareKeys.includes(compareKey);
 
   // Draft inputs for the symbol bar
   const [draftCode, setDraftCode] = useState(code);
@@ -119,12 +163,93 @@ export function DetailPage() {
     setDraftTimeframe(timeframe);
   }, [code, kind, timeframe]);
 
-  // Chart viewport state
-  const [rangePreset, setRangePreset] = useState<string>(timeframe === '1w' ? '60' : '120');
-  const [customWindowBars, setCustomWindowBars] = useState<number>(120);
-  const [chartCenter, setChartCenter] = useState<number | null>(null);
-  const [clearedSelection, setClearedSelection] = useState(false);
+  // Chart viewport state (initialized from URL when present)
+  const urlRange = searchParams.get('range');
+  const urlCenterRaw = searchParams.get('center');
+  const urlBarsRaw = searchParams.get('bars');
+  const parsedUrlCenter =
+    urlCenterRaw && Number.isFinite(Number(urlCenterRaw)) ? Number(urlCenterRaw) : null;
+  const parsedUrlBars =
+    urlBarsRaw && Number.isFinite(Number(urlBarsRaw)) && Number(urlBarsRaw) > 0
+      ? Number(urlBarsRaw)
+      : 120;
+  const [rangePreset, setRangePreset] = useState<string>(
+    urlRange || (timeframe === '1w' ? '60' : '120'),
+  );
+  const [customWindowBars, setCustomWindowBars] = useState<number>(parsedUrlBars);
+  const [chartCenter, setChartCenter] = useState<number | null>(parsedUrlCenter);
+  const [clearedSelection, setClearedSelection] = useState(isPatternExplicitlyCleared);
   const [geometryError, setGeometryError] = useState<string | null>(null);
+  const hasHydratedUrlViewportRef = useRef(
+    Boolean(urlRange || parsedUrlCenter !== null || urlBarsRaw),
+  );
+
+  useEffect(() => {
+    setClearedSelection(isPatternExplicitlyCleared);
+  }, [code, kind, isPatternExplicitlyCleared]);
+
+  // Review queue recovery (sessionStorage first, API fallback from `return` param)
+  const cachedQueue = useMemo(
+    () => (returnSearch ? readReviewQueue(returnSearch) : []),
+    [returnSearch],
+  );
+  const returnParams = useMemo(
+    () => (returnSearch ? new URLSearchParams(returnSearch.slice(1)) : null),
+    [returnSearch],
+  );
+  const returnRunId = returnParams?.get('run_id') || returnParams?.get('job_id') || '';
+  const queueRecoveryQuery = useQuery({
+    queryKey: ['detail-return-queue', returnRunId, returnSearch],
+    queryFn: async () => {
+      let targetRunId = returnRunId;
+      if (!targetRunId) {
+        const list = await listScans(1);
+        targetRunId = list.items?.[0]?.run_id || '';
+      }
+      if (!targetRunId) return null;
+      const parseCsv = (raw: string | null) =>
+        raw ? raw.split(',').map((s) => s.trim()).filter(Boolean) : [];
+      return getScanResults(targetRunId, {
+        page: Math.max(
+          1,
+          Number(returnParams?.get('page') || returnParams?.get('new_page') || '1') || 1,
+        ),
+        q: returnParams?.get('q') || returnParams?.get('new_q') || '',
+        kind: returnParams?.get('kind') || returnParams?.get('new_kind') || '',
+        category: returnParams?.get('category') || returnParams?.get('new_category') || '',
+        action: returnParams?.get('action') || returnParams?.get('new_action') || '',
+        patternTypes: parseCsv(
+          returnParams?.get('pattern_types') || returnParams?.get('new_pattern_types') || null,
+        ),
+        watchLabelKinds: parseCsv(
+          returnParams?.get('watch_label_kinds') ||
+            returnParams?.get('new_watch_label_kinds') ||
+            null,
+        ),
+        timeframes: returnParams?.get('timeframes') || returnParams?.get('new_timeframes') || '',
+        sort: returnParams?.get('sort') || returnParams?.get('new_sort') || 'rank',
+        order: returnParams?.get('order') || returnParams?.get('new_order') || 'asc',
+      });
+    },
+    enabled: Boolean(returnSearch && cachedQueue.length === 0),
+  });
+  const reviewQueue: ReviewQueueItem[] = useMemo(() => {
+    if (cachedQueue.length > 0) return cachedQueue;
+    const recoveredItems = queueRecoveryQuery.data?.items ?? [];
+    if (!recoveredItems.length || !returnSearch) return [];
+    const built = buildReviewQueueFromRows(
+      recoveredItems,
+      returnParams?.get('timeframes') || returnParams?.get('new_timeframes') || '',
+    );
+    saveReviewQueue(returnSearch, built);
+    return built;
+  }, [cachedQueue, queueRecoveryQuery.data, returnSearch, returnParams]);
+  const currentQueueIdx = reviewQueue.findIndex((item) => item.code === code && item.kind === kind);
+  const prevQueueItem = currentQueueIdx > 0 ? reviewQueue[currentQueueIdx - 1] : undefined;
+  const nextQueueItem =
+    currentQueueIdx >= 0 && currentQueueIdx < reviewQueue.length - 1
+      ? reviewQueue[currentQueueIdx + 1]
+      : undefined;
 
   // Refresh job state
   const [refreshJobId, setRefreshJobId] = useState<string | null>(null);
@@ -145,6 +270,8 @@ export function DetailPage() {
   });
 
   const data: AnalysisResponse | undefined = analysisQuery.data;
+  const symbolName = displaySymbolName(data?.name, code);
+  const symbolLabel = symbolName ? `${symbolName}（${code}）` : code;
   const allBars: ChartBar[] = useMemo(() => (data?._bars ?? []) as ChartBar[], [data]);
 
   const patterns = useMemo(() => {
@@ -198,7 +325,7 @@ export function DetailPage() {
   // Determine the selected pattern
   const selectedPattern = useMemo(() => {
     if (clearedSelection || !data) return null;
-    if (urlPatternId) {
+    if (urlPatternId && urlPatternId !== PATTERN_CLEARED_SENTINEL) {
       const matched = patterns.find(
         (p) => p.pattern_id === urlPatternId && p.timeframe === data.timeframe,
       );
@@ -226,6 +353,10 @@ export function DetailPage() {
       setGeometryError(null);
       return;
     }
+    if (hasHydratedUrlViewportRef.current) {
+      hasHydratedUrlViewportRef.current = false;
+      return;
+    }
     try {
       const geom = patternGeometry(
         { _bars: allBars, _chart_offset: data._chart_offset },
@@ -239,6 +370,34 @@ export function DetailPage() {
       setGeometryError(err instanceof Error ? err.message : '无法解析形态几何');
     }
   }, [data, selectedPattern, allBars]);
+
+  // Debounced URL sync for chart viewport (replace: true so Back stack stays clean)
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const curRange = searchParams.get('range') || '';
+      const curCenter = searchParams.get('center') || '';
+      const curBars = searchParams.get('bars') || '';
+      const nextCenter =
+        chartCenter !== null && Number.isFinite(chartCenter)
+          ? String(Math.round(chartCenter))
+          : '';
+      const nextBars =
+        rangePreset === 'custom' && customWindowBars > 0
+          ? String(Math.round(customWindowBars))
+          : '';
+      if (curRange === rangePreset && curCenter === nextCenter && curBars === nextBars) return;
+      const next = new URLSearchParams(searchParams);
+      if (rangePreset) next.set('range', rangePreset);
+      else next.delete('range');
+      if (nextCenter) next.set('center', nextCenter);
+      else next.delete('center');
+      if (nextBars) next.set('bars', nextBars);
+      else next.delete('bars');
+      setSearchParams(next, { replace: true });
+    }, 300);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rangePreset, chartCenter, customWindowBars]);
 
   // Build ECharts option
   const chartModel = useMemo(() => {
@@ -543,11 +702,85 @@ export function DetailPage() {
     setGeometryError(null);
     const defaultRange = timeframe === '1w' ? '60' : '120';
     setRangePreset(defaultRange);
-    if (urlPatternId) {
-      const next = new URLSearchParams(searchParams);
-      next.delete('pattern_id');
-      setSearchParams(next);
-    }
+    const next = new URLSearchParams(searchParams);
+    next.set('pattern_id', PATTERN_CLEARED_SENTINEL);
+    next.delete('center');
+    next.delete('bars');
+    next.set('range', defaultRange);
+    setSearchParams(next, { replace: true });
+  };
+
+  const handleRestoreDefaultPattern = () => {
+    setClearedSelection(false);
+    const next = new URLSearchParams(searchParams);
+    next.delete('pattern_id');
+    setSearchParams(next, { replace: true });
+  };
+
+  const handlePan = (direction: 'left' | 'right') => {
+    if (!allBars.length) return;
+    const currentVisible = chartVisibleCount(
+      rangePreset,
+      timeframe,
+      allBars.length,
+      customWindowBars,
+    );
+    const half = currentVisible / 2;
+    const currentCenter =
+      chartCenter !== null ? chartCenter : allBars.length - half;
+    const step = Math.max(5, Math.round(currentVisible * 0.25));
+    const nextCenter = Math.max(
+      half,
+      Math.min(allBars.length - half, currentCenter + (direction === 'right' ? step : -step)),
+    );
+    setChartCenter(nextCenter);
+  };
+
+  const navigateQueueItem = (target: ReviewQueueItem | undefined) => {
+    if (!target) return;
+    navigate(
+      withWorkbenchContext('/detail', searchParams, {
+        code: target.code,
+        kind: target.kind,
+        timeframe: target.timeframe,
+        pattern_id: target.pattern_id || null,
+        return: returnRaw || null,
+      }),
+    );
+  };
+
+  const toggleCompare = () => {
+    const plan = (data?.decision?.selected_plan ?? selectedPattern?.trade_plan) as unknown as
+      | TradePlanLike
+      | undefined;
+    saveCompareSnapshot({
+      key: compareKey,
+      code,
+      kind,
+      name: (data as { name?: string } | undefined)?.name || code,
+      action: data?.decision?.action,
+      timeframe,
+      patternType: selectedPattern?.pattern_type,
+      patternName: selectedPattern ? patternName(selectedPattern) : undefined,
+      latestClose: allBars.length ? allBars[allBars.length - 1].close : null,
+      plannedRiskPct: plan?.planned_risk_pct ?? null,
+      rewardRisk: plan?.reward_risk ?? null,
+      targetText:
+        plan?.measured_target_price != null
+          ? `首目标 ${formatNumber(plan.measured_target_price)}`
+          : undefined,
+      invalidationText: selectedPattern ? formatInvalidationReference(selectedPattern) : undefined,
+    });
+    const nextKeys = toggleCompareParam(compareKeys, compareKey);
+    setSearchParams(applyCompareKeysToParams(searchParams, nextKeys), { replace: true });
+  };
+
+  const goToBacktest = (shape?: string) => {
+    navigate(
+      withWorkbenchContext('/daily-backtest', searchParams, {
+        shape: shape || selectedPattern?.pattern_type || null,
+      }),
+    );
   };
 
   const handleZoom = (direction: 'in' | 'out') => {
@@ -568,6 +801,36 @@ export function DetailPage() {
     setCustomWindowBars(nextCount);
     setRangePreset(chartRangePresetForCount(nextCount, allBars.length, timeframe));
   };
+
+  // Detail keyboard shortcuts: [ / ] prev/next candidate, + / - zoom chart
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.key === '[' && prevQueueItem) {
+        event.preventDefault();
+        navigateQueueItem(prevQueueItem);
+      } else if (event.key === ']' && nextQueueItem) {
+        event.preventDefault();
+        navigateQueueItem(nextQueueItem);
+      } else if (event.key === '+' || event.key === '=') {
+        event.preventDefault();
+        handleZoom('in');
+      } else if (event.key === '-') {
+        event.preventDefault();
+        handleZoom('out');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   const completedSelected = completedPatterns.some(
     (p) => p.pattern_id === selectedPattern?.pattern_id,
@@ -593,24 +856,97 @@ export function DetailPage() {
   const isRefreshBusy = refreshMutation.isPending || Boolean(refreshJobId);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4 pb-12">
       <DetailAlertBanner alerts={alerts} />
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">形态详情</h1>
-          <p className="mt-1 text-sm text-slate-500">
-            选择标的，查看最新行情、结构点与冻结颈线。
-          </p>
+      {/* Variant A: Top task progress & action bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs shadow-2xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleBackToScan}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50"
+          >
+            ← 返回市场扫描
+          </button>
+
+          {reviewQueue.length > 0 && currentQueueIdx >= 0 && (
+            <div className="flex items-center gap-1 rounded-lg bg-slate-100 px-1.5 py-1">
+              <button
+                type="button"
+                disabled={!prevQueueItem}
+                onClick={() => navigateQueueItem(prevQueueItem)}
+                title="快捷键 ["
+                className="rounded px-2 py-0.5 font-medium text-slate-700 hover:bg-white disabled:opacity-40"
+              >
+                ← 上一条
+              </button>
+              <span className="px-1.5 font-semibold text-slate-900 tabular-nums">
+                {currentQueueIdx + 1} / {reviewQueue.length}
+              </span>
+              <button
+                type="button"
+                disabled={!nextQueueItem}
+                onClick={() => navigateQueueItem(nextQueueItem)}
+                title="快捷键 ]"
+                className="rounded px-2 py-0.5 font-medium text-slate-700 hover:bg-white disabled:opacity-40"
+              >
+                下一条 →
+              </button>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-baseline gap-2">
+            <h1 className="inline text-base font-bold tracking-tight text-slate-900">
+              形态详情
+            </h1>
+            <span
+              className="text-sm font-semibold text-[#176b87]"
+              data-testid="detail-symbol-label"
+            >
+              {symbolLabel}
+            </span>
+          </div>
         </div>
-        <button
-          type="button"
-          onClick={handleBackToScan}
-          className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-        >
-          ← 返回市场扫描
-        </button>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            aria-pressed={isCompared}
+            onClick={toggleCompare}
+            className={`rounded-lg border px-2.5 py-1.5 font-medium transition-colors ${
+              isCompared
+                ? 'border-[#176b87] bg-[#176b87] text-white'
+                : 'border-slate-300 bg-white text-slate-700 hover:border-[#176b87]'
+            }`}
+          >
+            {isCompared ? '已加入对比' : '+ 加入对比'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setCompareOpen(true)}
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-50"
+          >
+            对比（{compareKeys.length}/{MAX_COMPARE_ITEMS}）
+          </button>
+          <button
+            type="button"
+            onClick={() => goToBacktest()}
+            className="rounded-lg bg-[#122e2d] px-3 py-1.5 font-medium text-white hover:bg-[#19403e]"
+          >
+            回测此形态 →
+          </button>
+        </div>
       </div>
+
+      {/* Above-the-fold Decision Conclusion Banner */}
+      {data && (
+        <DecisionCard
+          decision={data.decision}
+          timeframe={timeframe}
+          onSwitchTimeframe={handleTimeframeSwitch}
+        />
+      )}
 
       {/* Query & Chart Section */}
       <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4">
@@ -631,9 +967,9 @@ export function DetailPage() {
             />
           </label>
           <label className="flex flex-col gap-1 text-xs font-medium text-slate-600">
-            品类
+            标的类型
             <select
-              aria-label="品类"
+              aria-label="标的类型"
               value={draftKind}
               onChange={(e) => setDraftKind(e.target.value === 'etf' ? 'etf' : 'stock')}
               className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900"
@@ -714,6 +1050,22 @@ export function DetailPage() {
             </label>
             <button
               type="button"
+              onClick={() => handlePan('left')}
+              aria-label="向左平移图表"
+              className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              ← 左移
+            </button>
+            <button
+              type="button"
+              onClick={() => handlePan('right')}
+              aria-label="向右平移图表"
+              className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              右移 →
+            </button>
+            <button
+              type="button"
               onClick={() => handleZoom('in')}
               className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
             >
@@ -743,22 +1095,34 @@ export function DetailPage() {
             >
               回到最新
             </button>
+            {clearedSelection && activePatterns.length > 0 && (
+              <button
+                type="button"
+                onClick={handleRestoreDefaultPattern}
+                className="rounded-md border border-[#176b87]/40 bg-[#176b87]/10 px-2.5 py-1 text-xs font-medium text-[#176b87] hover:bg-[#176b87]/20"
+              >
+                定位到默认形态
+              </button>
+            )}
           </div>
         </div>
 
         {/* Refresh status & provenance report */}
+        {refreshJobId && refreshJobQuery.data && (
+          <TaskProgressCard
+            label="行情更新"
+            status={refreshJobQuery.data.status}
+            progress={refreshJobQuery.data.progress}
+            completed={refreshJobQuery.data.completed}
+            total={refreshJobQuery.data.total}
+            detailLabel={`成功 ${refreshJobQuery.data.success_count ?? 0} / 失败 ${refreshJobQuery.data.failure_count ?? 0}`}
+          />
+        )}
         {refreshStatusText && (
           <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-700">
             <p role="status">{refreshStatusText}</p>
             {completedRefreshJob && (
-              <details
-                className="mt-2"
-                open={
-                  (completedRefreshJob.results?.length ?? 0) +
-                    (completedRefreshJob.failures?.length ?? 0) <=
-                  1
-                }
-              >
+              <details className="mt-2">
                 <summary className="cursor-pointer font-medium text-slate-800">
                   更新明细：成功 {completedRefreshJob.success_count ?? 0} 个，失败{' '}
                   {completedRefreshJob.failure_count ?? 0} 个
@@ -809,6 +1173,8 @@ export function DetailPage() {
         {/* ECharts Container */}
         <div
           ref={chartContainerRef}
+          role="img"
+          aria-label={chartModel?.patternSummary ?? `${code} K线行情图`}
           className="h-[460px] w-full rounded-lg border border-slate-100 bg-slate-50/40"
         >
           {analysisQuery.isLoading && (
@@ -819,52 +1185,50 @@ export function DetailPage() {
         </div>
       </section>
 
-      {/* Decision & Pattern Cards */}
+      {/* Pattern Cards */}
       {data && (
-        <div className="space-y-4">
-          <DecisionCard decision={data.decision} timeframe={timeframe} />
+        <div className="space-y-3">
+          {activePatterns.map((p) => (
+            <PatternCard
+              key={p.pattern_id || `${p.pattern_type}-${p.formed_at}`}
+              pattern={p}
+              watch={watchForPattern(p)}
+              selected={p.pattern_id === selectedPattern?.pattern_id}
+              onSelect={() => handleShowPattern(p)}
+            />
+          ))}
 
-          <div className="space-y-3">
-            {activePatterns.map((p) => (
-              <PatternCard
-                key={p.pattern_id || `${p.pattern_type}-${p.formed_at}`}
-                pattern={p}
-                watch={watchForPattern(p)}
-                selected={p.pattern_id === selectedPattern?.pattern_id}
-                onSelect={() => handleShowPattern(p)}
-              />
-            ))}
+          {activePatterns.length === 0 && (
+            <p className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">
+              当前没有有效形态。
+            </p>
+          )}
 
-            {activePatterns.length === 0 && (
-              <p className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-500">
-                当前没有有效形态。
-              </p>
-            )}
-
-            {completedPatterns.length > 0 && (
-              <details
-                className="rounded-xl border border-slate-200 bg-white p-4"
-                open={completedSelected}
-              >
-                <summary className="cursor-pointer text-sm font-semibold text-slate-800">
-                  已结束的历史形态（{completedPatterns.length}）
-                </summary>
-                <div className="mt-3 space-y-3">
-                  {completedPatterns.map((p) => (
-                    <PatternCard
-                      key={p.pattern_id || `${p.pattern_type}-${p.formed_at}`}
-                      pattern={p}
-                      watch={watchForPattern(p)}
-                      selected={p.pattern_id === selectedPattern?.pattern_id}
-                      onSelect={() => handleShowPattern(p)}
-                    />
-                  ))}
-                </div>
-              </details>
-            )}
-          </div>
+          {completedPatterns.length > 0 && (
+            <details
+              className="rounded-xl border border-slate-200 bg-white p-4"
+              open={completedSelected}
+            >
+              <summary className="cursor-pointer text-sm font-semibold text-slate-800">
+                已结束的历史形态（{completedPatterns.length}）
+              </summary>
+              <div className="mt-3 space-y-3">
+                {completedPatterns.map((p) => (
+                  <PatternCard
+                    key={p.pattern_id || `${p.pattern_type}-${p.formed_at}`}
+                    pattern={p}
+                    watch={watchForPattern(p)}
+                    selected={p.pattern_id === selectedPattern?.pattern_id}
+                    onSelect={() => handleShowPattern(p)}
+                  />
+                ))}
+              </div>
+            </details>
+          )}
         </div>
       )}
+
+      <CompareDrawer open={compareOpen} onClose={() => setCompareOpen(false)} />
     </div>
   );
 }
@@ -872,9 +1236,11 @@ export function DetailPage() {
 function DecisionCard({
   decision,
   timeframe,
+  onSwitchTimeframe,
 }: {
   decision: AnalysisResponse['decision'];
   timeframe: '1d' | '1w';
+  onSwitchTimeframe?: (tf: '1d' | '1w') => void;
 }) {
   if (!decision) return null;
   const plan = decision.selected_plan as unknown as TradePlanLike | undefined;
@@ -940,8 +1306,17 @@ function DecisionCard({
         </strong>
       </div>
       {crossTimeframeNotice && (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-          {crossTimeframeNotice}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          <span>{crossTimeframeNotice}</span>
+          {onSwitchTimeframe && signalTimeframes[0] && (
+            <button
+              type="button"
+              onClick={() => onSwitchTimeframe(signalTimeframes[0])}
+              className="shrink-0 rounded-md bg-amber-700 px-2.5 py-1 font-medium text-white hover:bg-amber-800"
+            >
+              切换到{timeframeLabel(signalTimeframes[0])}查看
+            </button>
+          )}
         </div>
       )}
       <div>
@@ -1051,7 +1426,7 @@ function PatternCard({
           )}
           {endSummary && <div className="text-xs text-slate-500">{endSummary}</div>}
           {evidenceSections.length > 0 && (
-            <details open={selected} className="pt-1 text-xs text-slate-600">
+            <details className="pt-1 text-xs text-slate-600">
               <summary className="cursor-pointer font-medium text-slate-700">查看识别依据</summary>
               <div className="mt-2 space-y-2 rounded-lg bg-slate-50 p-2.5">
                 {evidenceSections.map((section) => (

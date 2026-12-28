@@ -189,6 +189,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     out = svc.send_failure_warning("未找到已完成的全市场扫描批次", trading_date=today, dry_run=args.dry_run)
                     _emit({"ok": False, "warning": out}, as_json=as_json)
                     return 1
+                run_meta = repo.get_scan_run(target_run_id) or {}
+                total_cnt = int(run_meta.get("total") or 0)
+                scanned_cnt = int(run_meta.get("scanned") or 0)
+                run_err = str(run_meta.get("error") or "").strip()
+                if run_meta.get("status") != "completed" or run_err or (total_cnt > 0 and scanned_cnt < total_cnt * 0.9):
+                    out = svc.send_failure_warning(
+                        f"批次 {target_run_id[:8]} 状态异常或覆盖率不足（{scanned_cnt}/{total_cnt} {run_err}）",
+                        trading_date=today,
+                        dry_run=args.dry_run,
+                    )
+                    _emit({"ok": False, "warning": out}, as_json=as_json)
+                    return 1
                 cleanup = svc.run_post_close_cleanup(target_run_id, current_trading_date=today, dry_run=args.dry_run)
                 summary = (
                     f"自动移出 {len(cleanup['removed'])} 只"

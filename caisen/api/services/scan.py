@@ -330,8 +330,18 @@ def _analyze_scan_instrument(
             if quality is not None:
                 item["quality"] = quality
         row.update(summary_version=2, patterns=representatives)
+        neckline_snapshot: Optional[Dict[str, Any]] = None
+        try:
+            from caisen.services.neckline_alerts import build_snapshot_from_scan_row
+
+            neckline_snapshot = build_snapshot_from_scan_row("", row)
+        except Exception:
+            neckline_snapshot = None
         summary = scan_summary(row)
-        return {**summary, "rank": decision["rank"]}, bool(daily_result.warnings)
+        result_row: Dict[str, Any] = {**summary, "rank": decision["rank"]}
+        if neckline_snapshot is not None:
+            result_row["_neckline_snapshot"] = neckline_snapshot
+        return result_row, bool(daily_result.warnings)
     except Exception as exc:
         summary = scan_summary(
             {
@@ -425,6 +435,7 @@ def _scan_worker(
                             interrupted = True
                             continue
                         row, has_warnings = future.result()
+                        neckline_snapshot = row.pop("_neckline_snapshot", None)
                         warning_count += int(has_warnings is True)
                         summary = scan_summary(row)
                         records[index] = {
@@ -434,18 +445,22 @@ def _scan_worker(
                         }
                         if persist_history:
                             save_scan_result(job_id, index, summary)
-                            try:
-                                from caisen.services.neckline_alerts import build_snapshot_from_scan_row
-                                from caisen.storage import resolve_repository
+                            if isinstance(neckline_snapshot, dict):
+                                snap_dict = cast(Dict[str, Any], neckline_snapshot)
+                                try:
+                                    from caisen.storage import resolve_repository
 
-                                merged_for_snap = dict(row)
-                                if summary.get("patterns"):
-                                    merged_for_snap["patterns"] = summary["patterns"]
-                                snap = build_snapshot_from_scan_row(job_id, merged_for_snap)
-                                if snap is not None:
-                                    resolve_repository().save_neckline_snapshots(job_id, [snap])
-                            except Exception:
-                                pass
+                                    snap_dict["run_id"] = job_id
+                                    resolve_repository().save_neckline_snapshots(job_id, [snap_dict])
+                                except Exception as snap_exc:
+                                    import logging
+
+                                    logging.getLogger(__name__).warning(
+                                        "Failed to persist neckline snapshot for %s/%s: %s",
+                                        job_id,
+                                        snap_dict.get("code"),
+                                        snap_exc,
+                                    )
                         completed += 1
                         _scan_progress(job_id, completed - 1, len(instruments), persist_history)
                         if interrupted or stop_event.is_set():

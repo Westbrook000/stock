@@ -149,20 +149,33 @@ export function DetailPage() {
   const isInAlertPool = Boolean(
     code && detailPoolQuery.data?.items?.some((item) => item.code === code),
   );
+  const [poolFeedback, setPoolFeedback] = useState<string | null>(null);
   const poolEnrollMutation = useMutation({
     mutationFn: () =>
       enrollAlertPoolSymbol({
         code,
         enrolled_via: 'web',
       }),
-    onSuccess: () => {
+    onSuccess: (entry) => {
+      setPoolFeedback(
+        entry.sync_status === 'conflict'
+          ? `${entry.code} 与 stock-monitor 手动条目冲突，未覆盖`
+          : null,
+      );
       void queryClient.invalidateQueries({ queryKey: ['alert-pool'] });
+    },
+    onError: (err: Error) => {
+      setPoolFeedback(`纳入失败：${err.message}`);
     },
   });
   const poolRemoveMutation = useMutation({
     mutationFn: () => removeAlertPoolSymbol(code, 'web'),
     onSuccess: () => {
+      setPoolFeedback(null);
       void queryClient.invalidateQueries({ queryKey: ['alert-pool'] });
+    },
+    onError: (err: Error) => {
+      setPoolFeedback(`移出失败：${err.message}`);
     },
   });
   const kind = searchParams.get('kind') === 'etf' ? 'etf' : 'stock';
@@ -952,6 +965,11 @@ export function DetailPage() {
             >
               {isInAlertPool ? '已在提醒池（移出）' : '+ 纳入提醒池'}
             </button>
+          )}
+          {poolFeedback && (
+            <span className="text-[11px] text-amber-700" role="alert">
+              {poolFeedback}
+            </span>
           )}
           <button
             type="button"

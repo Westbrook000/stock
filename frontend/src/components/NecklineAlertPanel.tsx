@@ -316,6 +316,42 @@ export function NecklineAlertPanel({ runId, onClose }: NecklineAlertPanelProps) 
                 className="w-full rounded border border-slate-300 px-2 py-1"
               />
             </label>
+            <label className="space-y-0.5">
+              <span className="text-slate-600">最大历史位阶</span>
+              <input
+                type="number"
+                step="0.05"
+                value={draftConfig.max_bottom_position_ratio}
+                onChange={(e) =>
+                  setDraftConfig({ ...draftConfig, max_bottom_position_ratio: Number(e.target.value) })
+                }
+                className="w-full rounded border border-slate-300 px-2 py-1"
+              />
+            </label>
+            <label className="space-y-0.5">
+              <span className="text-slate-600">最少独立触点</span>
+              <input
+                type="number"
+                step="1"
+                value={draftConfig.min_bottom_touch_count}
+                onChange={(e) =>
+                  setDraftConfig({ ...draftConfig, min_bottom_touch_count: Number(e.target.value) })
+                }
+                className="w-full rounded border border-slate-300 px-2 py-1"
+              />
+            </label>
+            <label className="space-y-0.5">
+              <span className="text-slate-600">待突破最大 ATR</span>
+              <input
+                type="number"
+                step="0.1"
+                value={draftConfig.watch_max_distance_atr}
+                onChange={(e) =>
+                  setDraftConfig({ ...draftConfig, watch_max_distance_atr: Number(e.target.value) })
+                }
+                className="w-full rounded border border-slate-300 px-2 py-1"
+              />
+            </label>
           </div>
           <div className="flex flex-wrap gap-4 pt-1">
             <label className="inline-flex items-center gap-1.5 text-slate-700">

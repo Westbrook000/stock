@@ -399,8 +399,7 @@ def build_snapshot_from_scan_row(run_id: str, row: Mapping[str, Any]) -> Optiona
         structure_exit_price = _finite_float(
             plan.get("next_session_price")
             or (exit_plan.get("next_session_price") if isinstance(exit_plan, Mapping) else None)
-            or (dyn_exit.get("next_session_price"))
-            or (entry_price * 0.85 if entry_price is not None else None)
+            or dyn_exit.get("next_session_price")
         )
         frozen_neckline = _finite_float(
             plan.get("structure_level")
@@ -687,14 +686,45 @@ def build_main_card(
             elements.append({"tag": "markdown", "content": text})
             elements.append(
                 {
-                    "tag": "button",
-                    "text": {"tag": "plain_text", "content": f"纳入待突破 {code}"},
-                    "type": "default",
-                    "behaviors": [
+                    "tag": "column_set",
+                    "flex_mode": "none",
+                    "columns": [
                         {
-                            "type": "callback",
-                            "value": _callback_value("caisen.enroll", run_id, code),
-                        }
+                            "tag": "column",
+                            "width": "weighted",
+                            "weight": 1,
+                            "elements": [
+                                {
+                                    "tag": "button",
+                                    "text": {"tag": "plain_text", "content": f"纳入待突破 {code}"},
+                                    "type": "default",
+                                    "behaviors": [
+                                        {
+                                            "type": "callback",
+                                            "value": _callback_value("caisen.enroll", run_id, code),
+                                        }
+                                    ],
+                                }
+                            ],
+                        },
+                        {
+                            "tag": "column",
+                            "width": "weighted",
+                            "weight": 1,
+                            "elements": [
+                                {
+                                    "tag": "button",
+                                    "text": {"tag": "plain_text", "content": "忽略"},
+                                    "type": "default",
+                                    "behaviors": [
+                                        {
+                                            "type": "callback",
+                                            "value": _callback_value("caisen.ignore", run_id, code),
+                                        }
+                                    ],
+                                }
+                            ],
+                        },
                     ],
                 }
             )
@@ -1027,13 +1057,13 @@ class NecklineAlertService:
                 breakout_prompts.append(code)
                 continue
 
-            if snap is None and elapsed >= expire_days:
-                self.remove_symbol(code, reason=f"expired_{expire_days}d", dry_run=dry_run)
+            if snap is None:
+                self.remove_symbol(code, reason="invalidated", dry_run=dry_run)
                 removed.append(code)
                 continue
 
-            if snap is not None and str(snap.get("action") or "") not in ("CONSIDER_BUY", "WATCH"):
-                self.remove_symbol(code, reason="invalidated", dry_run=dry_run)
+            if elapsed > expire_days:
+                self.remove_symbol(code, reason=f"expired_{expire_days}d", dry_run=dry_run)
                 removed.append(code)
 
         return {"removed": removed, "breakout_confirmed_prompts": breakout_prompts}
@@ -1145,9 +1175,9 @@ class NecklineAlertService:
 
         operator_id = str(payload.get("operator_id") or "")
         chat_id = str(payload.get("chat_id") or "")
-        if self.owner_open_id and operator_id != self.owner_open_id:
+        if not self.owner_open_id or operator_id != self.owner_open_id:
             return 403, {"ok": False, "error": "unauthorized_operator"}
-        if self.allowed_chat_id and chat_id != self.allowed_chat_id:
+        if not self.allowed_chat_id or chat_id != self.allowed_chat_id:
             return 403, {"ok": False, "error": "unauthorized_chat"}
 
         event_id = str(payload.get("event_id") or "")
@@ -1167,15 +1197,33 @@ class NecklineAlertService:
         if not is_new:
             return 200, {"ok": True, "duplicate": True}
 
+        def _refresh_main_card_in_place() -> None:
+            st = self.repo.get_feishu_delivery_state(DELIVERY_STATE_KEY)
+            msg_id = st.get("main_message_id") if st else None
+            target_rid = run_id or (st.get("last_run_id") if st else None) or self.resolve_latest_completed_run_id()
+            if msg_id and target_rid:
+                recs = self.get_recommendations(str(target_rid))
+                pool_count = len(self.list_pool(status="active"))
+                card = build_main_card(recs, pool_count=pool_count, run_id=str(target_rid))
+                self.feishu_client.patch_card(str(msg_id), card)
+
         if kind == "caisen.enroll" and code:
-            entry = self.enroll_symbol(code, run_id=run_id, enrolled_via="feishu")
+            try:
+                entry = self.enroll_symbol(code, run_id=run_id, enrolled_via="feishu")
+            except ValueError as exc:
+                return 400, {"ok": False, "error": str(exc)}
+            _refresh_main_card_in_place()
             return 200, {"ok": True, "duplicate": False, "entry": entry}
         if kind == "caisen.enroll_batch":
             batch = self.enroll_batch(run_id=run_id, enrolled_via="feishu")
+            _refresh_main_card_in_place()
             return 200, {"ok": True, "duplicate": False, "batch": batch}
         if kind == "caisen.remove" and code:
             removed = self.remove_symbol(code, reason="feishu_button")
+            _refresh_main_card_in_place()
             return 200, {"ok": True, "duplicate": False, "removed": removed}
+        if kind == "caisen.ignore" and code:
+            return 200, {"ok": True, "duplicate": False, "ignored": code}
 
         return 400, {"ok": False, "error": f"unsupported_action_kind:{kind}"}
 

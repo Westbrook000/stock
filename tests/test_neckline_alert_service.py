@@ -314,16 +314,20 @@ def test_zero_curated_picks_updates_main_card_without_push_notification() -> Non
     assert feishu.patched_cards[0][0] == "om_main"
 
 
-def test_post_close_cleanup_removes_expired_and_prompts_breakout_transition() -> None:
+def test_post_close_cleanup_removes_expired_invalidated_and_prompts_breakout_transition() -> None:
     repo = InMemoryStorageRepository()
     _seed_snapshots(repo, run_id="run_prev")
     monitor = FakeStockMonitorAdapter()
     svc = NecklineAlertService(repo, sync_adapter=monitor, feishu_client=FakeFeishuClient())
 
     svc.enroll_symbol("000100", run_id="run_prev", enrolled_via="web")
-    assert "000100" in monitor.symbols
+    svc.enroll_symbol("605080", run_id="run_prev", enrolled_via="web")
+    svc.enroll_symbol("000200", run_id="run_prev", enrolled_via="web")
 
-    # Pretend 12 trading days elapsed in a newer run where 000100 is now confirmed CONSIDER_BUY
+    # run_new:
+    # - 000100 confirmed breakout -> breakout_confirmed_prompts
+    # - 605080 missing from run_new -> invalidated immediately even on day 1
+    # - 000200 still WATCH on day 12 (> 10) -> expired_10d
     repo.create_scan_run("run_new", {"pattern_types": ["pure_neckline_bottom"]}, total=100)
     repo.save_neckline_snapshots(
         "run_new",
@@ -345,14 +349,31 @@ def test_post_close_cleanup_removes_expired_and_prompts_breakout_transition() ->
                 "frozen_neckline_price": 9.8,
                 "pullback_upper_edge": 10.0,
                 "quality": {"formation_days": 400, "annualized_slope": -0.05, "position_ratio": 0.2, "touch_count": 4},
-            }
+            },
+            {
+                "run_id": "run_new",
+                "code": "000200",
+                "kind": "stock",
+                "name": "低质量待突破",
+                "action": "WATCH",
+                "mode": "pre_breakout_watch",
+                "pattern_id": "000200:pure_neckline_bottom:10-120:forming",
+                "latest_date": "2027-01-12",
+                "frozen_neckline_price": 4.90,
+                "required_close": 5.00,
+                "distance_atr": 1.2,
+                "watch_labels": ["below_boundary_proximity"],
+                "quality": {"formation_days": 120, "annualized_slope": -0.22, "position_ratio": 0.60, "touch_count": 2},
+            },
         ],
     )
 
     report = svc.run_post_close_cleanup("run_new", current_trading_date="2027-01-12")
-    assert "000100" in report["removed"]
-    assert "000100" in report["breakout_confirmed_prompts"]
-    assert "000100" not in monitor.symbols
+    assert set(report["removed"]) == {"000100", "605080", "000200"}
+    assert report["breakout_confirmed_prompts"] == ["000100"]
+    assert repo.get_alert_pool_entry("605080")["removal_reason"] == "invalidated"  # type: ignore[index]
+    assert repo.get_alert_pool_entry("000200")["removal_reason"] == "expired_10d"  # type: ignore[index]
+    assert monitor.symbols == {}
 
 
 def test_cards_render_reference_dates_and_opaque_callback_values() -> None:
@@ -427,11 +448,19 @@ def test_feishu_callback_hmac_replay_and_whitelist_security() -> None:
     status, _ = svc.handle_feishu_callback(bad_body, timestamp=ts, signature=sign_feishu_callback(secret, ts, bad_body))
     assert status == 403
 
-    # Valid call -> 200, uses DB snapshot price (10.05), NOT injected 0.01
+    # Valid call -> 200, uses DB snapshot price (10.05), NOT injected 0.01, and patches main card
+    repo.save_feishu_delivery_state("main", main_message_id="om_main", last_run_id="run_1")
     status, res = svc.handle_feishu_callback(body, timestamp=ts, signature=sig)
     assert status == 200
     assert res["ok"] is True
     assert monitor.symbols["000100"]["upper"] == pytest.approx(10.05)
+    assert len(feishu.patched_cards) == 1
+    assert feishu.patched_cards[0][0] == "om_main"
+
+    # Fail-closed when whitelist env vars are missing
+    open_svc = NecklineAlertService(repo, sync_adapter=monitor, feishu_client=feishu, webhook_secret=secret, owner_open_id="", allowed_chat_id="")
+    status, _ = open_svc.handle_feishu_callback(body, timestamp=ts, signature=sig)
+    assert status == 403
 
     # Replay same event_id -> 200 duplicate, no extra write
     writes_before = monitor.write_calls

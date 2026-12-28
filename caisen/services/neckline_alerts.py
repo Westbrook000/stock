@@ -205,6 +205,13 @@ class LarkCliFeishuClient:
             return ["--open-id", self.open_id]
         return []
 
+    @staticmethod
+    def _compact_idem_key(key: str) -> str:
+        if len(key) <= 48:
+            return key
+        digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
+        return f"caisen_{digest}"
+
     def send_card(
         self,
         card: dict[str, Any],
@@ -215,14 +222,22 @@ class LarkCliFeishuClient:
         if dry_run:
             return f"dry_run_card_{int(time.time())}"
         cmd = [
-            "lark-cli", "im", "messages", "create",
+            "lark-cli", "im", "+messages-send", "--as", "bot",
             *self._receive_args(),
-            "--msg-type", "interactive",
-            "--content", json.dumps(card, ensure_ascii=False),
         ]
         if idempotency_key:
-            cmd.extend(["--idempotency-key", idempotency_key])
-        res = subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=15)
+            cmd.extend(["--idempotency-key", self._compact_idem_key(idempotency_key)])
+        cmd.extend(["--msg-type", "interactive", "--content", "-"])
+        res = subprocess.run(
+            cmd,
+            input=json.dumps(card, ensure_ascii=False),
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if res.returncode != 0:
+            raise RuntimeError(f"lark-cli send_card failed ({res.returncode}): {res.stderr.strip() or res.stdout.strip()}")
         parsed = json.loads(res.stdout or "{}")
         return str((parsed.get("data") or {}).get("message_id") or "")
 
@@ -236,11 +251,12 @@ class LarkCliFeishuClient:
         if dry_run:
             return True
         cmd = [
-            "lark-cli", "im", "messages", "patch",
+            "lark-cli", "im", "messages", "patch", "--as", "bot",
             "--message-id", message_id,
-            "--content", json.dumps(card, ensure_ascii=False),
+            "--data", "-",
         ]
-        res = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=15)
+        payload = json.dumps({"content": json.dumps(card, ensure_ascii=False)}, ensure_ascii=False)
+        res = subprocess.run(cmd, input=payload, check=False, capture_output=True, text=True, timeout=15)
         return res.returncode == 0
 
     def send_text(
@@ -253,14 +269,13 @@ class LarkCliFeishuClient:
         if dry_run:
             return f"dry_run_text_{int(time.time())}"
         cmd = [
-            "lark-cli", "im", "messages", "create",
+            "lark-cli", "im", "+messages-send", "--as", "bot",
             *self._receive_args(),
-            "--msg-type", "text",
-            "--content", json.dumps({"text": text}, ensure_ascii=False),
         ]
         if idempotency_key:
             cmd.extend(["--idempotency-key", idempotency_key])
-        res = subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=15)
+        cmd.extend(["--text", "-"])
+        res = subprocess.run(cmd, input=text, check=True, capture_output=True, text=True, timeout=15)
         parsed = json.loads(res.stdout or "{}")
         return str((parsed.get("data") or {}).get("message_id") or "")
 

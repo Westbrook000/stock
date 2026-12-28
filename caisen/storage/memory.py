@@ -42,6 +42,12 @@ class InMemoryStorageRepository:
         self.scan_runs: dict[str, dict[str, Any]] = {}
         self.scan_results: dict[tuple[str, int], dict[str, Any]] = {}
         self.migration_runs: dict[str, str] = {}
+        self.neckline_snapshots: dict[tuple[str, str], dict[str, Any]] = {}
+        self.alert_pool_entries: dict[str, dict[str, Any]] = {}
+        self.alert_pool_configs: dict[str, dict[str, Any]] = {}
+        self.feishu_delivery_states: dict[str, dict[str, Any]] = {}
+        self.alert_dedup_ledger: dict[tuple[str, str, str], dict[str, Any]] = {}
+        self.feishu_callback_events: dict[str, dict[str, Any]] = {}
 
     def save_pattern(
         self,
@@ -656,3 +662,200 @@ class InMemoryStorageRepository:
         if row is None:
             return None
         return copy.deepcopy(row["payload"])
+
+    def query_neckline_1d_candidates(self, run_id: str) -> list[dict[str, Any]]:
+        matched: list[tuple[int, dict[str, Any]]] = []
+        for (rid, ordinal), row in self.scan_results.items():
+            if rid != run_id:
+                continue
+            action = str(row.get("action") or "")
+            raw_patterns = as_any_list(row.get("patterns")) or []
+            patterns: list[dict[str, Any]] = [
+                p for item in raw_patterns if (p := as_str_dict(item)) is not None
+            ]
+            payload: dict[str, Any] = as_str_dict(row.get("payload")) or {}
+            is_match = False
+            if action == "CONSIDER_BUY":
+                plan: dict[str, Any] = as_str_dict(payload.get("selected_plan")) or {}
+                if plan.get("timeframe") == "1d":
+                    is_match = any(
+                        p.get("pattern_type") == "pure_neckline_bottom"
+                        and p.get("timeframe") == "1d"
+                        and p.get("decision_pattern") is True
+                        for p in patterns
+                    )
+            elif action == "WATCH":
+                raw_watch = as_any_list(payload.get("watch")) or []
+                watch_items: list[dict[str, Any]] = [
+                    w for item in raw_watch if (w := as_str_dict(item)) is not None
+                ]
+                is_match = any(
+                    w.get("pattern_type") == "pure_neckline_bottom"
+                    and w.get("timeframe") == "1d"
+                    for w in watch_items
+                )
+            if is_match:
+                item: dict[str, Any] = copy.deepcopy(payload)
+                item.setdefault("code", row.get("code"))
+                item.setdefault("kind", row.get("kind"))
+                item.setdefault("name", row.get("name"))
+                item.setdefault("category", row.get("category"))
+                item.setdefault("action", action)
+                item["patterns"] = copy.deepcopy(patterns)
+                item["rank"] = ordinal + 1
+                matched.append((ordinal, item))
+        matched.sort(key=lambda pair: pair[0])
+        return [item for _, item in matched]
+
+    def save_neckline_snapshots(
+        self,
+        run_id: str,
+        snapshots: Sequence[Mapping[str, Any]],
+    ) -> None:
+        now_bj = beijing_now_str()
+        for snap in snapshots:
+            code = str(snap["code"])
+            key = (run_id, code)
+            if key in self.neckline_snapshots:
+                continue
+            stored = copy.deepcopy(dict(snap))
+            stored["run_id"] = run_id
+            stored["code"] = code
+            stored.setdefault("created_at", now_bj)
+            self.neckline_snapshots[key] = stored
+
+    def list_neckline_snapshots(
+        self,
+        run_id: str,
+        *,
+        mode: str | None = None,
+    ) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        for (rid, _), snap in self.neckline_snapshots.items():
+            if rid != run_id:
+                continue
+            if mode is not None and snap.get("mode") != mode:
+                continue
+            rows.append(copy.deepcopy(snap))
+        rows.sort(key=lambda s: str(s.get("code", "")))
+        return rows
+
+    def get_neckline_snapshot(self, run_id: str, code: str) -> dict[str, Any] | None:
+        snap = self.neckline_snapshots.get((run_id, str(code)))
+        return copy.deepcopy(snap) if snap is not None else None
+
+    def list_alert_pool_entries(
+        self,
+        *,
+        status: str | None = None,
+    ) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        for entry in self.alert_pool_entries.values():
+            if status is not None and entry.get("status") != status:
+                continue
+            rows.append(copy.deepcopy(entry))
+        rows.sort(key=lambda e: str(e.get("code", "")))
+        return rows
+
+    def get_alert_pool_entry(self, code: str) -> dict[str, Any] | None:
+        entry = self.alert_pool_entries.get(str(code))
+        return copy.deepcopy(entry) if entry is not None else None
+
+    def upsert_alert_pool_entry(self, entry: Mapping[str, Any]) -> dict[str, Any]:
+        code = str(entry["code"])
+        now_bj = beijing_now_str()
+        existing = self.alert_pool_entries.get(code)
+        stored = copy.deepcopy(dict(entry))
+        stored["code"] = code
+        stored.setdefault("enrolled_at", existing["enrolled_at"] if existing else now_bj)
+        stored["updated_at"] = now_bj
+        self.alert_pool_entries[code] = stored
+        return copy.deepcopy(stored)
+
+    def mark_alert_pool_removed(self, code: str, *, reason: str) -> bool:
+        entry = self.alert_pool_entries.get(str(code))
+        if entry is None:
+            return False
+        entry["status"] = "removed"
+        entry["sync_status"] = "removed"
+        entry["removal_reason"] = reason
+        entry["updated_at"] = beijing_now_str()
+        return True
+
+    def get_alert_pool_config(self, config_key: str) -> dict[str, Any] | None:
+        cfg = self.alert_pool_configs.get(config_key)
+        return copy.deepcopy(cfg) if cfg is not None else None
+
+    def save_alert_pool_config(
+        self,
+        config_key: str,
+        config: Mapping[str, Any],
+    ) -> None:
+        self.alert_pool_configs[config_key] = copy.deepcopy(dict(config))
+
+    def get_feishu_delivery_state(self, state_key: str) -> dict[str, Any] | None:
+        st = self.feishu_delivery_states.get(state_key)
+        return copy.deepcopy(st) if st is not None else None
+
+    def save_feishu_delivery_state(
+        self,
+        state_key: str,
+        *,
+        main_message_id: str | None = None,
+        last_run_id: str | None = None,
+        meta: Mapping[str, Any] | None = None,
+    ) -> None:
+        self.feishu_delivery_states[state_key] = {
+            "state_key": state_key,
+            "main_message_id": main_message_id,
+            "last_run_id": last_run_id,
+            "last_updated_at": beijing_now_str(),
+            "meta": copy.deepcopy(dict(meta or {})),
+        }
+
+    def has_alert_dedup(
+        self,
+        signal_key: str,
+        trading_date: str,
+        alert_kind: str,
+    ) -> bool:
+        return (str(signal_key), str(trading_date), str(alert_kind)) in self.alert_dedup_ledger
+
+    def record_alert_dedup(
+        self,
+        signal_key: str,
+        trading_date: str,
+        alert_kind: str,
+        *,
+        message_id: str | None = None,
+    ) -> bool:
+        key = (str(signal_key), str(trading_date), str(alert_kind))
+        if key in self.alert_dedup_ledger:
+            return False
+        self.alert_dedup_ledger[key] = {
+            "signal_key": key[0],
+            "trading_date": key[1],
+            "alert_kind": key[2],
+            "message_id": message_id,
+            "created_at": beijing_now_str(),
+        }
+        return True
+
+    def record_callback_event_if_new(
+        self,
+        event_id: str,
+        action_kind: str,
+        operator_id: str | None,
+        result: Mapping[str, Any],
+    ) -> bool:
+        eid = str(event_id)
+        if eid in self.feishu_callback_events:
+            return False
+        self.feishu_callback_events[eid] = {
+            "event_id": eid,
+            "action_kind": str(action_kind),
+            "operator_id": operator_id,
+            "processed_at": beijing_now_str(),
+            "result": copy.deepcopy(dict(result)),
+        }
+        return True

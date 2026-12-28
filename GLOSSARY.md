@@ -184,6 +184,22 @@ _Avoid_: quality score, S/A/B grade
 A scan run explicitly constrained by a `limit` parameter or having `total <= 10`, treated as a debug or test run and hidden by default from the manual scan history list.
 _Avoid_: failed scan, partial scan
 
+**Intraday Alert Pool**:
+The single unified list of symbols actively monitored during trading hours for intraday price alerts, combining user-confirmed Caisen-managed entries with manually maintained entries without letting automated cleanup touch manual entries.
+_Avoid_: auto watchlist, shadow pool, duplicate alert list
+
+**Pre-Breakout Watch Mode**:
+An **Intraday Alert Pool** tracking mode for an unconfirmed **Market Scan Watch Signal** (`WATCH`) that alerts when intraday price crosses the **Frozen Confirmation Price** plus a configurable buffer as an intraday touch rather than a closing confirmation, and never carries a trade stop or target.
+_Avoid_: breakout buy trigger, stop-loss watch
+
+**Confirmed Pullback Follow-Up Mode**:
+An **Intraday Alert Pool** tracking mode for an already-confirmed `pure_neckline_bottom` **Decision Pattern** (`CONSIDER_BUY`) that alerts when intraday price retreats into the upper edge of the **Watch Proximity Band** above the **Frozen Neckline** projection.
+_Avoid_: breakout watch, automatic re-entry order
+
+**Curated Recommendation Batch**:
+The post-close set of `1d` `pure_neckline_bottom` candidates filtered by editable **Pattern Quality Filter** thresholds and presented for explicit individual or batch user confirmation before entering the **Intraday Alert Pool**.
+_Avoid_: auto-enrolled picks, black-box top picks
+
 ## Proposed terminology
 
 **下飘旗形 (Bull Flag)**:

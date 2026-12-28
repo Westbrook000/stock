@@ -434,6 +434,18 @@ def _scan_worker(
                         }
                         if persist_history:
                             save_scan_result(job_id, index, summary)
+                            try:
+                                from caisen.services.neckline_alerts import build_snapshot_from_scan_row
+                                from caisen.storage import resolve_repository
+
+                                merged_for_snap = dict(row)
+                                if summary.get("patterns"):
+                                    merged_for_snap["patterns"] = summary["patterns"]
+                                snap = build_snapshot_from_scan_row(job_id, merged_for_snap)
+                                if snap is not None:
+                                    resolve_repository().save_neckline_snapshots(job_id, [snap])
+                            except Exception:
+                                pass
                         completed += 1
                         _scan_progress(job_id, completed - 1, len(instruments), persist_history)
                         if interrupted or stop_event.is_set():

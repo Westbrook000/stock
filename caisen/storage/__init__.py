@@ -8,10 +8,16 @@ from contextlib import contextmanager
 
 from .memory import InMemoryStorageRepository
 from .models import (
+    AlertDedupRow,
+    AlertPoolConfigRow,
+    AlertPoolEntryRow,
     BacktestRow,
     Base,
+    CallbackEventRow,
+    FeishuDeliveryStateRow,
     JobRow,
     MigrationRunRow,
+    NecklineSnapshotRow,
     PatternLifecycleEventAliasRow,
     PatternLifecycleEventRow,
     PatternRow,
@@ -74,14 +80,20 @@ def resolve_repository() -> StorageRepository:
 
 
 __all__ = [
+    "AlertDedupRow",
+    "AlertPoolConfigRow",
+    "AlertPoolEntryRow",
     "BEIJING_TZ",
     "BacktestRow",
     "Base",
+    "CallbackEventRow",
     "DEFAULT_DATABASE_URL",
+    "FeishuDeliveryStateRow",
     "InMemoryStorageRepository",
     "JobRow",
     "LifecycleEventConflict",
     "MigrationRunRow",
+    "NecklineSnapshotRow",
     "PatternLifecycleEventAliasRow",
     "PatternLifecycleEventRow",
     "PatternRow",

@@ -1,12 +1,15 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as echarts from 'echarts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
+  enrollAlertPoolSymbol,
+  fetchAlertPool,
   getAnalysis,
   getJob,
   getScanResults,
   listScans,
+  removeAlertPoolSymbol,
   startDataRefresh,
   type AnalysisPattern,
   type AnalysisResponse,
@@ -108,6 +111,11 @@ export function DetailPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const [compareOpen, setCompareOpen] = useState(false);
+  const queryClient = useQueryClient();
+  const detailPoolQuery = useQuery({
+    queryKey: ['alert-pool', 'active'],
+    queryFn: () => fetchAlertPool('active'),
+  });
   const scanReturn = (location.state as ScanReturnLocationState | null)?.fromScan;
   const returnRaw = searchParams.get('return');
   const returnSearch = decodeReturnParam(returnRaw);
@@ -138,6 +146,25 @@ export function DetailPage() {
   };
 
   const code = searchParams.get('code') || '000001';
+  const isInAlertPool = Boolean(
+    code && detailPoolQuery.data?.items?.some((item) => item.code === code),
+  );
+  const poolEnrollMutation = useMutation({
+    mutationFn: () =>
+      enrollAlertPoolSymbol({
+        code,
+        enrolled_via: 'web',
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['alert-pool'] });
+    },
+  });
+  const poolRemoveMutation = useMutation({
+    mutationFn: () => removeAlertPoolSymbol(code, 'web'),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['alert-pool'] });
+    },
+  });
   const kind = searchParams.get('kind') === 'etf' ? 'etf' : 'stock';
   const timeframe = searchParams.get('timeframe') === '1w' ? '1w' : '1d';
   const urlPatternId = searchParams.get('pattern_id') || '';
@@ -910,6 +937,22 @@ export function DetailPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {code && (
+            <button
+              type="button"
+              disabled={poolEnrollMutation.isPending || poolRemoveMutation.isPending}
+              onClick={() =>
+                isInAlertPool ? poolRemoveMutation.mutate() : poolEnrollMutation.mutate()
+              }
+              className={`rounded-lg border px-2.5 py-1.5 font-medium transition-colors disabled:opacity-50 ${
+                isInAlertPool
+                  ? 'border-emerald-700 bg-emerald-700 text-white'
+                  : 'border-slate-300 bg-white text-slate-700 hover:border-emerald-700'
+              }`}
+            >
+              {isInAlertPool ? '已在提醒池（移出）' : '+ 纳入提醒池'}
+            </button>
+          )}
           <button
             type="button"
             aria-pressed={isCompared}

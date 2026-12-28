@@ -22,6 +22,7 @@ from .routers import (
     health_router,
     jobs_router,
     market_data_router,
+    neckline_alerts_router,
     scan_router,
 )
 from .runtime import PROJECT_ROOT, ApiRuntimeContext, get_runtime, set_runtime
@@ -86,6 +87,7 @@ def create_app(runtime: Optional[ApiRuntimeContext] = None) -> FastAPI:
     application.include_router(analysis_router)
     application.include_router(scan_router)
     application.include_router(market_data_router)
+    application.include_router(neckline_alerts_router)
     application.include_router(jobs_router)
     application.include_router(backtest_router)
     return application

@@ -594,12 +594,23 @@ def test_close_pipeline_dedup_and_failure_safety() -> None:
     feishu = FakeFeishuClient()
     svc = NecklineAlertService(repo, sync_adapter=FakeStockMonitorAdapter(), feishu_client=feishu)
 
-    # Twice on same trading_date -> only 1 push
+    # First push sends ONE full interactive main card (per-stock enroll + batch enroll)
     first = svc.publish_close_cards("run_1", trading_date="2026-12-24")
-    second = svc.publish_close_cards("run_1", trading_date="2026-12-24")
     assert first["pushed"] is True
+    assert first["alert_message_id"] == first["main_message_id"]
+    assert len(feishu.sent_cards) == 1
+    sent_json = json.dumps(feishu.sent_cards[0]["card"], ensure_ascii=False)
+    assert "caisen.enroll" in sent_json
+    assert "caisen.enroll_batch" in sent_json
+    assert repo.get_feishu_delivery_state("main")["main_message_id"] == first["main_message_id"]  # type: ignore[index]
+
+    # Second call on same trading_date patches in place without sending a new card
+    second = svc.publish_close_cards("run_1", trading_date="2026-12-24")
     assert second["pushed"] is False
-    assert len(feishu.sent_cards) == 2  # initial main card + 1 recommendation push
+    assert second["alert_message_id"] is None
+    assert len(feishu.sent_cards) == 1
+    assert len(feishu.patched_cards) == 1
+    assert feishu.patched_cards[0][0] == first["main_message_id"]
 
     # Failure alert never says "今日无精选"
     svc.send_failure_warning("刷新失败率 80%", trading_date="2026-12-24")

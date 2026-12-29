@@ -1176,9 +1176,36 @@ class NecklineAlertService:
             cleanup_summary=cleanup_summary,
         )
 
+        total_recs = len(recs["confirmed_pullback"]) + len(recs["pre_breakout_watch"])
+        signal_key = f"batch:{run_id}"
+        should_push = total_recs > 0 and not self.repo.has_alert_dedup(
+            signal_key, trading_date, "recommendation"
+        )
+
         state = self.repo.get_feishu_delivery_state(DELIVERY_STATE_KEY)
         main_msg_id = state.get("main_message_id") if state else None
-        if main_msg_id:
+        pushed = False
+        alert_msg_id: Optional[str] = None
+
+        if should_push:
+            # Send the full interactive main card directly so tapping the mobile notification
+            # lands on a card with both per-stock enroll/ignore and batch enroll buttons.
+            new_msg_id = self.feishu_client.send_card(
+                main_card,
+                idempotency_key=f"caisen_rec_{run_id}_{trading_date}",
+                dry_run=dry_run,
+            )
+            main_msg_id = new_msg_id
+            alert_msg_id = new_msg_id
+            pushed = True
+            if not dry_run:
+                self.repo.record_alert_dedup(
+                    signal_key,
+                    trading_date,
+                    "recommendation",
+                    message_id=new_msg_id,
+                )
+        elif main_msg_id:
             patched = self.feishu_client.patch_card(str(main_msg_id), main_card, dry_run=dry_run)
             if not patched:
                 main_msg_id = self.feishu_client.send_card(
@@ -1200,26 +1227,6 @@ class NecklineAlertService:
                 last_run_id=run_id,
                 meta={"trading_date": trading_date},
             )
-
-        total_recs = len(recs["confirmed_pullback"]) + len(recs["pre_breakout_watch"])
-        pushed = False
-        alert_msg_id: Optional[str] = None
-        signal_key = f"batch:{run_id}"
-        if total_recs > 0 and not self.repo.has_alert_dedup(signal_key, trading_date, "recommendation"):
-            alert_card = build_recommendation_alert_card(recs, run_id=run_id)
-            alert_msg_id = self.feishu_client.send_card(
-                alert_card,
-                idempotency_key=f"caisen_rec_{run_id}_{trading_date}",
-                dry_run=dry_run,
-            )
-            if not dry_run:
-                self.repo.record_alert_dedup(
-                    signal_key,
-                    trading_date,
-                    "recommendation",
-                    message_id=alert_msg_id,
-                )
-            pushed = True
 
         return {
             "main_message_id": main_msg_id,

@@ -212,6 +212,36 @@ class LarkCliFeishuClient:
         digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
         return f"caisen_{digest}"
 
+    def _run_send(
+        self,
+        *,
+        extra_args: list[str],
+        payload: str,
+        idempotency_key: Optional[str],
+        label: str,
+    ) -> str:
+        cmd = [
+            "lark-cli", "im", "+messages-send", "--as", "bot",
+            *self._receive_args(),
+        ]
+        if idempotency_key:
+            cmd.extend(["--idempotency-key", self._compact_idem_key(idempotency_key)])
+        cmd.extend(extra_args)
+        res = subprocess.run(
+            cmd,
+            input=payload,
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if res.returncode != 0:
+            raise RuntimeError(
+                f"lark-cli {label} failed ({res.returncode}): {res.stderr.strip() or res.stdout.strip()}"
+            )
+        parsed = json.loads(res.stdout or "{}")
+        return str((parsed.get("data") or {}).get("message_id") or "")
+
     def send_card(
         self,
         card: dict[str, Any],
@@ -221,25 +251,12 @@ class LarkCliFeishuClient:
     ) -> str:
         if dry_run:
             return f"dry_run_card_{int(time.time())}"
-        cmd = [
-            "lark-cli", "im", "+messages-send", "--as", "bot",
-            *self._receive_args(),
-        ]
-        if idempotency_key:
-            cmd.extend(["--idempotency-key", self._compact_idem_key(idempotency_key)])
-        cmd.extend(["--msg-type", "interactive", "--content", "-"])
-        res = subprocess.run(
-            cmd,
-            input=json.dumps(card, ensure_ascii=False),
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=15,
+        return self._run_send(
+            extra_args=["--msg-type", "interactive", "--content", "-"],
+            payload=json.dumps(card, ensure_ascii=False),
+            idempotency_key=idempotency_key,
+            label="send_card",
         )
-        if res.returncode != 0:
-            raise RuntimeError(f"lark-cli send_card failed ({res.returncode}): {res.stderr.strip() or res.stdout.strip()}")
-        parsed = json.loads(res.stdout or "{}")
-        return str((parsed.get("data") or {}).get("message_id") or "")
 
     def patch_card(
         self,
@@ -268,16 +285,12 @@ class LarkCliFeishuClient:
     ) -> str:
         if dry_run:
             return f"dry_run_text_{int(time.time())}"
-        cmd = [
-            "lark-cli", "im", "+messages-send", "--as", "bot",
-            *self._receive_args(),
-        ]
-        if idempotency_key:
-            cmd.extend(["--idempotency-key", idempotency_key])
-        cmd.extend(["--text", "-"])
-        res = subprocess.run(cmd, input=text, check=True, capture_output=True, text=True, timeout=15)
-        parsed = json.loads(res.stdout or "{}")
-        return str((parsed.get("data") or {}).get("message_id") or "")
+        return self._run_send(
+            extra_args=["--text", "-"],
+            payload=text,
+            idempotency_key=idempotency_key,
+            label="send_text",
+        )
 
 
 def sign_feishu_callback(secret: str, timestamp: str, body: bytes) -> str:
@@ -1073,9 +1086,25 @@ class NecklineAlertService:
                 continue
 
             if snap is None:
-                self.remove_symbol(code, reason="invalidated", dry_run=dry_run)
-                removed.append(code)
-                continue
+                # A confirmed_pullback entry often transitions to WAIT/HOLD on T+1 while waiting
+                # to pull back to the neckline. Keep it active as long as scan_results still shows
+                # a non-terminal 1d pure_neckline_bottom pattern for that symbol.
+                still_active_in_scan = False
+                if mode == MODE_CONFIRMED_PULLBACK:
+                    matched_rows, _ = self.repo.query_scan_results(run_id, search=code, limit=10)
+                    exact_row = next((r for r in matched_rows if str(r.get("code")) == code), None)
+                    if exact_row is not None:
+                        still_active_in_scan = any(
+                            isinstance(p, Mapping)
+                            and p.get("pattern_type") == "pure_neckline_bottom"
+                            and p.get("timeframe") == "1d"
+                            and p.get("state") not in ("invalidated", "expired", "failed", "completed", "target_hit")
+                            for p in (exact_row.get("patterns") or [])
+                        )
+                if not still_active_in_scan:
+                    self.remove_symbol(code, reason="invalidated", dry_run=dry_run)
+                    removed.append(code)
+                    continue
 
             if elapsed > expire_days:
                 self.remove_symbol(code, reason=f"expired_{expire_days}d", dry_run=dry_run)

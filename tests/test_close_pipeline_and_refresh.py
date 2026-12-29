@@ -399,6 +399,67 @@ def test_close_pipeline_warns_on_broad_refresh_failure_without_publishing(tmp_pa
     assert "今日无精选" not in feishu.sent_texts[0]
 
 
+def test_close_pipeline_dry_run_never_triggers_refresh_or_scan(tmp_path: Path) -> None:
+    from caisen.services.close_pipeline import run_close_pipeline
+
+    repo = InMemoryStorageRepository()
+    feishu = FakeFeishuClient()
+    api_client = FakeCaisenApiClient()
+    svc = NecklineAlertService(repo, sync_adapter=FakeMonitorAdapter(), feishu_client=feishu)
+
+    res = run_close_pipeline(
+        svc,
+        api_client=api_client,
+        target_date="2026-12-29",
+        lock_path=tmp_path / "scan.lock",
+        dry_run=True,
+        sleep_fn=lambda _: None,
+    )
+    assert res["ok"] is True
+    assert res["dry_run"] is True
+    assert api_client.refresh_calls == []
+    assert api_client.scan_calls == []
+    assert res["planned_actions"] == ["refresh", "scan"]
+
+
+def test_close_pipeline_reuses_completed_today_scan_with_zero_snapshots(tmp_path: Path) -> None:
+    from caisen.services.close_pipeline import run_close_pipeline
+
+    repo = InMemoryStorageRepository()
+    repo.create_scan_run("zero_snap_today", {"pattern_types": ["pure_neckline_bottom"]}, total=100)
+    repo.update_scan_run("zero_snap_today", status="completed", scanned=100)
+    repo.save_scan_result(
+        "zero_snap_today",
+        0,
+        {
+            "summary_version": 2,
+            "code": "000001",
+            "kind": "stock",
+            "name": "平安银行",
+            "category": "main",
+            "action": "WAIT",
+            "latest_date": "2026-12-29",
+            "patterns": [],
+        },
+    )
+    feishu = FakeFeishuClient()
+    api_client = FakeCaisenApiClient()
+    svc = NecklineAlertService(repo, sync_adapter=FakeMonitorAdapter(), feishu_client=feishu)
+
+    res = run_close_pipeline(
+        svc,
+        api_client=api_client,
+        target_date="2026-12-29",
+        lock_path=tmp_path / "scan.lock",
+        sleep_fn=lambda _: None,
+    )
+    assert res["ok"] is True
+    assert res["reused_scan"] is True
+    assert res["run_id"] == "zero_snap_today"
+    assert api_client.refresh_calls == []
+    assert api_client.scan_calls == []
+
+
 def test_cli_pipeline_close_passes_flags_and_returns_json(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],

@@ -314,6 +314,65 @@ def test_zero_curated_picks_updates_main_card_without_push_notification() -> Non
     assert feishu.patched_cards[0][0] == "om_main"
 
 
+def test_post_close_cleanup_keeps_confirmed_pullback_while_active_in_scan_results() -> None:
+    repo = InMemoryStorageRepository()
+    _seed_snapshots(repo, run_id="run_day0")
+    monitor = FakeStockMonitorAdapter()
+    svc = NecklineAlertService(repo, sync_adapter=monitor, feishu_client=FakeFeishuClient())
+
+    svc.enroll_symbol("605080", run_id="run_day0", enrolled_via="web")
+
+    # Day 1: 605080 transitions to WAIT (no snapshot row), but its 1d pure_neckline_bottom is still confirmed/active
+    repo.create_scan_run("run_day1", {"pattern_types": ["pure_neckline_bottom"]}, total=100)
+    repo.save_scan_result(
+        "run_day1",
+        0,
+        {
+            "summary_version": 2,
+            "code": "605080",
+            "kind": "stock",
+            "name": "浙江自然",
+            "category": "main",
+            "action": "WAIT",
+            "latest_date": "2026-12-25",
+            "patterns": [
+                {
+                    "pattern_id": "605080:pure_neckline_bottom:10-200:250",
+                    "pattern_type": "pure_neckline_bottom",
+                    "timeframe": "1d",
+                    "state": "confirmed",
+                    "direction": "bullish",
+                    "decision_pattern": False,
+                }
+            ],
+        },
+    )
+    report1 = svc.run_post_close_cleanup("run_day1", current_trading_date="2026-12-25")
+    assert "605080" not in report1["removed"]
+    assert "605080" in monitor.symbols
+
+    # Day 2: 605080 is WAIT and has NO active 1d pure_neckline_bottom (invalidated)
+    repo.create_scan_run("run_day2", {"pattern_types": ["pure_neckline_bottom"]}, total=100)
+    repo.save_scan_result(
+        "run_day2",
+        0,
+        {
+            "summary_version": 2,
+            "code": "605080",
+            "kind": "stock",
+            "name": "浙江自然",
+            "category": "main",
+            "action": "WAIT",
+            "latest_date": "2026-12-26",
+            "patterns": [],
+        },
+    )
+    report2 = svc.run_post_close_cleanup("run_day2", current_trading_date="2026-12-26")
+    assert "605080" in report2["removed"]
+    assert repo.get_alert_pool_entry("605080")["removal_reason"] == "invalidated"  # type: ignore[index]
+    assert "605080" not in monitor.symbols
+
+
 def test_post_close_cleanup_removes_expired_invalidated_and_prompts_breakout_transition() -> None:
     repo = InMemoryStorageRepository()
     _seed_snapshots(repo, run_id="run_prev")
@@ -468,6 +527,39 @@ def test_feishu_callback_hmac_replay_and_whitelist_security() -> None:
     assert status == 200
     assert res["duplicate"] is True
     assert monitor.write_calls == writes_before
+
+
+def test_lark_cli_send_text_compacts_idem_key_and_raises_runtime_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+
+    from caisen.services.neckline_alerts import LarkCliFeishuClient
+
+    captured: dict[str, Any] = {}
+
+    def _fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        captured["cmd"] = cmd
+        return subprocess.CompletedProcess(
+            cmd,
+            returncode=0,
+            stdout=json.dumps({"data": {"message_id": "om_txt_1"}}),
+            stderr="",
+        )
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+    client = LarkCliFeishuClient(chat_id="oc_test")
+    long_key = "caisen_failure_" + "x" * 60
+    mid = client.send_text("hello", idempotency_key=long_key)
+    assert mid == "om_txt_1"
+    idx = captured["cmd"].index("--idempotency-key")
+    used_key = captured["cmd"][idx + 1]
+    assert len(used_key) <= 48
+
+    def _fake_fail(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(cmd, returncode=2, stdout="", stderr="bad request")
+
+    monkeypatch.setattr(subprocess, "run", _fake_fail)
+    with pytest.raises(RuntimeError, match="bad request"):
+        client.send_text("hello", idempotency_key="short_key")
 
 
 def test_close_pipeline_dedup_and_failure_safety() -> None:

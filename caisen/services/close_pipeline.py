@@ -119,6 +119,14 @@ def _find_reusable_today_scan(service: NecklineAlertService, target_date: str) -
         dates = [str(s["latest_date"]) for s in snaps if s.get("latest_date")]
         if dates and max(dates) >= target_date:
             return run_id
+        # A completed today scan may legitimately have zero 1d pure_neckline_bottom candidates.
+        if not snaps:
+            sample_rows, _ = service.repo.query_scan_results(run_id, limit=5)
+            row_dates = [str(r["latest_date"]) for r in sample_rows if r.get("latest_date")]
+            if row_dates and max(row_dates) >= target_date:
+                return run_id
+            if str(run.get("created_at") or "")[:10] >= target_date:
+                return run_id
     return None
 
 
@@ -172,6 +180,13 @@ def run_close_pipeline(
             else:
                 active_run_id = service.has_active_full_scan()
                 if active_run_id is not None:
+                    if dry_run:
+                        return {
+                            "ok": True,
+                            "dry_run": True,
+                            "planned_actions": ["wait_active_scan"],
+                            "active_run_id": active_run_id,
+                        }
                     try:
                         scan_job = _poll_job_until_terminal(
                             api_client,
@@ -197,6 +212,15 @@ def run_close_pipeline(
                     target_run_id = active_run_id
                     reused_scan = True
                 else:
+                    if dry_run:
+                        planned = ["scan"] if skip_refresh else ["refresh", "scan"]
+                        return {
+                            "ok": True,
+                            "dry_run": True,
+                            "reused_scan": False,
+                            "planned_actions": planned,
+                            "run_id": None,
+                        }
                     if not skip_refresh:
                         try:
                             refresh_start = api_client.start_refresh(workers=refresh_workers)

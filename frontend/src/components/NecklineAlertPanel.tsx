@@ -19,10 +19,9 @@ function fmtPrice(value?: number | null): string {
 
 export interface NecklineAlertPanelProps {
   runId?: string;
-  onClose?: () => void;
 }
 
-export function NecklineAlertPanel({ runId, onClose }: NecklineAlertPanelProps) {
+export function NecklineAlertPanel({ runId }: NecklineAlertPanelProps) {
   const queryClient = useQueryClient();
   const [feedback, setFeedback] = useState<string | null>(null);
   const [draftConfig, setDraftConfig] = useState<AlertPoolConfig | null>(null);
@@ -180,15 +179,6 @@ export function NecklineAlertPanel({ runId, onClose }: NecklineAlertPanelProps) 
           >
             一键批量纳入今日推荐（{totalRecs} 只）
           </button>
-          {onClose && (
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-slate-700 hover:bg-slate-100"
-            >
-              收起
-            </button>
-          )}
         </div>
       </div>
 

@@ -329,14 +329,44 @@ def _analyze_scan_instrument(
             )
             if quality is not None:
                 item["quality"] = quality
-        row.update(summary_version=2, patterns=representatives)
+        # Build neckline snapshot with full 1d pure_neckline_bottom quality preserved even if
+        # 1w won the by_type=True representative slot.
         neckline_snapshot: Optional[Dict[str, Any]] = None
         try:
             from caisen.services.neckline_alerts import build_snapshot_from_scan_row
 
-            neckline_snapshot = build_snapshot_from_scan_row("", row)
+            snap_patterns = list(representatives)
+            existing_pids = {str(p.get("pattern_id") or "") for p in snap_patterns}
+            if "1d" in pattern_bars_by_tf:
+                dates_1d = dates_by_tf.get("1d") or {
+                    str(pd.Timestamp(day).date()): i
+                    for i, day in enumerate(pattern_bars_by_tf["1d"]["date"])
+                }
+                for pat in all_patterns:
+                    if (
+                        pat.pattern_type == "pure_neckline_bottom"
+                        and pat.timeframe == "1d"
+                        and pat.pattern_id not in existing_pids
+                    ):
+                        extra_q = extract_pattern_quality(
+                            pat,
+                            bars=pattern_bars_by_tf["1d"],
+                            by_date=dates_1d,
+                        )
+                        snap_patterns.append(
+                            {
+                                "pattern_id": pat.pattern_id,
+                                "pattern_type": pat.pattern_type,
+                                "timeframe": pat.timeframe,
+                                "quality": extra_q or {},
+                            }
+                        )
+            snap_row = dict(row)
+            snap_row["patterns"] = snap_patterns
+            neckline_snapshot = build_snapshot_from_scan_row("", snap_row)
         except Exception:
             neckline_snapshot = None
+        row.update(summary_version=2, patterns=representatives)
         summary = scan_summary(row)
         result_row: Dict[str, Any] = {**summary, "rank": decision["rank"]}
         if neckline_snapshot is not None:

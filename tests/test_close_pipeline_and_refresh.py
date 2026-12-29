@@ -460,6 +460,38 @@ def test_close_pipeline_reuses_completed_today_scan_with_zero_snapshots(tmp_path
     assert api_client.scan_calls == []
 
 
+def test_data_refresh_job_status_accepts_list_inventory() -> None:
+    from caisen.api.app import create_app
+    from caisen.api.runtime import ApiRuntimeContext, set_runtime, get_runtime
+    from tests.test_neckline_alerts_api_and_cli import _asgi_call
+
+    prev = get_runtime()
+    rt = ApiRuntimeContext(root=prev.root)
+    rt.jobs["refresh_list_inv"] = {
+        "job_id": "refresh_list_inv",
+        "job_type": "data_refresh",
+        "status": "completed",
+        "progress": 1.0,
+        "completed": 1,
+        "total": 1,
+        "scope": "single",
+        "inventory": [{"code": "000001", "kind": "stock", "path": "/tmp/000001.csv"}],
+        "results": [],
+        "failures": [],
+        "success_count": 1,
+        "failure_count": 0,
+    }
+    set_runtime(rt)
+    try:
+        app = create_app(rt)
+        st, body = _asgi_call(app, "GET", "/api/v1/jobs/refresh_list_inv")
+        assert st == 200
+        assert body["job_type"] == "data_refresh"
+        assert isinstance(body["inventory"], list)
+    finally:
+        set_runtime(prev)
+
+
 def test_cli_pipeline_close_passes_flags_and_returns_json(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],

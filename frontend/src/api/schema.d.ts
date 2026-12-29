@@ -1140,7 +1140,9 @@ export interface components {
             /** Inventory */
             inventory?: {
                 [key: string]: unknown;
-            } | null;
+            } | {
+                [key: string]: unknown;
+            }[] | null;
             /** Error */
             error?: string | null;
             /** Pattern Types */
@@ -1425,7 +1427,9 @@ export interface components {
             /** Inventory */
             inventory?: {
                 [key: string]: unknown;
-            } | null;
+            } | {
+                [key: string]: unknown;
+            }[] | null;
             /** Error */
             error?: string | null;
         } & {

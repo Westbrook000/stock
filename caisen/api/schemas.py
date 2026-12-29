@@ -84,7 +84,7 @@ class ScanRunItem(_ExtensibleModel):
     updated_at: Optional[str] = None
     params: Dict[str, Any] = {}
     versions: Optional[Dict[str, Any]] = None
-    inventory: Optional[Dict[str, Any]] = None
+    inventory: Optional[Union[Dict[str, Any], List[Dict[str, Any]]]] = None
     error: Optional[str] = None
 
 
@@ -223,7 +223,7 @@ class JobStatusResponse(_ExtensibleModel):
     result_count: Optional[int] = None
     rule_version: Optional[str] = None
     versions: Optional[Dict[str, Any]] = None
-    inventory: Optional[Dict[str, Any]] = None
+    inventory: Optional[Union[Dict[str, Any], List[Dict[str, Any]]]] = None
     error: Optional[str] = None
     pattern_types: Optional[List[str]] = None
     results: Optional[List[Any]] = None

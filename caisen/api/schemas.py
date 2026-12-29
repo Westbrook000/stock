@@ -203,6 +203,7 @@ class DataRefreshRequest(_ExtensibleModel):
     code: Optional[str] = None
     kind: Optional[str] = None
     scope: Optional[str] = None
+    workers: Optional[int] = Field(default=None, ge=1, le=8)
 
 
 class DataRefreshResponse(_ExtensibleModel):

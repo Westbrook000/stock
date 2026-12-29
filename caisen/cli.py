@@ -8,12 +8,12 @@ import sys
 from pathlib import Path
 from typing import Any, Optional, Sequence
 
+from caisen.services.close_pipeline import HttpCaisenApiClient, run_close_pipeline
 from caisen.services.neckline_alerts import (
     DEFAULT_ALERT_CONFIG,
     NecklineAlertService,
     build_main_card,
     build_recommendation_alert_card,
-    full_scan_single_flight_lock,
 )
 from caisen.storage import clear_repository_cache, resolve_repository
 from caisen.storage.repository import beijing_now_str
@@ -102,8 +102,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_pipe = sub.add_parser("pipeline", help="Run post-close pipeline")
     pipe_sub = p_pipe.add_subparsers(dest="pipeline_command", required=True)
-    p_pc = pipe_sub.add_parser("close", help="Cleanup, refresh main card, and push new recommendations")
+    p_pc = pipe_sub.add_parser("close", help="Refresh data, run full scan, cleanup, and publish Feishu cards")
     p_pc.add_argument("--run-id", default="latest")
+    p_pc.add_argument("--date", dest="target_date", default=None, help="Target trading date (YYYY-MM-DD)")
+    p_pc.add_argument("--api-base-url", default="http://127.0.0.1:8301")
+    p_pc.add_argument("--refresh-workers", type=int, default=4)
+    p_pc.add_argument("--poll-interval", type=float, default=5.0)
     p_pc.add_argument("--dry-run", action="store_true")
     p_pc.add_argument("--skip-refresh", action="store_true")
     p_pc.add_argument("--json", action="store_true", dest="sub_json")
@@ -175,56 +179,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 return 0
 
         if args.command == "pipeline" and args.pipeline_command == "close":
-            today = beijing_now_str()[:10]
-            active_run = svc.has_active_full_scan()
-            if active_run:
-                _emit({"ok": True, "skipped": True, "reason": f"已有全量扫描运行中：{active_run}"}, as_json=as_json)
-                return 0
-            with full_scan_single_flight_lock(LOCK_PATH) as acquired:
-                if not acquired:
-                    _emit({"ok": True, "skipped": True, "reason": "单飞锁已被占用"}, as_json=as_json)
-                    return 0
-                target_run_id = args.run_id if args.run_id != "latest" else svc.resolve_latest_completed_run_id()
-                if not target_run_id:
-                    out = svc.send_failure_warning("未找到已完成的全市场扫描批次", trading_date=today, dry_run=args.dry_run)
-                    _emit({"ok": False, "warning": out}, as_json=as_json)
-                    return 1
-                run_meta = repo.get_scan_run(target_run_id) or {}
-                total_cnt = int(run_meta.get("total") or 0)
-                scanned_cnt = int(run_meta.get("scanned") or 0)
-                run_err = str(run_meta.get("error") or "").strip()
-                if run_meta.get("status") != "completed" or run_err or (total_cnt > 0 and scanned_cnt < total_cnt * 0.9):
-                    out = svc.send_failure_warning(
-                        f"批次 {target_run_id[:8]} 状态异常或覆盖率不足（{scanned_cnt}/{total_cnt} {run_err}）",
-                        trading_date=today,
-                        dry_run=args.dry_run,
-                    )
-                    _emit({"ok": False, "warning": out}, as_json=as_json)
-                    return 1
-                cleanup = svc.run_post_close_cleanup(target_run_id, current_trading_date=today, dry_run=args.dry_run)
-                summary = (
-                    f"自动移出 {len(cleanup['removed'])} 只"
-                    + (f"（含突破确认转跟踪提示：{', '.join(cleanup['breakout_confirmed_prompts'])}）" if cleanup["breakout_confirmed_prompts"] else "")
-                    if cleanup["removed"]
-                    else None
-                )
-                published = svc.publish_close_cards(
-                    target_run_id,
-                    trading_date=today,
-                    cleanup_summary=summary,
-                    dry_run=args.dry_run,
-                )
-                _emit(
-                    {
-                        "ok": True,
-                        "run_id": target_run_id,
-                        "dry_run": args.dry_run,
-                        "cleanup": cleanup,
-                        "published": {k: v for k, v in published.items() if k != "main_card"},
-                    },
-                    as_json=as_json,
-                )
-                return 0
+            today = args.target_date or beijing_now_str()[:10]
+            api_client = HttpCaisenApiClient(base_url=args.api_base_url)
+            outcome = run_close_pipeline(
+                svc,
+                api_client=api_client,
+                target_date=today,
+                lock_path=LOCK_PATH,
+                run_id=args.run_id,
+                skip_refresh=bool(args.skip_refresh),
+                refresh_workers=int(args.refresh_workers),
+                dry_run=bool(args.dry_run),
+                poll_interval=float(args.poll_interval),
+            )
+            _emit(outcome, as_json=as_json)
+            return 0 if outcome.get("ok") else 1
 
         parser.error("unsupported command")
         return 2

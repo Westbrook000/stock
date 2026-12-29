@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Dict, List, Optional, cast
 
@@ -68,19 +69,45 @@ def _refresh_worker(job_id: str, params: Dict[str, Any]) -> None:
         payload["total"] = len(inventory)
         results = cast(List[Dict[str, Any]], payload["results"])
         failures = cast(List[Dict[str, Any]], payload["failures"])
-        for index, item in enumerate(inventory):
-            try:
-                results.append(runtime.refresh_one(root, str(item["code"]), str(item["kind"])))
-            except Exception as error:
-                failures.append({"code": item["code"], "kind": item["kind"], "error": str(error)})
-            payload.update(
-                completed=index + 1,
-                progress=(index + 1) / max(len(inventory), 1),
-                success_count=len(results),
-                failure_count=len(failures),
-            )
-            if params.get("scope") == "all" and index + 1 < len(inventory):
-                runtime.sleep(0.25)
+        raw_workers = params.get("workers")
+        workers = max(1, min(8, int(raw_workers) if raw_workers is not None else 1))
+        if workers > 1 and len(inventory) > 1:
+            refresh_fn = runtime.refresh_one
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                future_map = {
+                    pool.submit(refresh_fn, root, str(item["code"]), str(item["kind"])): item
+                    for item in inventory
+                }
+                for completed, future in enumerate(as_completed(future_map), start=1):
+                    item = future_map[future]
+                    try:
+                        results.append(future.result())
+                    except Exception as error:
+                        failures.append(
+                            {"code": item["code"], "kind": item["kind"], "error": str(error)}
+                        )
+                    payload.update(
+                        completed=completed,
+                        progress=completed / max(len(inventory), 1),
+                        success_count=len(results),
+                        failure_count=len(failures),
+                    )
+        else:
+            for index, item in enumerate(inventory):
+                try:
+                    results.append(runtime.refresh_one(root, str(item["code"]), str(item["kind"])))
+                except Exception as error:
+                    failures.append(
+                        {"code": item["code"], "kind": item["kind"], "error": str(error)}
+                    )
+                payload.update(
+                    completed=index + 1,
+                    progress=(index + 1) / max(len(inventory), 1),
+                    success_count=len(results),
+                    failure_count=len(failures),
+                )
+                if params.get("scope") == "all" and index + 1 < len(inventory):
+                    runtime.sleep(0.25)
         payload.update(status="completed", progress=1)
     except Exception as error:
         payload.update(status="failed", error=str(error))
@@ -109,6 +136,8 @@ def start_data_refresh_service(params: Dict[str, Any]) -> Dict[str, Any]:
         instruments = runtime.discover_instruments(root)
         scope = "all"
     inventory = [{"code": item.code, "kind": item.kind, "path": str(item.path)} for item in instruments]
+    raw_workers = params.get("workers")
+    workers = max(1, min(8, int(raw_workers) if raw_workers is not None else (4 if scope == "all" else 1)))
     job_id = uuid.uuid4().hex
     job_payload: Dict[str, Any] = {
         "job_type": "data_refresh",
@@ -117,6 +146,7 @@ def start_data_refresh_service(params: Dict[str, Any]) -> Dict[str, Any]:
         "completed": 0,
         "total": len(inventory),
         "scope": scope,
+        "workers": workers,
         "inventory": inventory,
         "results": [],
         "failures": [],

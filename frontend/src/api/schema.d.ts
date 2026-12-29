@@ -854,6 +854,8 @@ export interface components {
             kind?: string | null;
             /** Scope */
             scope?: string | null;
+            /** Workers */
+            workers?: number | null;
         } & {
             [key: string]: unknown;
         };

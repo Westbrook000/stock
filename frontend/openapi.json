@@ -2894,6 +2894,19 @@
               }
             ],
             "title": "Scope"
+          },
+          "workers": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 8.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workers"
           }
         },
         "additionalProperties": true,

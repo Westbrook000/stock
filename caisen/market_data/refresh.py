@@ -161,6 +161,33 @@ def _atomic_write(path: Path, content: bytes) -> None:
         raise
 
 
+def _update_market_data_basis(
+    root_path: Path,
+    kind: str,
+    atomic_write_fn: Callable[[Path, bytes], None],
+) -> None:
+    """Serialize .market-data-basis.json updates across concurrent symbol refreshes."""
+    with _REFRESH_LOCK:
+        current_dir = root_path / "data" / "market_data_current"
+        current_dir.mkdir(parents=True, exist_ok=True)
+        basis_path = current_dir / ".market-data-basis.json"
+        basis: dict[str, Any] = {}
+        if basis_path.is_file():
+            try:
+                loaded = json.loads(basis_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    basis = loaded
+            except (OSError, json.JSONDecodeError):
+                basis = {}
+        basis.pop("refresh_manifest", None)
+        basis.setdefault("adjustment_by_kind", {})[kind] = "qfq" if kind == "stock" else "raw"
+        basis.setdefault("source_apis", {})[kind] = (
+            "akshare.stock_zh_a_daily" if kind == "stock" else "akshare.fund_etf_hist_sina"
+        )
+        basis_bytes = json.dumps(basis, ensure_ascii=False, indent=2).encode("utf-8")
+        atomic_write_fn(basis_path, basis_bytes)
+
+
 def _refresh_one_unlocked(
     root: str | Path,
     code: str,
@@ -181,24 +208,7 @@ def _refresh_one_unlocked(
     provider_frame, fetch_attempts = _fetch_with_retry(fetch, code, kind, sleep_fn=sleep_fn)
     normalized = _normalize(provider_frame, code, kind)
     new_bytes = normalized.to_csv(index=False, date_format="%Y-%m-%d").encode("utf-8-sig")
-    current_dir = root_path / "data" / "market_data_current"
-    current_dir.mkdir(parents=True, exist_ok=True)
-    basis_path = current_dir / ".market-data-basis.json"
-    basis: dict[str, Any] = {}
-    if basis_path.is_file():
-        try:
-            loaded = json.loads(basis_path.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict):
-                basis = loaded
-        except (OSError, json.JSONDecodeError):
-            basis = {}
-    basis.pop("refresh_manifest", None)
-    basis.setdefault("adjustment_by_kind", {})[kind] = "qfq" if kind == "stock" else "raw"
-    basis.setdefault("source_apis", {})[kind] = (
-        "akshare.stock_zh_a_daily" if kind == "stock" else "akshare.fund_etf_hist_sina"
-    )
-    basis_bytes = json.dumps(basis, ensure_ascii=False, indent=2).encode("utf-8")
-    atomic_write_fn(basis_path, basis_bytes)
+    _update_market_data_basis(root_path, kind, atomic_write_fn)
     atomic_write_fn(path, new_bytes)
 
     # Invalidate any prior Parquet sidecar and rebuild from the committed CSV.
@@ -227,13 +237,12 @@ def refresh_one(
     atomic_write_fn: Callable[[Path, bytes], None] | None = None,
     sleep_fn: Callable[[float], None] | None = None,
 ) -> dict[str, Any]:
-    """Serialize market and source-basis writes so concurrent refreshes cannot clobber metadata."""
-    with _REFRESH_LOCK:
-        return _refresh_one_unlocked(
-            root,
-            code,
-            kind,
-            provider,
-            atomic_write_fn=atomic_write_fn or _atomic_write,
-            sleep_fn=sleep_fn or time.sleep,
-        )
+    """Fetch history concurrently while serializing shared source-basis metadata writes."""
+    return _refresh_one_unlocked(
+        root,
+        code,
+        kind,
+        provider,
+        atomic_write_fn=atomic_write_fn or _atomic_write,
+        sleep_fn=sleep_fn or time.sleep,
+    )

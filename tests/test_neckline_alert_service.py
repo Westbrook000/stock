@@ -444,9 +444,13 @@ def test_cards_render_reference_dates_and_opaque_callback_values() -> None:
     main_card = build_main_card(recs, pool_count=0, run_id="run_1")
     main_json = json.dumps(main_card, ensure_ascii=False)
     assert "参考（截至 2026-12-24 收盘）" in main_json
-    assert "盘中触价 · 非收盘确认" in main_json
-    assert "止损(-8%)" in main_json
-    assert "结构退出" in main_json
+    assert "盘中触价·非收盘确认" in main_json
+    assert "纳入后盯：跌回 23.45 提醒" in main_json
+    assert "纳入后盯：涨破 10.05 提醒" in main_json
+    assert "低位25%" in main_json
+    assert "批量纳入推荐（2只）" in main_json
+    assert "回踩下限" not in main_json
+    assert "结构退出" not in main_json
     # Ensure no price fields appear in callback button payloads
     assert '"entry_price"' not in main_json
     assert '"upper_price"' not in main_json
@@ -454,7 +458,29 @@ def test_cards_render_reference_dates_and_opaque_callback_values() -> None:
 
     alert_card = build_recommendation_alert_card(recs, run_id="run_1")
     alert_json = json.dumps(alert_card, ensure_ascii=False)
-    assert "一键批量纳入" in alert_json
+    assert "批量纳入推荐（2只）" in alert_json
+
+    # Cap at 5 per group with overflow hint
+    many_watch = [
+        {
+            "code": f"00030{i}",
+            "name": f"样本{i}",
+            "mode": "pre_breakout_watch",
+            "trigger_upper_price": 10.0 + i,
+            "distance_atr": 0.5,
+            "quality": {"formation_days": 400, "annualized_slope": -0.05, "touch_count": 4, "position_ratio": 0.2},
+        }
+        for i in range(7)
+    ]
+    capped_card = build_main_card(
+        {"latest_date": "2026-12-24", "confirmed_pullback": [], "pre_breakout_watch": many_watch},
+        pool_count=0,
+        run_id="run_cap",
+    )
+    capped_json = json.dumps(capped_card, ensure_ascii=False)
+    assert "000304" in capped_json
+    assert "000305" not in capped_json
+    assert "其余 2 只请在电脑端「颈线提醒池」看图确认" in capped_json
 
 
 def test_feishu_callback_hmac_replay_and_whitelist_security() -> None:

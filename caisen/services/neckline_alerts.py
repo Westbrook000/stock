@@ -582,18 +582,31 @@ def _callback_value(kind: str, run_id: str, code: str = "") -> dict[str, Any]:
     return val
 
 
+def _format_position_label(ratio: Any) -> Optional[str]:
+    num = _finite_float(ratio)
+    if num is None:
+        return None
+    pct = f"{round(num * 100)}%"
+    if num < 0.35:
+        return f"低位{pct}"
+    if num < 0.65:
+        return f"中位{pct}"
+    return f"高位{pct}"
+
+
 def _format_quality_summary(quality: Mapping[str, Any] | None) -> str:
     if not quality:
         return "形态指标暂缺"
     parts: list[str] = []
     if quality.get("formation_days") is not None:
-        parts.append(f"形成 {int(float(quality['formation_days']))} 天")
+        parts.append(f"{int(float(quality['formation_days']))}天")
     if quality.get("annualized_slope") is not None:
-        parts.append(f"斜率 {_fmt_pct(quality['annualized_slope'])}/年")
+        parts.append(f"年化{_fmt_pct(quality['annualized_slope'])}")
     if quality.get("touch_count") is not None:
-        parts.append(f"{int(float(quality['touch_count']))} 触点")
-    if quality.get("position_ratio") is not None:
-        parts.append(f"位阶 {_fmt_pct(quality['position_ratio'])}")
+        parts.append(f"{int(float(quality['touch_count']))}触点")
+    pos_label = _format_position_label(quality.get("position_ratio"))
+    if pos_label:
+        parts.append(pos_label)
     return " · ".join(parts) if parts else "形态指标暂缺"
 
 
@@ -604,16 +617,17 @@ def build_main_card(
     run_id: str,
     cleanup_summary: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Build deterministic Feishu Card 2.0 persistent main card (text + buttons only)."""
+    """Build deterministic mobile-first Feishu Card 2.0 persistent main card."""
     confirmed = list(recs.get("confirmed_pullback") or [])
     watch = list(recs.get("pre_breakout_watch") or [])
     latest_date = str(recs.get("latest_date") or "未知日期")
     ref_tag = f"参考（截至 {latest_date} 收盘）"
+    max_per_group = 5
 
     elements: list[dict[str, Any]] = [
         {
             "tag": "markdown",
-            "content": f"**{ref_tag}**\n当前托管提醒池：**{pool_count}** 只 · 批次：`{run_id[:8]}`",
+            "content": f"**{ref_tag}**\n托管池 **{pool_count}** 只 · 批次 `{run_id[:8]}`",
         }
     ]
     if cleanup_summary:
@@ -624,7 +638,7 @@ def build_main_card(
         elements.append(
             {
                 "tag": "button",
-                "text": {"tag": "plain_text", "content": f"一键批量纳入今日推荐（{total_recs} 只）"},
+                "text": {"tag": "plain_text", "content": f"批量纳入推荐（{total_recs}只）"},
                 "type": "primary",
                 "behaviors": [
                     {"type": "callback", "value": _callback_value("caisen.enroll_batch", run_id)}
@@ -641,20 +655,32 @@ def build_main_card(
         )
 
     if confirmed:
-        elements.append({"tag": "markdown", "content": f"**已确认跟踪回调（{len(confirmed)} 只）**"})
-        for item in confirmed[:8]:
+        elements.append({"tag": "markdown", "content": f"**已确认跟踪回调（{len(confirmed)}只）**"})
+        for item in confirmed[:max_per_group]:
             code = str(item["code"])
             name = str(item.get("name") or code)
-            text = (
-                f"**{name}（{code}）** · {ref_tag}\n"
-                f"回踩下限：`{_fmt_price(item.get('pullback_upper_edge'))}` | "
-                f"入场参考：`{_fmt_price(item.get('entry_price'))}` | "
-                f"止损(-8%)：`{_fmt_price(item.get('stop_price'))}` | "
-                f"结构退出：`{_fmt_price(item.get('structure_exit_price'))}` | "
-                f"首目标：`{_fmt_price(item.get('measured_target_price'))}`\n"
-                f"{_format_quality_summary(item.get('quality'))}"
-            )
-            elements.append({"tag": "markdown", "content": text})
+            lines = [
+                f"**{name}** {code}",
+                _format_quality_summary(item.get("quality")),
+            ]
+            price_bits: list[str] = []
+            entry_str = _fmt_price(item.get("entry_price"))
+            target_str = _fmt_price(item.get("measured_target_price"))
+            rr_val = _finite_float(item.get("reward_risk"))
+            if entry_str != "-" and target_str != "-":
+                seg = f"收盘 {entry_str} → 目标 {target_str}"
+                if rr_val is not None:
+                    seg += f"（盈亏比 {rr_val:.1f}）"
+                price_bits.append(seg)
+            elif target_str != "-":
+                price_bits.append(f"目标 {target_str}")
+            pullback_str = _fmt_price(item.get("pullback_upper_edge"))
+            if pullback_str != "-":
+                price_bits.append(f"**纳入后盯：跌回 {pullback_str} 提醒**")
+            else:
+                price_bits.append("缺冻结价，需重扫")
+            lines.extend(price_bits)
+            elements.append({"tag": "markdown", "content": "\n".join(lines)})
             elements.append(
                 {
                     "tag": "column_set",
@@ -667,7 +693,7 @@ def build_main_card(
                             "elements": [
                                 {
                                     "tag": "button",
-                                    "text": {"tag": "plain_text", "content": f"纳入 {code}"},
+                                    "text": {"tag": "plain_text", "content": "纳入"},
                                     "type": "primary",
                                     "behaviors": [
                                         {
@@ -699,19 +725,33 @@ def build_main_card(
                     ],
                 }
             )
+        if len(confirmed) > max_per_group:
+            elements.append(
+                {
+                    "tag": "markdown",
+                    "content": f"<font color='grey'>其余 {len(confirmed) - max_per_group} 只请在电脑端「颈线提醒池」看图确认</font>",
+                }
+            )
 
     if watch:
-        elements.append({"tag": "markdown", "content": f"**待突破观察（{len(watch)} 只 · 盘中触价 · 非收盘确认）**"})
-        for item in watch[:8]:
+        elements.append({"tag": "markdown", "content": f"**待突破观察（{len(watch)}只）**"})
+        for item in watch[:max_per_group]:
             code = str(item["code"])
             name = str(item.get("name") or code)
-            text = (
-                f"**{name}（{code}）** · 盘中触价 · 非收盘确认 · {ref_tag}\n"
-                f"触发上限参考：`{_fmt_price(item.get('trigger_upper_price'))}` | "
-                f"距边界：`{_fmt_price(item.get('distance_atr'))}` ATR\n"
-                f"{_format_quality_summary(item.get('quality'))}"
+            dist_val = _finite_float(item.get("distance_atr"))
+            dist_prefix = f"距突破 {dist_val:.2f} ATR · " if dist_val is not None else ""
+            upper_str = _fmt_price(item.get("trigger_upper_price"))
+            watch_line = (
+                f"{dist_prefix}**纳入后盯：涨破 {upper_str} 提醒（盘中触价·非收盘确认）**"
+                if upper_str != "-"
+                else "缺冻结价，需重扫"
             )
-            elements.append({"tag": "markdown", "content": text})
+            lines = [
+                f"**{name}** {code}",
+                _format_quality_summary(item.get("quality")),
+                watch_line,
+            ]
+            elements.append({"tag": "markdown", "content": "\n".join(lines)})
             elements.append(
                 {
                     "tag": "column_set",
@@ -724,7 +764,7 @@ def build_main_card(
                             "elements": [
                                 {
                                     "tag": "button",
-                                    "text": {"tag": "plain_text", "content": f"纳入待突破 {code}"},
+                                    "text": {"tag": "plain_text", "content": "纳入"},
                                     "type": "default",
                                     "behaviors": [
                                         {
@@ -756,14 +796,21 @@ def build_main_card(
                     ],
                 }
             )
+        if len(watch) > max_per_group:
+            elements.append(
+                {
+                    "tag": "markdown",
+                    "content": f"<font color='grey'>其余 {len(watch) - max_per_group} 只请在电脑端「颈线提醒池」看图确认</font>",
+                }
+            )
 
     return {
         "schema": "2.0",
         "config": {"width_mode": "fill"},
         "header": {
             "template": "blue",
-            "title": {"tag": "plain_text", "content": "Caisen 日线纯颈线大底精选"},
-            "subtitle": {"tag": "plain_text", "content": f"截至 {latest_date} · 提醒池 {pool_count} 只"},
+            "title": {"tag": "plain_text", "content": "Caisen 纯颈线大底精选"},
+            "subtitle": {"tag": "plain_text", "content": f"截至 {latest_date} · 池 {pool_count}只"},
         },
         "body": {"vertical_spacing": "small", "elements": elements},
     }
@@ -782,17 +829,17 @@ def build_recommendation_alert_card(
 
     lines = [f"参考（截至 {latest_date} 收盘）"]
     if confirmed:
-        lines.append(f"• **已确认跟踪回调**：{len(confirmed)} 只（" + "、".join(str(x["code"]) for x in confirmed[:6]) + "）")
+        lines.append(f"• **已确认回调**：{len(confirmed)}只（" + "、".join(str(x["code"]) for x in confirmed[:5]) + "）")
     if watch:
-        lines.append(f"• **待突破观察（盘中触价 · 非收盘确认）**：{len(watch)} 只（" + "、".join(str(x["code"]) for x in watch[:6]) + "）")
-    lines.append("可在 Caisen 网页看 ECharts 形态图确认，或直接点击下方一键纳入。")
+        lines.append(f"• **待突破观察（盘中触价·非收盘确认）**：{len(watch)}只（" + "、".join(str(x["code"]) for x in watch[:5]) + "）")
+    lines.append("可在电脑端「颈线提醒池」看图确认，或点下方直接纳入。")
 
     return {
         "schema": "2.0",
         "config": {"width_mode": "fill"},
         "header": {
             "template": "orange",
-            "title": {"tag": "plain_text", "content": f"今日新增 {total} 只日线纯颈线大底推荐"},
+            "title": {"tag": "plain_text", "content": f"新增 {total} 只纯颈线大底推荐"},
             "subtitle": {"tag": "plain_text", "content": f"截至 {latest_date}"},
         },
         "body": {
@@ -801,7 +848,7 @@ def build_recommendation_alert_card(
                 {"tag": "markdown", "content": "\n".join(lines)},
                 {
                     "tag": "button",
-                    "text": {"tag": "plain_text", "content": f"一键批量纳入今日推荐（{total} 只）"},
+                    "text": {"tag": "plain_text", "content": f"批量纳入推荐（{total}只）"},
                     "type": "primary",
                     "behaviors": [
                         {"type": "callback", "value": _callback_value("caisen.enroll_batch", run_id)}

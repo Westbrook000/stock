@@ -15,6 +15,7 @@ import {
 const NAV_ITEMS = [
   { to: '/scan', label: '市场扫描' },
   { to: '/detail', label: '形态详情' },
+  { to: '/alert-pool', label: '颈线提醒池' },
   { to: '/daily-backtest', label: '日线策略回测' },
 ] as const;
 

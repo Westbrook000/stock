@@ -14,7 +14,6 @@ import {
 import { ActiveFilterChips, type FilterChipItem } from '../components/ActiveFilterChips';
 import { CompareDrawer } from '../components/CompareDrawer';
 import { ConfirmDialog } from '../components/ConfirmDialog';
-import { NecklineAlertPanel } from '../components/NecklineAlertPanel';
 import {
   ScanQualityThresholdsGrid,
   ScanQualityToolbarControls,
@@ -127,7 +126,6 @@ export function ScanPage() {
   const scrollRestoredRef = useRef(false);
 
   const [compareOpen, setCompareOpen] = useState(false);
-  const [alertPanelOpen, setAlertPanelOpen] = useState(false);
   const [confirmRefreshOpen, setConfirmRefreshOpen] = useState(false);
   const [confirmDeleteRun, setConfirmDeleteRun] = useState<ScanRunItem | null>(null);
   const [deleteScanError, setDeleteScanError] = useState('');
@@ -851,18 +849,6 @@ export function ScanPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            aria-expanded={alertPanelOpen}
-            onClick={() => setAlertPanelOpen((prev) => !prev)}
-            className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
-              alertPanelOpen
-                ? 'border-[#176b87] bg-[#176b87] text-white'
-                : 'border-slate-300 bg-white text-slate-700 hover:border-[#176b87]'
-            }`}
-          >
-            日线颈线提醒池
-          </button>
           {tab === 'history' && (
             <>
               <button
@@ -914,13 +900,6 @@ export function ScanPage() {
           </button>
         </div>
       </header>
-
-      {alertPanelOpen && (
-        <NecklineAlertPanel
-          runId={activeRun?.run_id ?? undefined}
-          onClose={() => setAlertPanelOpen(false)}
-        />
-      )}
 
       {refreshJobQuery.data && (
         <TaskProgressCard

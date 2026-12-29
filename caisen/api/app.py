@@ -81,7 +81,7 @@ def create_app(runtime: Optional[ApiRuntimeContext] = None) -> FastAPI:
     if assets_dir.is_dir():
         application.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
     application.add_api_route("/", home, methods=["GET"])
-    for spa_path in ("/scan", "/detail", "/daily-backtest"):
+    for spa_path in ("/scan", "/detail", "/daily-backtest", "/alert-pool"):
         application.add_api_route(spa_path, home, methods=["GET"], include_in_schema=False)
     application.include_router(health_router)
     application.include_router(analysis_router)

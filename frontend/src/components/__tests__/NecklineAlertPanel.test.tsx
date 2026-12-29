@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NecklineAlertPanel } from '../NecklineAlertPanel';
+import { AlertPoolPage } from '../../pages/AlertPoolPage';
 
 const mockFetchRecs = vi.fn();
 const mockFetchPool = vi.fn();
@@ -128,5 +129,19 @@ describe('NecklineAlertPanel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '保存配置' }));
     await waitFor(() => expect(mockUpdateConfig).toHaveBeenCalledTimes(1));
+  });
+
+  it('renders dedicated AlertPoolPage header with query run_id', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/alert-pool?run_id=run_1']}>
+          <AlertPoolPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByRole('heading', { name: '颈线提醒池' })).toBeInTheDocument();
+    expect(await screen.findByText(/浙江自然（605080）/)).toBeInTheDocument();
   });
 });

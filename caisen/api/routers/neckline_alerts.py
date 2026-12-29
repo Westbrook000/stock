@@ -39,6 +39,20 @@ class ConfigUpdateRequest(BaseModel):
     min_bottom_touch_count: Optional[int] = None
 
 
+class MonitorEnabledRequest(BaseModel):
+    enabled: bool
+    dry_run: bool = False
+
+
+class MonitorSymbolRequest(BaseModel):
+    name: Optional[str] = None
+    upper: Optional[float] = None
+    lower: Optional[float] = None
+    enabled: bool = True
+    note: str = ""
+    dry_run: bool = False
+
+
 def _get_service() -> NecklineAlertService:
     return NecklineAlertService(resolve_repository())
 
@@ -99,6 +113,36 @@ def remove_alert_pool_symbol(
 @router.get("/api/v1/neckline-alerts/config")
 def get_alert_pool_config() -> dict[str, Any]:
     return _get_service().get_config()
+
+
+@router.get("/api/v1/neckline-alerts/monitor")
+def get_unified_monitor_pool() -> dict[str, Any]:
+    return _get_service().get_unified_monitor_pool()
+
+
+@router.put("/api/v1/neckline-alerts/monitor/enabled")
+def set_monitor_enabled(body: MonitorEnabledRequest) -> dict[str, Any]:
+    return _get_service().set_monitor_enabled(body.enabled, dry_run=body.dry_run)
+
+
+@router.put("/api/v1/neckline-alerts/monitor/symbols/{code}")
+def save_monitor_symbol(code: str, body: MonitorSymbolRequest) -> dict[str, Any]:
+    try:
+        return _get_service().save_monitor_symbol(
+            code,
+            body.model_dump(exclude={"dry_run"}),
+            dry_run=body.dry_run,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/api/v1/neckline-alerts/monitor/symbols/{code}")
+def delete_monitor_symbol(
+    code: str,
+    dry_run: bool = Query(default=False),
+) -> dict[str, Any]:
+    return _get_service().delete_monitor_symbol(code, dry_run=dry_run)
 
 
 @router.put("/api/v1/neckline-alerts/config")

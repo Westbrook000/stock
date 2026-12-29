@@ -169,6 +169,22 @@ class FakeMonitorAdapter:
             self.symbols.pop(code, None)
         return {"ok": True, "status": "removed"}
 
+    def get_monitor_status(self) -> Dict[str, Any]:
+        return {"reachable": True, "error": None, "enabled": False, "schedule_summary": None, "data_source": "auto", "symbols": dict(self.symbols), "state_symbols": {}}
+
+    def set_monitor_enabled(self, enabled: bool, *, dry_run: bool = False) -> Dict[str, Any]:
+        return {"ok": True, "enabled": enabled}
+
+    def save_monitor_symbol(self, code: str, entry: Dict[str, Any], *, dry_run: bool = False) -> Dict[str, Any]:
+        if not dry_run:
+            self.symbols[code] = dict(entry)
+        return {"ok": True, "code": code}
+
+    def delete_monitor_symbol(self, code: str, *, dry_run: bool = False) -> Dict[str, Any]:
+        if not dry_run:
+            self.symbols.pop(code, None)
+        return {"ok": True, "code": code}
+
 
 class FakeCaisenApiClient:
     def __init__(self, jobs: Optional[Dict[str, List[Dict[str, Any]]]] = None) -> None:

@@ -329,10 +329,12 @@ def _analyze_scan_instrument(
             )
             if quality is not None:
                 item["quality"] = quality
-        # Build neckline snapshot with full 1d pure_neckline_bottom quality preserved even if
-        # 1w won the by_type=True representative slot.
+        # Build neckline snapshot with full 1d pure_neckline_bottom quality, thumbnail, and
+        # drawing anchors preserved even if 1w won the by_type=True representative slot.
         neckline_snapshot: Optional[Dict[str, Any]] = None
         try:
+            import re as _re
+
             from caisen.services.neckline_alerts import build_snapshot_from_scan_row
 
             snap_patterns = list(representatives)
@@ -343,15 +345,48 @@ def _analyze_scan_instrument(
                     for i, day in enumerate(pattern_bars_by_tf["1d"]["date"])
                 }
                 for pat in all_patterns:
-                    if (
-                        pat.pattern_type == "pure_neckline_bottom"
-                        and pat.timeframe == "1d"
-                        and pat.pattern_id not in existing_pids
-                    ):
+                    if pat.pattern_type != "pure_neckline_bottom" or pat.timeframe != "1d":
+                        continue
+                    anchors_out: List[Dict[str, Any]] = []
+                    kp: Dict[str, Any] = cast(Dict[str, Any], getattr(pat, "key_points", None) or {})
+                    for k, val in kp.items():
+                        if not _re.fullmatch(r"pivot_\d+_date", str(k)) or not val:
+                            continue
+                        base = str(k)[:-5]
+                        price_raw: Any = kp.get(base)
+                        if isinstance(price_raw, dict):
+                            price_raw = cast(Dict[str, Any], price_raw).get("price")
+                        if isinstance(price_raw, (int, float)):
+                            anchors_out.append({"date": str(val)[:10], "price": float(price_raw)})
+                    anchors_out.sort(key=lambda a: str(a["date"]))
+                    raw_ev: Any = getattr(pat, "evidence", None) or []
+                    ev_map: Dict[str, Any] = {}
+                    for item in cast(List[Any], raw_ev):
+                        if isinstance(item, dict):
+                            ev_item = cast(Dict[str, Any], item)
+                            ev_map[str(ev_item.get("code"))] = ev_item.get("value")
+                    raw_ms: Any = ev_map.get("main_structure")
+                    bottom_price: Any = (
+                        cast(Dict[str, Any], raw_ms).get("support_lower")
+                        if isinstance(raw_ms, dict)
+                        else None
+                    )
+                    if pat.pattern_id in existing_pids:
+                        for sp in snap_patterns:
+                            if str(sp.get("pattern_id") or "") == pat.pattern_id:
+                                sp["neckline_anchors"] = anchors_out
+                                sp["structure_bottom_price"] = bottom_price
+                                break
+                    else:
                         extra_q = extract_pattern_quality(
                             pat,
                             bars=pattern_bars_by_tf["1d"],
                             by_date=dates_1d,
+                        )
+                        extra_geom = pattern_thumbnail(
+                            pat,
+                            pattern_bars_by_tf["1d"],
+                            dates_1d,
                         )
                         snap_patterns.append(
                             {
@@ -359,6 +394,9 @@ def _analyze_scan_instrument(
                                 "pattern_type": pat.pattern_type,
                                 "timeframe": pat.timeframe,
                                 "quality": extra_q or {},
+                                "thumbnail": extra_geom,
+                                "neckline_anchors": anchors_out,
+                                "structure_bottom_price": bottom_price,
                             }
                         )
             snap_row = dict(row)

@@ -10,6 +10,7 @@ import json
 import math
 import os
 import subprocess
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -17,6 +18,10 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Generator, Mapping, Optional, Protocol
 
+from caisen.services.thumbnail_renderer import (
+    format_neckline_drawing_summary,
+    render_thumbnail_png,
+)
 from caisen.storage.repository import StorageRepository, beijing_now_str
 
 CONFIG_KEY = "default"
@@ -70,6 +75,20 @@ class StockMonitorSyncAdapter(Protocol):
         *,
         dry_run: bool = False,
     ) -> dict[str, Any]: ...
+
+    def get_monitor_status(self) -> dict[str, Any]: ...
+
+    def set_monitor_enabled(self, enabled: bool, *, dry_run: bool = False) -> dict[str, Any]: ...
+
+    def save_monitor_symbol(
+        self,
+        code: str,
+        entry: dict[str, Any],
+        *,
+        dry_run: bool = False,
+    ) -> dict[str, Any]: ...
+
+    def delete_monitor_symbol(self, code: str, *, dry_run: bool = False) -> dict[str, Any]: ...
 
 
 class FeishuDeliveryClient(Protocol):
@@ -190,6 +209,67 @@ class HttpStockMonitorSyncAdapter:
             return {"ok": False, "status": "pending", "detail": f"移除 stock-monitor 失败: {exc}"}
         return {"ok": True, "status": "removed"}
 
+    def get_monitor_status(self) -> dict[str, Any]:
+        try:
+            task = self._get_task()
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            return {
+                "reachable": False,
+                "error": str(exc),
+                "enabled": False,
+                "schedule_summary": None,
+                "data_source": "auto",
+                "symbols": {},
+                "state_symbols": {},
+            }
+        cfg = task.get("config") or {}
+        state = task.get("state") or {}
+        symbols = cfg.get("symbols") or {}
+        state_symbols = state.get("symbols") or {}
+        return {
+            "reachable": True,
+            "error": None,
+            "enabled": bool(task.get("enabled", False)),
+            "schedule_summary": task.get("schedule_summary"),
+            "data_source": str(cfg.get("data_source") or "auto"),
+            "symbols": {str(k): dict(v) for k, v in symbols.items() if isinstance(v, dict)},
+            "state_symbols": {str(k): dict(v) for k, v in state_symbols.items() if isinstance(v, dict)},
+        }
+
+    def set_monitor_enabled(self, enabled: bool, *, dry_run: bool = False) -> dict[str, Any]:
+        if dry_run:
+            return {"ok": True, "enabled": bool(enabled), "dry_run": True}
+        self._put_task({"enabled": bool(enabled)})
+        return {"ok": True, "enabled": bool(enabled)}
+
+    def save_monitor_symbol(
+        self,
+        code: str,
+        entry: dict[str, Any],
+        *,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        task = self._get_task()
+        cfg = dict(task.get("config") or {})
+        symbols = dict(cfg.get("symbols") or {})
+        symbols[code] = dict(entry)
+        cfg["symbols"] = symbols
+        if not dry_run:
+            self._put_task({"config": cfg})
+        return {"ok": True, "code": code, "entry": dict(entry)}
+
+    def delete_monitor_symbol(self, code: str, *, dry_run: bool = False) -> dict[str, Any]:
+        task = self._get_task()
+        cfg = dict(task.get("config") or {})
+        symbols = dict(cfg.get("symbols") or {})
+        if code not in symbols:
+            return {"ok": True, "code": code, "status": "not_found"}
+        del symbols[code]
+        cfg["symbols"] = symbols
+        if not dry_run:
+            self._put_task({"config": cfg})
+        return {"ok": True, "code": code, "status": "deleted"}
+
 
 class LarkCliFeishuClient:
     """Thin wrapper over lark-cli with strict dry-run support."""
@@ -291,6 +371,39 @@ class LarkCliFeishuClient:
             idempotency_key=idempotency_key,
             label="send_text",
         )
+
+    def upload_image(
+        self,
+        png_bytes: bytes,
+        *,
+        dry_run: bool = False,
+    ) -> Optional[str]:
+        if dry_run or not png_bytes:
+            return None
+        with tempfile.TemporaryDirectory(prefix="caisen_thumb_") as tmp_dir:
+            img_path = Path(tmp_dir) / "thumb.png"
+            img_path.write_bytes(png_bytes)
+            cmd = [
+                "lark-cli", "im", "images", "create", "--as", "bot",
+                "--data", json.dumps({"image_type": "message"}),
+                "--file", "./thumb.png",
+            ]
+            res = subprocess.run(
+                cmd,
+                cwd=tmp_dir,
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            if res.returncode != 0:
+                return None
+            try:
+                parsed = json.loads(res.stdout or "{}")
+            except json.JSONDecodeError:
+                return None
+            key = (parsed.get("data") or {}).get("image_key")
+            return str(key) if key else None
 
 
 def sign_feishu_callback(secret: str, timestamp: str, body: bytes) -> str:
@@ -469,6 +582,9 @@ def build_snapshot_from_scan_row(run_id: str, row: Mapping[str, Any]) -> Optiona
                 "annualized_slope": quality.get("annualized_slope"),
                 "touch_count": quality.get("touch_count"),
                 "position_ratio": quality.get("position_ratio"),
+                **({"thumbnail": dp.get("thumbnail")} if dp.get("thumbnail") is not None else {}),
+                **({"neckline_anchors": dp.get("neckline_anchors")} if dp.get("neckline_anchors") is not None else {}),
+                **({"structure_bottom_price": dp.get("structure_bottom_price")} if dp.get("structure_bottom_price") is not None else {}),
             },
         }
 
@@ -542,6 +658,9 @@ def build_snapshot_from_scan_row(run_id: str, row: Mapping[str, Any]) -> Optiona
                 "annualized_slope": quality.get("annualized_slope"),
                 "touch_count": quality.get("touch_count"),
                 "position_ratio": quality.get("position_ratio"),
+                **({"thumbnail": pat.get("thumbnail")} if pat and pat.get("thumbnail") is not None else {}),
+                **({"neckline_anchors": pat.get("neckline_anchors")} if pat and pat.get("neckline_anchors") is not None else {}),
+                **({"structure_bottom_price": pat.get("structure_bottom_price")} if pat and pat.get("structure_bottom_price") is not None else {}),
             },
         }
 
@@ -616,6 +735,7 @@ def build_main_card(
     pool_count: int,
     run_id: str,
     cleanup_summary: Optional[str] = None,
+    img_keys: Optional[Mapping[str, str]] = None,
 ) -> dict[str, Any]:
     """Build deterministic mobile-first Feishu Card 2.0 persistent main card."""
     confirmed = list(recs.get("confirmed_pullback") or [])
@@ -680,7 +800,19 @@ def build_main_card(
             else:
                 price_bits.append("缺冻结价，需重扫")
             lines.extend(price_bits)
+            drawing_line = format_neckline_drawing_summary(item.get("geometry"))
+            if drawing_line:
+                lines.append(drawing_line)
             elements.append({"tag": "markdown", "content": "\n".join(lines)})
+            if img_keys and code in img_keys:
+                elements.append(
+                    {
+                        "tag": "img",
+                        "img_key": img_keys[code],
+                        "mode": "fit_horizontal",
+                        "alt": {"tag": "plain_text", "content": f"{name} {code} 颈线缩略图"},
+                    }
+                )
             elements.append(
                 {
                     "tag": "column_set",
@@ -751,7 +883,19 @@ def build_main_card(
                 _format_quality_summary(item.get("quality")),
                 watch_line,
             ]
+            drawing_line = format_neckline_drawing_summary(item.get("geometry"))
+            if drawing_line:
+                lines.append(drawing_line)
             elements.append({"tag": "markdown", "content": "\n".join(lines)})
+            if img_keys and code in img_keys:
+                elements.append(
+                    {
+                        "tag": "img",
+                        "img_key": img_keys[code],
+                        "mode": "fit_horizontal",
+                        "alt": {"tag": "plain_text", "content": f"{name} {code} 颈线缩略图"},
+                    }
+                )
             elements.append(
                 {
                     "tag": "column_set",
@@ -961,6 +1105,43 @@ class NecklineAlertService:
                     if not labels or (labels & PRE_BREAKOUT_LABEL_KINDS):
                         raw_watch.append(self._enrich_watch_trigger(built, buffer_pct))
 
+        # Backfill thumbnail geometry from scan_results.patterns_json for runs created before
+        # thumbnails were persisted in neckline_snapshots.
+        missing_thumb_codes = {
+            str(s["code"])
+            for s in (raw_confirmed + raw_watch)
+            if not ((s.get("geometry") or {}).get("thumbnail"))
+        }
+        if missing_thumb_codes:
+            try:
+                rows = self.repo.query_neckline_1d_candidates(target_run_id)
+                thumb_by_code: dict[str, Any] = {}
+                for row in rows:
+                    c = str(row.get("code") or "")
+                    if c not in missing_thumb_codes:
+                        continue
+                    pats = row.get("patterns") or []
+                    p1d = next(
+                        (
+                            p for p in pats
+                            if isinstance(p, Mapping)
+                            and p.get("pattern_type") == "pure_neckline_bottom"
+                            and p.get("timeframe") == "1d"
+                            and p.get("thumbnail") is not None
+                        ),
+                        None,
+                    )
+                    if p1d is not None:
+                        thumb_by_code[c] = p1d["thumbnail"]
+                for s in raw_confirmed + raw_watch:
+                    c = str(s["code"])
+                    if c in thumb_by_code:
+                        geom = dict(s.get("geometry") or {})
+                        geom["thumbnail"] = thumb_by_code[c]
+                        s["geometry"] = geom
+            except Exception:
+                pass
+
         use_cb_filter = bool(strict) if strict is not None else bool(cfg["confirmed_use_curated_filter"])
         use_w_filter = bool(strict) if strict is not None else bool(cfg["watch_use_curated_filter"])
         max_dist = float(cfg["watch_max_distance_atr"])
@@ -1159,6 +1340,150 @@ class NecklineAlertService:
 
         return {"removed": removed, "breakout_confirmed_prompts": breakout_prompts}
 
+    def _resolve_thumbnail_img_keys(
+        self,
+        recs: Mapping[str, Any],
+        *,
+        dry_run: bool = False,
+    ) -> dict[str, str]:
+        if dry_run:
+            return {}
+        upload_fn = getattr(self.feishu_client, "upload_image", None)
+        if not callable(upload_fn):
+            return {}
+
+        cache_state = self.repo.get_feishu_delivery_state("img_cache")
+        cache: dict[str, str] = {}
+        if cache_state and isinstance(cache_state.get("meta"), Mapping):
+            cache = {str(k): str(v) for k, v in cache_state["meta"].items() if v}
+
+        items = list(recs.get("confirmed_pullback") or [])[:5] + list(recs.get("pre_breakout_watch") or [])[:5]
+        img_keys: dict[str, str] = {}
+        cache_dirty = False
+
+        for item in items:
+            code = str(item.get("code") or "")
+            geom = item.get("geometry")
+            thumb = geom.get("thumbnail") if isinstance(geom, Mapping) else None
+            if not code or not isinstance(thumb, Mapping):
+                continue
+            try:
+                png_bytes = render_thumbnail_png(thumb)
+            except Exception:
+                continue
+            digest = hashlib.sha256(png_bytes).hexdigest()
+            cached = cache.get(digest)
+            if cached:
+                img_keys[code] = cached
+                continue
+            try:
+                uploaded = upload_fn(png_bytes, dry_run=dry_run)
+            except Exception:
+                uploaded = None
+            if isinstance(uploaded, str) and uploaded:
+                cache[digest] = uploaded
+                img_keys[code] = uploaded
+                cache_dirty = True
+
+        if cache_dirty:
+            # Keep bounded cache size
+            if len(cache) > 200:
+                keys_to_keep = list(cache.keys())[-200:]
+                cache = {k: cache[k] for k in keys_to_keep}
+            self.repo.save_feishu_delivery_state(
+                "img_cache",
+                main_message_id=None,
+                last_run_id=None,
+                meta=cache,
+            )
+
+        return img_keys
+
+    def get_unified_monitor_pool(self) -> dict[str, Any]:
+        status = self.sync_adapter.get_monitor_status()
+        symbols = status.get("symbols") or {}
+        state_symbols = status.get("state_symbols") or {}
+        managed_entries = {e["code"]: e for e in self.repo.list_alert_pool_entries(status="active")}
+        latest_run_id = self.resolve_latest_completed_run_id()
+        latest_snaps: dict[str, dict[str, Any]] = {}
+        if latest_run_id:
+            latest_snaps = {str(s["code"]): s for s in self.repo.list_neckline_snapshots(latest_run_id)}
+
+        items: list[dict[str, Any]] = []
+        for code, entry in sorted(symbols.items()):
+            note = str(entry.get("note") or "")
+            managed = managed_entries.get(code)
+            if note.startswith(NOTE_PREFIX_CONFIRMED):
+                source = "caisen_confirmed"
+            elif note.startswith(NOTE_PREFIX_PRE_BREAKOUT):
+                source = "caisen_watch"
+            elif managed is not None:
+                source = f"caisen_{managed.get('mode') or 'managed'}"
+            else:
+                source = "manual"
+            snap = latest_snaps.get(code)
+            quote = (state_symbols.get(code) or {}).get("latest_quote") if isinstance(state_symbols.get(code), Mapping) else None
+            items.append(
+                {
+                    "code": code,
+                    "name": str(entry.get("name") or (managed.get("name") if managed else "") or code),
+                    "upper": _finite_float(entry.get("upper")),
+                    "lower": _finite_float(entry.get("lower")),
+                    "enabled": bool(entry.get("enabled", True)),
+                    "note": note,
+                    "source": source,
+                    "latest_quote": dict(quote) if isinstance(quote, Mapping) else None,
+                    "mode": managed.get("mode") if managed else None,
+                    "sync_status": managed.get("sync_status") if managed else "manual",
+                    "geometry": snap.get("geometry") if snap else None,
+                }
+            )
+        return {
+            "reachable": bool(status.get("reachable", False)),
+            "error": status.get("error"),
+            "enabled": bool(status.get("enabled", False)),
+            "schedule_summary": status.get("schedule_summary"),
+            "data_source": str(status.get("data_source") or "auto"),
+            "items": items,
+            "total": len(items),
+        }
+
+    def set_monitor_enabled(self, enabled: bool, *, dry_run: bool = False) -> dict[str, Any]:
+        return self.sync_adapter.set_monitor_enabled(enabled, dry_run=dry_run)
+
+    def save_monitor_symbol(
+        self,
+        code: str,
+        entry: Mapping[str, Any],
+        *,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        clean = {
+            "name": str(entry.get("name") or code).strip(),
+            "upper": _finite_float(entry.get("upper")),
+            "lower": _finite_float(entry.get("lower")),
+            "enabled": bool(entry.get("enabled", True)),
+            "note": str(entry.get("note") or "").strip(),
+        }
+        if clean["upper"] is not None and clean["lower"] is not None and clean["upper"] <= clean["lower"]:
+            raise ValueError("上限必须大于下限")
+        res = self.sync_adapter.save_monitor_symbol(code, clean, dry_run=dry_run)
+        if not dry_run:
+            existing = self.repo.get_alert_pool_entry(code)
+            if existing is not None and existing.get("status") == "active":
+                existing["upper_price"] = clean["upper"]
+                existing["lower_price"] = clean["lower"]
+                existing["note"] = clean["note"]
+                existing["sync_status"] = "synced"
+                self.repo.upsert_alert_pool_entry(existing)
+        return res
+
+    def delete_monitor_symbol(self, code: str, *, dry_run: bool = False) -> dict[str, Any]:
+        res = self.sync_adapter.delete_monitor_symbol(code, dry_run=dry_run)
+        if not dry_run:
+            self.repo.mark_alert_pool_removed(code, reason="web_delete")
+        return res
+
     def publish_close_cards(
         self,
         run_id: str,
@@ -1169,11 +1494,13 @@ class NecklineAlertService:
     ) -> dict[str, Any]:
         recs = self.get_recommendations(run_id)
         pool_count = len(self.list_pool(status="active"))
+        img_keys = self._resolve_thumbnail_img_keys(recs, dry_run=dry_run)
         main_card = build_main_card(
             recs,
             pool_count=pool_count,
             run_id=run_id,
             cleanup_summary=cleanup_summary,
+            img_keys=img_keys,
         )
 
         total_recs = len(recs["confirmed_pullback"]) + len(recs["pre_breakout_watch"])
@@ -1302,7 +1629,8 @@ class NecklineAlertService:
             if msg_id and target_rid:
                 recs = self.get_recommendations(str(target_rid))
                 pool_count = len(self.list_pool(status="active"))
-                card = build_main_card(recs, pool_count=pool_count, run_id=str(target_rid))
+                img_keys = self._resolve_thumbnail_img_keys(recs)
+                card = build_main_card(recs, pool_count=pool_count, run_id=str(target_rid), img_keys=img_keys)
                 self.feishu_client.patch_card(str(msg_id), card)
 
         if kind == "caisen.enroll" and code:

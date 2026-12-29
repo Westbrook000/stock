@@ -7,6 +7,10 @@ import { AlertPoolPage } from '../../pages/AlertPoolPage';
 
 const mockFetchRecs = vi.fn();
 const mockFetchPool = vi.fn();
+const mockFetchMonitor = vi.fn();
+const mockSetMonitorEnabled = vi.fn();
+const mockSaveMonitorSymbol = vi.fn();
+const mockDeleteMonitorSymbol = vi.fn();
 const mockEnroll = vi.fn();
 const mockEnrollBatch = vi.fn();
 const mockRemove = vi.fn();
@@ -15,6 +19,10 @@ const mockUpdateConfig = vi.fn();
 vi.mock('../../api/caisenApi', () => ({
   fetchNecklineRecommendations: (...args: unknown[]) => mockFetchRecs(...args),
   fetchAlertPool: (...args: unknown[]) => mockFetchPool(...args),
+  fetchUnifiedMonitorPool: (...args: unknown[]) => mockFetchMonitor(...args),
+  setMonitorEnabled: (...args: unknown[]) => mockSetMonitorEnabled(...args),
+  saveMonitorSymbol: (...args: unknown[]) => mockSaveMonitorSymbol(...args),
+  deleteMonitorSymbol: (...args: unknown[]) => mockDeleteMonitorSymbol(...args),
   enrollAlertPoolSymbol: (...args: unknown[]) => mockEnroll(...args),
   enrollAlertPoolBatch: (...args: unknown[]) => mockEnrollBatch(...args),
   removeAlertPoolSymbol: (...args: unknown[]) => mockRemove(...args),
@@ -64,6 +72,19 @@ describe('NecklineAlertPanel', () => {
           structure_exit_price: 20.4,
           measured_target_price: 30.0,
           pullback_upper_edge: 23.45,
+          geometry: {
+            thumbnail: {
+              close: [[0, 150], [255, 200]],
+              lines: [[[20, 170], [255, 130]]],
+              anchors: [[20, 170], [180, 140]],
+              events: [[230, 185]],
+            },
+            neckline_anchors: [
+              { date: '2025-03-10', price: 26.2 },
+              { date: '2026-11-18', price: 23.4 },
+            ],
+            structure_bottom_price: 18.5,
+          },
         },
       ],
       pre_breakout_watch: [
@@ -82,21 +103,39 @@ describe('NecklineAlertPanel', () => {
       raw_confirmed_pullback: [],
       raw_pre_breakout_watch: [],
     });
-    mockFetchPool.mockResolvedValue({
-      total: 1,
+    mockFetchPool.mockResolvedValue({ total: 0, items: [] });
+    mockFetchMonitor.mockResolvedValue({
+      reachable: true,
+      enabled: false,
+      schedule_summary: '每 60 秒',
+      data_source: 'auto',
+      total: 2,
       items: [
         {
+          code: '515450',
+          name: '红利低波ETF',
+          upper: null,
+          lower: 1.488,
+          enabled: true,
+          note: '手动监控',
+          source: 'manual',
+          sync_status: 'manual',
+        },
+        {
           code: '600999',
-          kind: 'stock',
-          name: '冲突标的',
-          mode: 'confirmed_pullback',
-          note: '',
-          sync_status: 'conflict',
-          status: 'active',
-          conflict_detail: '已存在手动条目',
+          name: '托管标的',
+          upper: 12.5,
+          lower: null,
+          enabled: true,
+          note: '[Caisen 待突破·非收盘确认]',
+          source: 'caisen_watch',
+          sync_status: 'synced',
         },
       ],
     });
+    mockSetMonitorEnabled.mockResolvedValue({ ok: true, enabled: true });
+    mockSaveMonitorSymbol.mockResolvedValue({ ok: true, code: '600519' });
+    mockDeleteMonitorSymbol.mockResolvedValue({ ok: true, code: '515450' });
     mockEnroll.mockResolvedValue({ code: '605080', sync_status: 'synced' });
     mockEnrollBatch.mockResolvedValue({ run_id: 'run_1', enrolled: [{ code: '605080' }], conflicts: [] });
     mockUpdateConfig.mockResolvedValue({
@@ -112,16 +151,26 @@ describe('NecklineAlertPanel', () => {
     });
   });
 
-  it('renders dual-mode recommendations, conflict badge, and supports single/batch enroll and config save', async () => {
+  it('renders thumbnails, drawing anchors, unified monitor pool, and supports full management actions', async () => {
     renderPanel();
 
     expect(await screen.findByText(/浙江自然（605080）/)).toBeInTheDocument();
-    expect(screen.getByText(/优质待突破（000100）/)).toBeInTheDocument();
-    expect(screen.getByText('冲突未覆盖')).toBeInTheDocument();
-    expect(screen.getByText('已存在手动条目')).toBeInTheDocument();
+    expect(screen.getByText(/颈线：25-03-10\(26.20\) → 26-11-18\(23.40\) · 底 18.50/)).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /纯颈线大底/ })).toBeInTheDocument();
+    expect(screen.getByText(/红利低波ETF（515450）/)).toBeInTheDocument();
+    expect(screen.getByText('手动添加')).toBeInTheDocument();
+    expect(screen.getByText('Caisen · 待突破')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '启用监控' }));
+    await waitFor(() => expect(mockSetMonitorEnabled).toHaveBeenCalledWith(true));
 
     fireEvent.click(screen.getByRole('button', { name: /一键批量纳入今日推荐/ }));
     await waitFor(() => expect(mockEnrollBatch).toHaveBeenCalledWith({ run_id: 'run_1', enrolled_via: 'web' }));
+
+    fireEvent.click(screen.getByRole('button', { name: '+ 手动添加标的' }));
+    fireEvent.change(screen.getByPlaceholderText('6位代码'), { target: { value: '600519' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存添加' }));
+    await waitFor(() => expect(mockSaveMonitorSymbol).toHaveBeenCalledWith('600519', expect.objectContaining({ name: '600519' })));
 
     const enrollButtons = screen.getAllByRole('button', { name: '纳入提醒池' });
     fireEvent.click(enrollButtons[0]);

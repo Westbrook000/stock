@@ -135,6 +135,20 @@ export interface NecklineSnapshotItem {
   distance_atr?: number | null;
   watch_labels?: string[];
   quality?: Record<string, unknown>;
+  geometry?: {
+    formation_days?: number | null;
+    annualized_slope?: number | null;
+    touch_count?: number | null;
+    position_ratio?: number | null;
+    thumbnail?: {
+      close: [number, number][];
+      lines: [number, number][][];
+      anchors: [number, number][];
+      events: [number, number][];
+    } | null;
+    neckline_anchors?: { date: string; price: number }[] | null;
+    structure_bottom_price?: number | null;
+  } | null;
 }
 
 export interface AlertPoolConfig {
@@ -240,5 +254,62 @@ export function updateAlertPoolConfig(updates: Partial<AlertPoolConfig>): Promis
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(updates),
+  });
+}
+
+export interface UnifiedMonitorSymbol {
+  code: string;
+  name: string;
+  upper?: number | null;
+  lower?: number | null;
+  enabled: boolean;
+  note: string;
+  source: string;
+  latest_quote?: {
+    price?: number | null;
+    change_pct?: number | null;
+    timestamp?: string | null;
+  } | null;
+  mode?: string | null;
+  sync_status: string;
+  geometry?: NecklineSnapshotItem['geometry'];
+}
+
+export interface UnifiedMonitorResponse {
+  reachable: boolean;
+  error?: string | null;
+  enabled: boolean;
+  schedule_summary?: string | null;
+  data_source: string;
+  items: UnifiedMonitorSymbol[];
+  total: number;
+}
+
+export function fetchUnifiedMonitorPool(): Promise<UnifiedMonitorResponse> {
+  return fetchJson<UnifiedMonitorResponse>('/api/v1/neckline-alerts/monitor');
+}
+
+export function setMonitorEnabled(enabled: boolean): Promise<{ ok: boolean; enabled: boolean }> {
+  return fetchJson('/api/v1/neckline-alerts/monitor/enabled', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled }),
+  });
+}
+
+export function saveMonitorSymbol(
+  code: string,
+  payload: { name?: string; upper?: number | null; lower?: number | null; enabled?: boolean; note?: string },
+): Promise<{ ok: boolean; code: string }> {
+  return fetchJson(`/api/v1/neckline-alerts/monitor/symbols/${encodeURIComponent(code)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteMonitorSymbol(code: string): Promise<{ ok: boolean; code: string }> {
+  return fetchJson(`/api/v1/neckline-alerts/monitor/symbols/${encodeURIComponent(code)}`, {
+    method: 'DELETE',
   });
 }

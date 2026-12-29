@@ -70,6 +70,40 @@ class FakeStockMonitorAdapter:
             self.write_calls += 1
         return {"ok": True, "status": "removed"}
 
+    def get_monitor_status(self) -> dict[str, Any]:
+        return {
+            "reachable": True,
+            "error": None,
+            "enabled": self.enabled,
+            "schedule_summary": "每 60 秒",
+            "data_source": "auto",
+            "symbols": self.get_symbols(),
+            "state_symbols": {},
+        }
+
+    def set_monitor_enabled(self, enabled: bool, *, dry_run: bool = False) -> dict[str, Any]:
+        if not dry_run:
+            self.enabled = enabled
+        return {"ok": True, "enabled": enabled}
+
+    def save_monitor_symbol(
+        self,
+        code: str,
+        entry: dict[str, Any],
+        *,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        if not dry_run:
+            self.symbols[code] = dict(entry)
+            self.write_calls += 1
+        return {"ok": True, "code": code, "entry": dict(entry)}
+
+    def delete_monitor_symbol(self, code: str, *, dry_run: bool = False) -> dict[str, Any]:
+        if not dry_run:
+            self.symbols.pop(code, None)
+            self.write_calls += 1
+        return {"ok": True, "code": code, "status": "deleted"}
+
 
 class FakeFeishuClient:
     """In-memory fake capturing sends and patches."""

@@ -192,3 +192,101 @@ def test_cli_candidates_card_preview_config_and_dry_run(tmp_path: Path, capsys: 
         enr = json.loads(capsys.readouterr().out)
         assert enr["code"] == "605080"
         assert repo.list_alert_pool_entries() == []  # dry-run leaves DB untouched
+
+
+def test_unified_monitor_api_routes(monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = InMemoryStorageRepository()
+    _seed(repo)
+    store: dict[str, dict[str, Any]] = {
+        "515450": {"name": "红利低波ETF", "upper": None, "lower": 1.488, "enabled": True, "note": "手动"},
+    }
+    state = {"enabled": False}
+
+    class _FakeAdapter:
+        def get_symbols(self) -> dict[str, dict[str, Any]]:
+            return dict(store)
+
+        def upsert_symbol(self, code: str, entry: dict[str, Any], *, dry_run: bool = False) -> dict[str, Any]:
+            if not dry_run:
+                store[code] = dict(entry)
+            return {"ok": True, "status": "synced"}
+
+        def remove_symbol(self, code: str, *, dry_run: bool = False) -> dict[str, Any]:
+            if not dry_run:
+                store.pop(code, None)
+            return {"ok": True, "status": "removed"}
+
+        def get_monitor_status(self) -> dict[str, Any]:
+            return {
+                "reachable": True,
+                "error": None,
+                "enabled": state["enabled"],
+                "schedule_summary": "每 60 秒",
+                "data_source": "auto",
+                "symbols": dict(store),
+                "state_symbols": {},
+            }
+
+        def set_monitor_enabled(self, enabled: bool, *, dry_run: bool = False) -> dict[str, Any]:
+            if not dry_run:
+                state["enabled"] = enabled
+            return {"ok": True, "enabled": enabled}
+
+        def save_monitor_symbol(self, code: str, entry: dict[str, Any], *, dry_run: bool = False) -> dict[str, Any]:
+            if not dry_run:
+                store[code] = dict(entry)
+            return {"ok": True, "code": code, "entry": dict(entry)}
+
+        def delete_monitor_symbol(self, code: str, *, dry_run: bool = False) -> dict[str, Any]:
+            if not dry_run:
+                store.pop(code, None)
+            return {"ok": True, "code": code, "status": "deleted"}
+
+    fake_adapter = _FakeAdapter()
+    monkeypatch.setattr(
+        "caisen.api.routers.neckline_alerts._get_service",
+        lambda: __import__("caisen.services.neckline_alerts", fromlist=["NecklineAlertService"]).NecklineAlertService(
+            repo, sync_adapter=fake_adapter
+        ),
+    )
+
+    with use_repository(repo):
+        app = create_app()
+        st, body = _asgi_call(app, "GET", "/api/v1/neckline-alerts/monitor")
+        assert st == 200
+        assert body["total"] == 1
+        assert body["items"][0]["code"] == "515450"
+        assert body["items"][0]["source"] == "manual"
+
+        st, body = _asgi_call(
+            app,
+            "PUT",
+            "/api/v1/neckline-alerts/monitor/enabled",
+            body=json.dumps({"enabled": True}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        assert st == 200 and body["enabled"] is True
+
+        st, _ = _asgi_call(
+            app,
+            "PUT",
+            "/api/v1/neckline-alerts/monitor/symbols/600519",
+            body=json.dumps({"name": "贵州茅台", "upper": 1600, "lower": 1450, "enabled": True, "note": "手动添加"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        assert st == 200
+        assert "600519" in store
+
+        # Reject invalid bounds (upper <= lower)
+        st, _ = _asgi_call(
+            app,
+            "PUT",
+            "/api/v1/neckline-alerts/monitor/symbols/600519",
+            body=json.dumps({"upper": 1400, "lower": 1500}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        assert st == 400
+
+        st, _ = _asgi_call(app, "DELETE", "/api/v1/neckline-alerts/monitor/symbols/600519")
+        assert st == 200
+        assert "600519" not in store

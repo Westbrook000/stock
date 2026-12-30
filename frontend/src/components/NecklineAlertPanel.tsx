@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { CURATED_QUALITY_PRESET } from '../lib/scanResults';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
@@ -678,7 +679,7 @@ export function NecklineAlertPanel({ runId }: NecklineAlertPanelProps) {
                 step="0.01"
                 min="0"
                 max="1"
-                value={draftConfig.max_touch_gap_ratio ?? 0.72}
+                value={draftConfig.max_touch_gap_ratio ?? Number(CURATED_QUALITY_PRESET.max_touch_gap_ratio ?? '0.72')}
                 onChange={(e) =>
                   setDraftConfig({ ...draftConfig, max_touch_gap_ratio: Number(e.target.value) })
                 }

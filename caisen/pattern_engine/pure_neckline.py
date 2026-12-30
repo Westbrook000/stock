@@ -37,6 +37,16 @@ from caisen.schemas import Pattern, Pivot
 from caisen.pattern_engine.structure_boundary import FrozenBoundary, first_buffered_crossing, start_confirmation_attempt, advance_confirmation_attempt
 
 SOURCE_RULE_VERSION = str(MAIN_RULES.get("source_rule_version", "unknown"))
+# ADR 0014: equal-touch ranking weights annualized downward slope relative to touch gap ratio.
+_GEOM_RANK_SLOPE_WEIGHT = 2.0
+
+
+def _max_touch_gap_ratio(touch_dates: list[str], touch_span_days: int) -> float:
+    """Return max consecutive calendar-day gap divided by first-to-last touch span."""
+    if touch_span_days <= 0 or len(touch_dates) < 2:
+        return 1.0
+    gaps = [max(0, _days_between_str(a, b)) for a, b in zip(touch_dates, touch_dates[1:])]
+    return (max(gaps) / touch_span_days) if gaps else 1.0
 
 
 def _pivot_scale_strength(pivot: Pivot) -> float:
@@ -311,7 +321,7 @@ class PureNecklineTracker:
         self.max_annual_rise = float(config.pure_neckline_max_annual_rise)
         self.max_cumulative_decline = float(config.pure_neckline_max_cumulative_decline)
         self.max_cumulative_rise = float(config.pure_neckline_max_cumulative_rise)
-        self.max_touch_gap_ratio = float(getattr(config, "pure_neckline_max_touch_gap_ratio", 1.0))
+        self.max_touch_gap_ratio = float(config.pure_neckline_max_touch_gap_ratio)
 
         # Incremental causal prefix extremes
         self.prefix_min_low = np.inf
@@ -619,8 +629,7 @@ class PureNecklineTracker:
                 return None
 
         touch_dates = [date_strings[entry[0].index] for entry in grouped]
-        touch_gaps = [max(0, _days_between_str(a, b)) for a, b in zip(touch_dates, touch_dates[1:])]
-        max_gap_ratio = (max(touch_gaps) / touch_span_days) if touch_gaps else 1.0
+        max_gap_ratio = _max_touch_gap_ratio(touch_dates, touch_span_days)
         if self.max_touch_gap_ratio < 1.0 - 1e-9 and max_gap_ratio > self.max_touch_gap_ratio + 1e-9:
             return None
 
@@ -698,7 +707,7 @@ class PureNecklineTracker:
             annualized_slope = (
                 ((end_level - start_level) / start_level) / years if start_level > 0.0 else 0.0
             )
-            geom_rank = round(2.0 * abs(min(0.0, annualized_slope)) + max_gap_ratio, 4)
+            geom_rank = round(_GEOM_RANK_SLOPE_WEIGHT * abs(min(0.0, annualized_slope)) + max_gap_ratio, 4)
             score = (
                 -len(grouped),
                 geom_rank,
@@ -1347,8 +1356,7 @@ class PureNecklineTracker:
                 continue
             if self.max_touch_gap_ratio < 1.0 - 1e-9:
                 sig_dates = [date_strings[e[0].index] for e in grouped]
-                sig_gaps = [max(0, _days_between_str(a, b)) for a, b in zip(sig_dates, sig_dates[1:])]
-                if sig_gaps and (max(sig_gaps) / touch_span_days) > self.max_touch_gap_ratio + 1e-9:
+                if _max_touch_gap_ratio(sig_dates, touch_span_days) > self.max_touch_gap_ratio + 1e-9:
                     continue
 
             frozen_index = max(e[0].confirmed_at for e in grouped)

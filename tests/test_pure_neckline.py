@@ -1003,69 +1003,75 @@ def test_production_default_slope_and_touch_gap_ratio_config():
 
 
 def test_touch_gap_ratio_cap_rejects_clustered_candidate_and_preserves_parity(monkeypatch):
-    import numpy as np
-    from caisen.pattern_engine.pure_neckline import PureNecklineTracker
+    from caisen import _accel
     from caisen.research_config import resolve_named_experiment
-    from caisen.schemas import Pivot
 
     cfg = resolve_named_experiment("pure_neckline_bottom_v6_max_touch")
     assert cfg is not None
 
-    def _run_register(dates: list[str], touch_indices: tuple[int, int, int], disable_accel: bool):
+    def _run_session(bars: pd.DataFrame, timeframe: str, disable_accel: bool):
+        monkeypatch.setattr(_accel, "_LOAD_ATTEMPTED", False)
+        monkeypatch.setattr(_accel, "_LIB", None)
         if disable_accel:
             monkeypatch.setenv("CAISEN_DISABLE_ACCEL", "1")
         else:
             monkeypatch.delenv("CAISEN_DISABLE_ACCEL", raising=False)
-        tracker = PureNecklineTracker("600123", "stock", "1d", 0.01, cfg, {})
-        n = len(dates)
-        high_arr = np.full(n, 10.0, dtype=float)
-        close_arr = np.full(n, 9.5, dtype=float)
-        atr_arr = np.full(n, 0.3, dtype=float)
-        body_top_arr = np.full(n, 9.6, dtype=float)
-        tolerances = np.full(n, 0.15, dtype=float)
-        grouped = [
-            (
-                Pivot(
-                    index=i,
-                    date=dates[i],
-                    price=10.0,
-                    kind="high",
-                    scale="neckline_test_2ATR",
-                    confirmed_at=i + 2,
-                    confirmed_date=dates[i + 2],
-                ),
-                0.15,
-                0.0,
-                "high",
-                10.0,
+        with recognition_experiment(cfg):
+            rec = recognize_daily_history(
+                bars,
+                "600123",
+                "stock",
+                timeframe=timeframe,
+                scan_pattern_types={"pure_neckline_bottom"},
             )
-            for i in touch_indices
-        ]
-        pair_min_low = {
-            (touch_indices[0], touch_indices[1]): 8.5,
-            (touch_indices[1], touch_indices[2]): 8.5,
-        }
-        cand_by_sig: dict = {}
-        res = tracker._register_candidate(
-            grouped, {"slope": 0.0, "intercept": 10.0}, "supply_corridor", "max_touch_high_tip",
-            n - 1, dates, high_arr, close_arr, atr_arr, body_top_arr, tolerances,
-            pair_min_low, {}, {}, cand_by_sig,
-        )
-        return res
+        pure_sigs = [s for s in rec["signals"] if "pure_neckline_bottom" in s["pattern_types"]]
+        return [s["primary_pattern_id"] for s in pure_sigs], len(rec["events"])
 
-    # Build 260 daily dates starting 2025-01-01
-    start = pd.Timestamp("2025-01-01")
-    dates = [str((start + pd.Timedelta(days=i)).date()) for i in range(260)]
+    # Clustered right-tail touches on daily bars (gap ratio ~ 0.90 > 0.80) -> rejected by both C99 & Python
+    clustered_daily = _build_3touch_scenario(
+        num_days=260,
+        touch_indices=(20, 175, 192),
+        breakout_index=210,
+    )
+    assert _run_session(clustered_daily, "1d", False)[0] == []
+    assert _run_session(clustered_daily, "1d", True)[0] == []
 
-    # Clustered right-tail touches: gap = 220 / 240 = 0.9167 > 0.80 -> rejected
-    for disable in (False, True):
-        assert _run_register(dates, (0, 220, 240), disable) is None
+    # Evenly spaced touches on daily bars (gap ratio ~ 0.50 <= 0.80) -> accepted with C99/Python parity
+    even_daily = _build_3touch_scenario(
+        num_days=260,
+        touch_indices=(25, 105, 185),
+        breakout_index=210,
+    )
+    c_ids, c_ev = _run_session(even_daily, "1d", False)
+    py_ids, py_ev = _run_session(even_daily, "1d", True)
+    assert len(c_ids) >= 1
+    assert c_ids == py_ids
+    assert c_ev == py_ev
 
-    # Evenly spaced touches: gap = 120 / 240 = 0.50 <= 0.80 -> accepted
-    for disable in (False, True):
-        cand = _run_register(dates, (0, 120, 240), disable)
-        assert cand is not None
-        assert len(cand["tests"]) == 3
+    # Clustered touches on weekly bars -> rejected by both C99 & Python
+    start_w = date(2020, 1, 3)
+    w_rows = []
+    for i in range(110):
+        d = (start_w + timedelta(weeks=i)).isoformat()
+        c = 11.0
+        h = 11.2
+        lo = 10.6
+        if i == 5:
+            h = 24.0
+            c = 11.0
+        elif i in (20, 82, 87):
+            c = 12.6
+            h = 13.0
+        elif i >= 95:
+            c = 14.5
+            h = 14.8
+            lo = 14.0
+        else:
+            lo = 9.8
+        w_rows.append((d, c, max(c, h), min(c, lo), c, 100000.0))
+    clustered_weekly = pd.DataFrame(w_rows, columns=pd.Index(["date", "open", "high", "low", "close", "volume"]))
+    assert _run_session(clustered_weekly, "1w", False)[0] == []
+    assert _run_session(clustered_weekly, "1w", True)[0] == []
 
 
 def test_equal_touch_geom_rank_prefers_flatter_and_more_uniform_over_residual():

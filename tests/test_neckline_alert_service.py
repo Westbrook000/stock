@@ -656,3 +656,20 @@ def test_close_pipeline_dedup_and_failure_safety() -> None:
 
 def test_default_config_includes_max_touch_gap_ratio() -> None:
     assert DEFAULT_ALERT_CONFIG["max_touch_gap_ratio"] == pytest.approx(0.72)
+
+
+def test_alert_service_filters_by_editable_max_touch_gap_ratio() -> None:
+    repo = InMemoryStorageRepository()
+    _seed_snapshots(repo)
+    svc = NecklineAlertService(repo, sync_adapter=FakeStockMonitorAdapter(), feishu_client=FakeFeishuClient())
+
+    # Default 0.72 keeps 000100 (gap_ratio=0.55)
+    assert [r["code"] for r in svc.get_recommendations("run_1")["pre_breakout_watch"]] == ["000100"]
+
+    # Tightening to 0.50 excludes 000100 (0.55 > 0.50)
+    svc.update_config({"max_touch_gap_ratio": 0.50})
+    assert svc.get_recommendations("run_1")["pre_breakout_watch"] == []
+
+    # Relaxing to 0.60 includes 000100 again
+    svc.update_config({"max_touch_gap_ratio": 0.60})
+    assert [r["code"] for r in svc.get_recommendations("run_1")["pre_breakout_watch"]] == ["000100"]

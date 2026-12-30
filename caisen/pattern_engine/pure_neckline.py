@@ -311,6 +311,7 @@ class PureNecklineTracker:
         self.max_annual_rise = float(config.pure_neckline_max_annual_rise)
         self.max_cumulative_decline = float(config.pure_neckline_max_cumulative_decline)
         self.max_cumulative_rise = float(config.pure_neckline_max_cumulative_rise)
+        self.max_touch_gap_ratio = float(getattr(config, "pure_neckline_max_touch_gap_ratio", 1.0))
 
         # Incremental causal prefix extremes
         self.prefix_min_low = np.inf
@@ -617,6 +618,12 @@ class PureNecklineTracker:
             ):
                 return None
 
+        touch_dates = [date_strings[entry[0].index] for entry in grouped]
+        touch_gaps = [max(0, _days_between_str(a, b)) for a, b in zip(touch_dates, touch_dates[1:])]
+        max_gap_ratio = (max(touch_gaps) / touch_span_days) if touch_gaps else 1.0
+        if self.max_touch_gap_ratio < 1.0 - 1e-9 and max_gap_ratio > self.max_touch_gap_ratio + 1e-9:
+            return None
+
         slope = float(line["slope"])
         intercept = float(line["intercept"])
         frozen_index = max(max(entry[0].confirmed_at for entry in grouped), int(min_frozen_index))
@@ -685,8 +692,16 @@ class PureNecklineTracker:
         if self._is_consumed_light(line, pivot_idx_tuple, light_tests, current_index):
             return None
         if self.max_touch_mode:
+            start_level = slope * first_p.index + intercept
+            end_level = slope * last_p.index + intercept
+            years = max(touch_span_days, 1) / 365.0
+            annualized_slope = (
+                ((end_level - start_level) / start_level) / years if start_level > 0.0 else 0.0
+            )
+            geom_rank = round(2.0 * abs(min(0.0, annualized_slope)) + max_gap_ratio, 4)
             score = (
                 -len(grouped),
+                geom_rank,
                 residual,
                 -touch_span_days,
                 -last_p.index,
@@ -1188,6 +1203,7 @@ class PureNecklineTracker:
                 self.max_annual_decline, self.max_annual_rise,
                 self.max_cumulative_decline, self.max_cumulative_rise,
                 self.max_decline, self.max_rise, self.tick_size,
+                max_touch_gap_ratio=self.max_touch_gap_ratio,
                 cache_ptr=self._accel_cache,
             )
             if accel_res is not None:
@@ -1329,6 +1345,11 @@ class PureNecklineTracker:
                 continue
             if touch_span_days <= 0:
                 continue
+            if self.max_touch_gap_ratio < 1.0 - 1e-9:
+                sig_dates = [date_strings[e[0].index] for e in grouped]
+                sig_gaps = [max(0, _days_between_str(a, b)) for a, b in zip(sig_dates, sig_dates[1:])]
+                if sig_gaps and (max(sig_gaps) / touch_span_days) > self.max_touch_gap_ratio + 1e-9:
+                    continue
 
             frozen_index = max(e[0].confirmed_at for e in grouped)
             solve_key = (sig, frozen_index)

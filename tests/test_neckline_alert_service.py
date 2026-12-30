@@ -210,6 +210,7 @@ def _seed_snapshots(repo: InMemoryStorageRepository, run_id: str = "run_1") -> N
                     "annualized_slope": -0.05,
                     "position_ratio": 0.20,
                     "touch_count": 4,
+                    "max_touch_gap_ratio": 0.55,
                 },
                 "geometry": {"formation_days": 400},
             },
@@ -240,6 +241,7 @@ def _seed_snapshots(repo: InMemoryStorageRepository, run_id: str = "run_1") -> N
                     "annualized_slope": -0.22,
                     "position_ratio": 0.60,
                     "touch_count": 2,
+                    "max_touch_gap_ratio": 0.90,
                 },
                 "geometry": {"formation_days": 120},
             },
@@ -650,3 +652,7 @@ def test_close_pipeline_dedup_and_failure_safety() -> None:
     svc.send_failure_warning("刷新失败率 80%", trading_date="2026-12-24")
     assert any("数据不完整" in t or "刷新失败" in t for t in feishu.sent_texts)
     assert not any("今日无精选" in t for t in feishu.sent_texts)
+
+
+def test_default_config_includes_max_touch_gap_ratio() -> None:
+    assert DEFAULT_ALERT_CONFIG["max_touch_gap_ratio"] == pytest.approx(0.72)

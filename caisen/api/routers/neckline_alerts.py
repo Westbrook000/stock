@@ -37,6 +37,7 @@ class ConfigUpdateRequest(BaseModel):
     min_annualized_slope: Optional[float] = None
     max_bottom_position_ratio: Optional[float] = None
     min_bottom_touch_count: Optional[int] = None
+    max_touch_gap_ratio: Optional[float] = None
 
 
 class MonitorEnabledRequest(BaseModel):

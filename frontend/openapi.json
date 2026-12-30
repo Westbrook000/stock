@@ -521,6 +521,22 @@
             }
           },
           {
+            "name": "max_touch_gap_ratio",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Max Touch Gap Ratio"
+            }
+          },
+          {
             "name": "max_spring_position_ratio",
             "in": "query",
             "required": false,
@@ -2266,6 +2282,17 @@
               }
             ],
             "title": "Min Bottom Touch Count"
+          },
+          "max_touch_gap_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Touch Gap Ratio"
           }
         },
         "type": "object",
@@ -4392,6 +4419,17 @@
               }
             ],
             "title": "Touch Count"
+          },
+          "max_touch_gap_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Touch Gap Ratio"
           },
           "position_ratio": {
             "anyOf": [

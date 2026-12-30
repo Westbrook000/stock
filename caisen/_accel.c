@@ -1104,6 +1104,7 @@ int discover_and_solve_cached(
     double max_decline,
     double max_rise,
     double tick_size,
+    double max_touch_gap_ratio,
     double *out_pair_min_low,
     int32_t *out_set_offsets,
     int32_t *out_set_indices,
@@ -1394,6 +1395,17 @@ int discover_and_solve_cached(
                 }
             }
             if (!interior_ok) continue;
+        }
+
+        if (max_touch_gap_ratio < 1.0 - 1e-9) {
+            int32_t max_gap_days = 0;
+            for (int32_t k = 1; k < ln; ++k) {
+                int32_t g = pool_ord[idx_to_pos[sig[k]]] - pool_ord[idx_to_pos[sig[k - 1]]];
+                if (g > max_gap_days) max_gap_days = g;
+            }
+            if ((double)max_gap_days / (double)touch_span_days > max_touch_gap_ratio + 1e-9) {
+                continue;
+            }
         }
 
         int32_t frozen_index = -1;

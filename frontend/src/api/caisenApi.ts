@@ -161,6 +161,7 @@ export interface AlertPoolConfig {
   min_annualized_slope: number;
   max_bottom_position_ratio: number;
   min_bottom_touch_count: number;
+  max_touch_gap_ratio?: number | null;
 }
 
 export interface NecklineRecommendationsResponse {

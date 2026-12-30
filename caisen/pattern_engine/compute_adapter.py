@@ -186,6 +186,7 @@ class PurePythonComputeKernel:
         max_decline: float,
         max_rise: float,
         tick_size: float,
+        max_touch_gap_ratio: float = 1.0,
         cache_ptr: Any = None,
     ) -> Optional[tuple[list[tuple[tuple[int, ...], int, float, float]], NDArray[np.float64]]]:
         return None
@@ -484,6 +485,7 @@ class ComputeKernelAdapter:
         max_decline: float,
         max_rise: float,
         tick_size: float,
+        max_touch_gap_ratio: float = 1.0,
         cache_ptr: Any = None,
     ) -> Optional[tuple[list[tuple[tuple[int, ...], int, float, float]], NDArray[np.float64]]]:
         if self.accel_available():
@@ -518,6 +520,7 @@ class ComputeKernelAdapter:
                 max_decline,
                 max_rise,
                 tick_size,
+                max_touch_gap_ratio=max_touch_gap_ratio,
                 cache_ptr=cache_ptr,
             )
         return self._python_kernel.discover_and_solve_max_touch_candidates(
@@ -551,6 +554,7 @@ class ComputeKernelAdapter:
             max_decline,
             max_rise,
             tick_size,
+            max_touch_gap_ratio=max_touch_gap_ratio,
             cache_ptr=cache_ptr,
         )
 

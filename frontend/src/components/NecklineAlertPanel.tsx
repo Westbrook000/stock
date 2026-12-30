@@ -672,6 +672,20 @@ export function NecklineAlertPanel({ runId }: NecklineAlertPanelProps) {
               />
             </label>
             <label className="space-y-0.5">
+              <span className="text-slate-600">最大触点间隔比</span>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                max="1"
+                value={draftConfig.max_touch_gap_ratio ?? 0.72}
+                onChange={(e) =>
+                  setDraftConfig({ ...draftConfig, max_touch_gap_ratio: Number(e.target.value) })
+                }
+                className="w-full rounded border border-slate-300 px-2 py-1"
+              />
+            </label>
+            <label className="space-y-0.5">
               <span className="text-slate-600">待突破最大 ATR</span>
               <input
                 type="number"

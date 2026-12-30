@@ -29,11 +29,15 @@ The per-bar upper-shadow ceiling during formation allowing unlimited upper-shado
 _Avoid_: pierce count limit, wick tolerance
 
 **Annualized Neckline Slope**:
-The relative rate of neckline price change per 365 calendar days from the first **Independent Touch**, bounded within `[-25%/year, +5%/year]` alongside a cumulative guardrail of `[-35%, +8%]`, with zero forced flattening.
+The relative rate of neckline price change per 365 calendar days from the first **Independent Touch**, bounded within `[-15%/year, +5%/year]` alongside a cumulative guardrail of `[-35%, +8%]`, with zero forced flattening.
 _Avoid_: cumulative decline, flat snap
 
+**Touch Gap Ratio**:
+The largest calendar-day gap between consecutive **Independent Touch**es divided by the first-to-last touch calendar span, capped at `0.80` for both daily and weekly `pure_neckline_bottom` necklines to reject clustered-touch lines.
+_Avoid_: gap percentage, spacing variance, right-cluster ratio
+
 **Max-Touch High-Tip Fit**:
-The global line-selection paradigm that first maximizes **Independent Touch** count across feasible stabbing lines, then uniquely positions the line inside the feasible polygon to minimize weighted distance to each touch's `high` without losing any touch or violating **Body-Strict Coverage** and **Wick Piercing Cap**.
+The global line-selection paradigm that first maximizes **Independent Touch** count across feasible stabbing lines, then uniquely positions the line inside the feasible polygon to minimize weighted distance to each touch's `high` without losing any touch or violating **Body-Strict Coverage** and **Wick Piercing Cap**; among feasible lines with equal **Independent Touch** count, flatter **Annualized Neckline Slope** and lower **Touch Gap Ratio** take precedence over raw high-tip residual.
 _Avoid_: pair refit, unconstrained WLS
 
 **Frozen Neckline**:
@@ -177,7 +181,7 @@ A post-scan filter or sort over completed scan results using per-pattern geometr
 _Avoid_: recognition gate, **Scan Shape Scope**
 
 **Curated Quality Preset**:
-A transparent, editable bundle of **Pattern Quality Filter** thresholds targeting higher-conviction structures (such as 1-year bases with flatter **Annualized Neckline Slope**, low-position **Support Spring**s, and tight shallow-retrace **Bull Flag**s) rather than an opaque composite score.
+A transparent, editable bundle of **Pattern Quality Filter** thresholds targeting higher-conviction structures (such as 1-year bases with flatter **Annualized Neckline Slope** and tighter **Touch Gap Ratio**, low-position **Support Spring**s, and tight shallow-retrace **Bull Flag**s) rather than an opaque composite score.
 _Avoid_: quality score, S/A/B grade
 
 **Small-Sample Scan Run**:

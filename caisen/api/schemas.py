@@ -114,6 +114,7 @@ class ScanPatternQuality(_ExtensibleModel):
     formation_days: Optional[int] = None
     annualized_slope: Optional[float] = None
     touch_count: Optional[int] = None
+    max_touch_gap_ratio: Optional[float] = None
     position_ratio: Optional[float] = None
     prepattern_drawdown: Optional[float] = None
     volume_ratio: Optional[float] = None

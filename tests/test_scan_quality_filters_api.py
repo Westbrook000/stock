@@ -318,3 +318,126 @@ def test_small_sample_scan_runs_hidden_by_default_and_delete_api() -> None:
         assert query_scan_results(full_id)[1] == 0
         after_ids = {item["run_id"] for item in client.get("/api/v1/scans").json()["items"]}
         assert full_id not in after_ids
+
+
+def test_max_touch_gap_ratio_filter_sort_and_projection() -> None:
+    repo = InMemoryStorageRepository()
+    with use_repository(repo):
+        run_id = "gap-ratio-run"
+        create_scan_run(run_id, {"timeframes": ["1d"], "kinds": ["stock"]}, total=30)
+        update_scan_run(run_id, status="completed", scanned=30)
+        save_scan_result(
+            run_id,
+            0,
+            {
+                "summary_version": 2,
+                "code": "000010",
+                "kind": "stock",
+                "name": "均匀颈线",
+                "category": "stock",
+                "action": "CONSIDER_BUY",
+                "patterns": [
+                    {
+                        "pattern_id": "pnb-even",
+                        "pattern_type": "pure_neckline_bottom",
+                        "direction": "bullish",
+                        "timeframe": "1d",
+                        "state": "confirmed",
+                        "formed_at": "2025-01-01",
+                        "confirmation_date": "2026-02-01",
+                        "decision_pattern": True,
+                        "quality": {
+                            "formation_days": 400,
+                            "annualized_slope": -0.05,
+                            "touch_count": 4,
+                            "max_touch_gap_ratio": 0.45,
+                            "position_ratio": 0.25,
+                        },
+                    }
+                ],
+            },
+        )
+        save_scan_result(
+            run_id,
+            1,
+            {
+                "summary_version": 2,
+                "code": "000011",
+                "kind": "stock",
+                "name": "偏扎堆颈线",
+                "category": "stock",
+                "action": "CONSIDER_BUY",
+                "patterns": [
+                    {
+                        "pattern_id": "pnb-cluster",
+                        "pattern_type": "pure_neckline_bottom",
+                        "direction": "bullish",
+                        "timeframe": "1d",
+                        "state": "confirmed",
+                        "formed_at": "2025-01-01",
+                        "confirmation_date": "2026-02-01",
+                        "decision_pattern": True,
+                        "quality": {
+                            "formation_days": 400,
+                            "annualized_slope": -0.05,
+                            "touch_count": 4,
+                            "max_touch_gap_ratio": 0.78,
+                            "position_ratio": 0.25,
+                        },
+                    }
+                ],
+            },
+        )
+        save_scan_result(
+            run_id,
+            2,
+            {
+                "summary_version": 2,
+                "code": "000012",
+                "kind": "stock",
+                "name": "收敛三角不误杀",
+                "category": "stock",
+                "action": "CONSIDER_BUY",
+                "patterns": [
+                    {
+                        "pattern_id": "tri-ok",
+                        "pattern_type": "triangle_bottom",
+                        "direction": "bullish",
+                        "timeframe": "1d",
+                        "state": "confirmed",
+                        "formed_at": "2025-01-01",
+                        "confirmation_date": "2026-02-01",
+                        "decision_pattern": True,
+                        "quality": {
+                            "formation_days": 400,
+                            "annualized_slope": -0.08,
+                            "touch_count": 3,
+                            "position_ratio": 0.25,
+                        },
+                    }
+                ],
+            },
+        )
+
+        client = _AsgiClient(api.app)
+        filt = client.get(
+            f"/api/v1/scans/{run_id}/results",
+            params={
+                "action": "CONSIDER_BUY",
+                "pattern_types": "pure_neckline_bottom,triangle_bottom",
+                "max_touch_gap_ratio": "0.72",
+            },
+        )
+        assert filt.status_code == 200
+        assert [row["code"] for row in filt.json()["items"]] == ["000010", "000012"]
+
+        sorted_resp = client.get(
+            f"/api/v1/scans/{run_id}/results",
+            params={
+                "pattern_types": "pure_neckline_bottom",
+                "sort": "max_touch_gap_ratio",
+                "order": "asc",
+            },
+        )
+        assert sorted_resp.status_code == 200
+        assert [row["code"] for row in sorted_resp.json()["items"]] == ["000010", "000011"]

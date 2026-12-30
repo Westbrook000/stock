@@ -43,6 +43,7 @@ CURATED_BOTTOM_PRESET: dict[str, Any] = {
     "min_annualized_slope": -0.10,
     "max_bottom_position_ratio": 0.35,
     "min_bottom_touch_count": 3,
+    "max_touch_gap_ratio": 0.72,
 }
 
 # Calibrated defaults from Experiments A & B (all editable via config API / CLI).
@@ -468,12 +469,20 @@ def _passes_bottom_quality(quality: Mapping[str, Any] | None, cfg: Mapping[str, 
     tc = _finite_float(quality.get("touch_count"))
     if fd is None or sl is None or pr is None or tc is None:
         return False
-    return (
+    passed = (
         fd >= float(cfg["min_bottom_formation_days"])
         and sl >= float(cfg["min_annualized_slope"])
         and pr <= float(cfg["max_bottom_position_ratio"])
         and tc >= float(cfg["min_bottom_touch_count"])
     )
+    if not passed:
+        return False
+    max_gap_cfg = cfg.get("max_touch_gap_ratio")
+    if max_gap_cfg is not None:
+        gr = _finite_float(quality.get("max_touch_gap_ratio"))
+        if gr is None or gr > float(max_gap_cfg) + 1e-12:
+            return False
+    return True
 
 
 def _extract_watch_labels(raw_watch_item: Mapping[str, Any]) -> list[str]:
@@ -723,6 +732,8 @@ def _format_quality_summary(quality: Mapping[str, Any] | None) -> str:
         parts.append(f"年化{_fmt_pct(quality['annualized_slope'])}")
     if quality.get("touch_count") is not None:
         parts.append(f"{int(float(quality['touch_count']))}触点")
+    if quality.get("max_touch_gap_ratio") is not None:
+        parts.append(f"间隔比{float(quality['max_touch_gap_ratio']):.2f}")
     pos_label = _format_position_label(quality.get("position_ratio"))
     if pos_label:
         parts.append(pos_label)

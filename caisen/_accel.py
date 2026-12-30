@@ -207,6 +207,7 @@ def _load_lib():
         ctypes.c_double,  # max_decline
         ctypes.c_double,  # max_rise
         ctypes.c_double,  # tick_size
+        ctypes.c_double,  # max_touch_gap_ratio
         c_f64_p,          # out_pair_min_low
         c_i32_p,          # out_set_offsets
         c_i32_p,          # out_set_indices
@@ -370,6 +371,7 @@ def discover_and_solve_max_touch_candidates(
     max_decline: float,
     max_rise: float,
     tick_size: float,
+    max_touch_gap_ratio: float = 1.0,
     cache_ptr=None,
 ):
     lib = _load_lib()
@@ -445,6 +447,7 @@ def discover_and_solve_max_touch_candidates(
             float(max_decline),
             float(max_rise),
             float(tick_size),
+            float(max_touch_gap_ratio),
             pair_min_mat.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
             out_offsets.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
             out_indices.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),

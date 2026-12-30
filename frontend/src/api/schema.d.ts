@@ -687,6 +687,8 @@ export interface components {
             max_bottom_position_ratio?: number | null;
             /** Min Bottom Touch Count */
             min_bottom_touch_count?: number | null;
+            /** Max Touch Gap Ratio */
+            max_touch_gap_ratio?: number | null;
         };
         /** DailyBacktestCreateRequest */
         DailyBacktestCreateRequest: {
@@ -1351,6 +1353,8 @@ export interface components {
             annualized_slope?: number | null;
             /** Touch Count */
             touch_count?: number | null;
+            /** Max Touch Gap Ratio */
+            max_touch_gap_ratio?: number | null;
             /** Position Ratio */
             position_ratio?: number | null;
             /** Prepattern Drawdown */
@@ -1909,6 +1913,7 @@ export interface operations {
                 max_bottom_position_ratio?: number | null;
                 min_prepattern_drawdown?: number | null;
                 min_bottom_touch_count?: number | null;
+                max_touch_gap_ratio?: number | null;
                 max_spring_position_ratio?: number | null;
                 min_spring_touch_count?: number | null;
                 min_spring_formation_days?: number | null;

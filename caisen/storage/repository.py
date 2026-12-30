@@ -342,6 +342,7 @@ QUALITY_SORT_KEYS = frozenset(
     {
         "formation_days",
         "annualized_slope",
+        "max_touch_gap_ratio",
         "position_ratio",
         "touch_count",
         "volume_ratio",
@@ -424,6 +425,9 @@ def pattern_matches_quality(
                 return False
         if quality_filters.get("min_bottom_touch_count") is not None:
             if not _gte("touch_count", quality_filters["min_bottom_touch_count"]):
+                return False
+        if ptype == "pure_neckline_bottom" and quality_filters.get("max_touch_gap_ratio") is not None:
+            if not _lte("max_touch_gap_ratio", quality_filters["max_touch_gap_ratio"]):
                 return False
 
     elif ptype == "support_spring":

@@ -976,4 +976,214 @@ def test_pure_neckline_and_bull_flag_invalidation_use_atr_2_5_and_half_atr_buffe
     assert pure_invalidation["threshold_basis"] == "dynamic"
 
 
+def test_production_default_slope_and_touch_gap_ratio_config():
+    from caisen.research_config import (
+        MARKET_RECOGNITION_EXPERIMENT,
+        recognition_context_snapshot,
+        recognition_experiment,
+        resolve_named_experiment,
+    )
+
+    cfg = resolve_named_experiment(MARKET_RECOGNITION_EXPERIMENT)
+    assert cfg is not None
+    assert cfg.pure_neckline_max_annual_decline == pytest.approx(0.15)
+    assert cfg.pure_neckline_max_cumulative_decline == pytest.approx(0.35)
+    assert cfg.pure_neckline_max_touch_gap_ratio == pytest.approx(0.80)
+    assert "pure_neckline_max_touch_gap_ratio" in cfg.cache_key()
+    with recognition_experiment(cfg):
+        snap = recognition_context_snapshot()
+    exp_snap = snap["recognition_experiment"]
+    assert isinstance(exp_snap, dict)
+    assert exp_snap["experiment_id"] == cfg.experiment_id
+    assert exp_snap["pure_neckline_params"]["max_touch_gap_ratio"] == pytest.approx(0.80)
+
+    with pytest.raises(ValueError, match="pure_neckline_max_touch_gap_ratio"):
+        from dataclasses import replace
+        replace(cfg, pure_neckline_max_touch_gap_ratio=0.0)
+
+
+def test_touch_gap_ratio_cap_rejects_clustered_candidate_and_preserves_parity(monkeypatch):
+    import numpy as np
+    from caisen.pattern_engine.pure_neckline import PureNecklineTracker
+    from caisen.research_config import resolve_named_experiment
+    from caisen.schemas import Pivot
+
+    cfg = resolve_named_experiment("pure_neckline_bottom_v6_max_touch")
+    assert cfg is not None
+
+    def _run_register(dates: list[str], touch_indices: tuple[int, int, int], disable_accel: bool):
+        if disable_accel:
+            monkeypatch.setenv("CAISEN_DISABLE_ACCEL", "1")
+        else:
+            monkeypatch.delenv("CAISEN_DISABLE_ACCEL", raising=False)
+        tracker = PureNecklineTracker("600123", "stock", "1d", 0.01, cfg, {})
+        n = len(dates)
+        high_arr = np.full(n, 10.0, dtype=float)
+        close_arr = np.full(n, 9.5, dtype=float)
+        atr_arr = np.full(n, 0.3, dtype=float)
+        body_top_arr = np.full(n, 9.6, dtype=float)
+        tolerances = np.full(n, 0.15, dtype=float)
+        grouped = [
+            (
+                Pivot(
+                    index=i,
+                    date=dates[i],
+                    price=10.0,
+                    kind="high",
+                    scale="neckline_test_2ATR",
+                    confirmed_at=i + 2,
+                    confirmed_date=dates[i + 2],
+                ),
+                0.15,
+                0.0,
+                "high",
+                10.0,
+            )
+            for i in touch_indices
+        ]
+        pair_min_low = {
+            (touch_indices[0], touch_indices[1]): 8.5,
+            (touch_indices[1], touch_indices[2]): 8.5,
+        }
+        cand_by_sig: dict = {}
+        res = tracker._register_candidate(
+            grouped, {"slope": 0.0, "intercept": 10.0}, "supply_corridor", "max_touch_high_tip",
+            n - 1, dates, high_arr, close_arr, atr_arr, body_top_arr, tolerances,
+            pair_min_low, {}, {}, cand_by_sig,
+        )
+        return res
+
+    # Build 260 daily dates starting 2025-01-01
+    start = pd.Timestamp("2025-01-01")
+    dates = [str((start + pd.Timedelta(days=i)).date()) for i in range(260)]
+
+    # Clustered right-tail touches: gap = 220 / 240 = 0.9167 > 0.80 -> rejected
+    for disable in (False, True):
+        assert _run_register(dates, (0, 220, 240), disable) is None
+
+    # Evenly spaced touches: gap = 120 / 240 = 0.50 <= 0.80 -> accepted
+    for disable in (False, True):
+        cand = _run_register(dates, (0, 120, 240), disable)
+        assert cand is not None
+        assert len(cand["tests"]) == 3
+
+
+def test_equal_touch_geom_rank_prefers_flatter_and_more_uniform_over_residual():
+    import numpy as np
+    from caisen.pattern_engine.pure_neckline import PureNecklineTracker
+    from caisen.research_config import resolve_named_experiment
+    from caisen.schemas import Pivot
+
+    cfg = resolve_named_experiment("pure_neckline_bottom_v6_max_touch")
+    assert cfg is not None
+    tracker = PureNecklineTracker("600124", "stock", "1d", 0.01, cfg, {})
+
+    start = pd.Timestamp("2025-01-01")
+    dates = [str((start + pd.Timedelta(days=i)).date()) for i in range(380)]
+    n = len(dates)
+    atr_arr = np.full(n, 0.3, dtype=float)
+    tolerances = np.full(n, 0.15, dtype=float)
+    close_arr = np.full(n, 8.0, dtype=float)
+
+    # Candidate A: flat (0%/yr), uniform (gap=0.50), slightly higher residual (0.10)
+    flat_line = {"slope": 0.0, "intercept": 10.0}
+    flat_indices = (0, 180, 360)
+    flat_grouped = [
+        (
+            Pivot(
+                index=i,
+                date=dates[i],
+                price=10.1,
+                kind="high",
+                scale="neckline_test_2ATR",
+                confirmed_at=i + 2,
+                confirmed_date=dates[i + 2],
+            ),
+            0.15,
+            0.10,
+            "high",
+            10.1,
+        )
+        for i in flat_indices
+    ]
+    high_flat = np.full(n, 8.5, dtype=float)
+    body_flat = np.full(n, 8.4, dtype=float)
+    cand_flat = tracker._register_candidate(
+        flat_grouped, flat_line, "supply_corridor", "max_touch_high_tip",
+        n - 1, dates, high_flat, close_arr, atr_arr, body_flat, tolerances,
+        {(0, 180): 8.0, (180, 360): 8.0}, {}, {}, {},
+    )
+    assert cand_flat is not None
+
+    # Candidate B: steeper (-12%/yr), less uniform (gap=0.75), zero residual
+    slope_b = -0.12 / 360.0 * 10.0
+    steep_line = {"slope": slope_b, "intercept": 10.0}
+    steep_indices = (0, 270, 360)
+    steep_grouped = [
+        (
+            Pivot(
+                index=i,
+                date=dates[i],
+                price=slope_b * i + 10.0,
+                kind="high",
+                scale="neckline_test_2ATR",
+                confirmed_at=i + 2,
+                confirmed_date=dates[i + 2],
+            ),
+            0.15,
+            0.0,
+            "high",
+            slope_b * i + 10.0,
+        )
+        for i in steep_indices
+    ]
+    cand_steep = tracker._register_candidate(
+        steep_grouped, steep_line, "supply_corridor", "max_touch_high_tip",
+        n - 1, dates, high_flat, close_arr, atr_arr, body_flat, tolerances,
+        {(0, 270): 7.0, (270, 360): 7.0}, {}, {}, {},
+    )
+    assert cand_steep is not None
+    assert cand_flat["score"] < cand_steep["score"]
+
+
+def test_scan_summary_projects_max_touch_gap_ratio_for_pure_neckline_only():
+    from caisen.scan_summary import extract_pattern_quality
+
+    pure = {
+        "pattern_id": "p1",
+        "pattern_type": "pure_neckline_bottom",
+        "direction": "bullish",
+        "timeframe": "1d",
+        "state": "confirmed",
+        "formed_at": "2025-01-01",
+        "confirmation_date": "2026-02-01",
+        "neckline": {"slope": 0.0, "intercept": 10.0},
+        "key_points": {"pivot_1_index": 0, "latest_anchor_index": 200},
+        "evidence": [
+            {"code": "touch_distribution", "value": {"independent_test_count": 4, "max_touch_gap_ratio": 0.54321}},
+        ],
+    }
+    tri = {
+        "pattern_id": "t1",
+        "pattern_type": "triangle_bottom",
+        "direction": "bullish",
+        "timeframe": "1d",
+        "state": "confirmed",
+        "formed_at": "2025-01-01",
+        "confirmation_date": "2026-02-01",
+        "neckline": {"slope": 0.0, "intercept": 10.0},
+        "key_points": {"pivot_1_index": 0, "latest_anchor_index": 200},
+        "evidence": [
+            {"code": "touch_distribution", "value": {"independent_test_count": 4, "max_touch_gap_ratio": 0.54321}},
+        ],
+    }
+    pure_q = extract_pattern_quality(pure)
+    tri_q = extract_pattern_quality(tri)
+    assert pure_q is not None
+    assert tri_q is not None
+    assert pure_q["max_touch_gap_ratio"] == pytest.approx(0.54321)
+    assert "max_touch_gap_ratio" not in tri_q
+
+
+
 

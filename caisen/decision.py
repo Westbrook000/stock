@@ -448,6 +448,7 @@ def _watch_candidates(patterns_by_timeframe, prices, qualities, bars, contexts, 
                 "labels": labels,
             })
     return sorted(matches, key=lambda match: (
+        0 if match["labels"][0]["label_kind"] == "pending_breakout_confirmation" else 1,
         match["distance_atr"], match["timeframe"], match["pattern_id"] or "",
         match["labels"][0]["label_kind"]))
 

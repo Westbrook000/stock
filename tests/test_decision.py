@@ -701,7 +701,7 @@ def test_support_spring_confirmed_pullback_has_no_target_invalidation():
     assert "pullback_to_breakout_bar_low" in kinds
 
 
-def test_watch_labels_have_no_tier_priority_and_sort_by_distance():
+def test_watch_labels_prioritize_pending_breakout_over_proximity_per_adr0015():
     pending = forming_main("pending", neckline=10.0, attempt={
         "state": "waiting", "boundary_at_start": 10.0, "required_close": 10.8})
     below = forming_main("below", neckline=10.4)
@@ -716,14 +716,14 @@ def test_watch_labels_have_no_tier_priority_and_sort_by_distance():
     )
 
     assert result["action"] == "WATCH"
-    assert [item["pattern_id"] for item in result["watch"]] == ["below", "pending"]
+    assert [item["pattern_id"] for item in result["watch"]] == ["pending", "below"]
     assert [item["distance_atr"] for item in result["watch"]] == [
-        pytest.approx(0.1), pytest.approx(0.3)]
+        pytest.approx(0.3), pytest.approx(0.1)]
     assert result["reason_codes"] == [
-        "forming_near_frozen_boundary", "pending_breakout_confirmation"]
+        "pending_breakout_confirmation", "forming_near_frozen_boundary"]
     assert result["explanation"] == (
-        "形态已成型，收盘在冻结边界下方 2 ATR 内，尚未确认突破；"
-        "收盘已站上冻结边界，等待达到冻结确认价。"
+        "收盘已站上冻结边界，等待达到冻结确认价；"
+        "形态已成型，收盘在冻结边界下方 2 ATR 内，尚未确认突破。"
     )
 
 

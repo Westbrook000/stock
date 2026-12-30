@@ -37,8 +37,12 @@ from caisen.schemas import Pattern, Pivot
 from caisen.pattern_engine.structure_boundary import FrozenBoundary, first_buffered_crossing, start_confirmation_attempt, advance_confirmation_attempt
 
 SOURCE_RULE_VERSION = str(MAIN_RULES.get("source_rule_version", "unknown"))
-# ADR 0014: equal-touch ranking weights annualized downward slope relative to touch gap ratio.
-_GEOM_RANK_SLOPE_WEIGHT = 2.0
+# ADR 0015: F5 ranking orders by yearly span tier, touch count, then slope + 0.5 * touch gap ratio.
+_GEOM_RANK_GAP_WEIGHT = 0.5
+_MAX_FORMING_EXPORT = 5
+_FORMING_DEDUP_PRICE_ATR = 0.5
+_FORMING_DEDUP_TOUCH_OVERLAP = 0.5
+_FORMING_WATCH_ATR = 2.0
 
 
 def _max_touch_gap_ratio(touch_dates: list[str], touch_span_days: int) -> float:
@@ -707,10 +711,12 @@ class PureNecklineTracker:
             annualized_slope = (
                 ((end_level - start_level) / start_level) / years if start_level > 0.0 else 0.0
             )
-            geom_rank = round(_GEOM_RANK_SLOPE_WEIGHT * abs(min(0.0, annualized_slope)) + max_gap_ratio, 4)
+            span_years = touch_span_days // 365
+            geom_pen = round(abs(min(0.0, annualized_slope)) + _GEOM_RANK_GAP_WEIGHT * max_gap_ratio, 4)
             score = (
+                -span_years,
                 -len(grouped),
-                geom_rank,
+                geom_pen,
                 residual,
                 -touch_span_days,
                 -last_p.index,
@@ -1538,10 +1544,6 @@ class PureNecklineTracker:
             if start_level <= 0 or level <= 0:
                 continue
             decline = (start_level - level) / start_level
-            rel_chg = (level - start_level) / start_level
-            r_min, r_max = self._slope_bounds_for_dates(candidate["first_date"], current_date)
-            if rel_chg < r_min - 1e-12 or rel_chg > r_max + 1e-12:
-                continue
 
             prev_level = float(_at(line, current_index - 1))
             attempt = candidate.get("_confirmation_attempt")
@@ -1866,7 +1868,7 @@ class PureNecklineTracker:
         )
 
     def export_forming_patterns(self, session) -> list[Pattern]:
-        """Export the highest-ranked active forming pure-neckline candidate at scan end for WATCH."""
+        """Export deduplicated active forming pure-neckline candidates at scan end for WATCH."""
         last_idx = len(session.bars) - 1
         if last_idx < 2 or not self.active_candidates:
             return []
@@ -1876,11 +1878,15 @@ class PureNecklineTracker:
         close_arr = session.close_values
         high_arr = session.high_values
         low_arr = session.low_values
+        atr_arr = session.atr_values
         close_last = float(close_arr[last_idx])
         if not np.isfinite(close_last):
             return []
+        prev_atr = float(atr_arr[last_idx - 1]) if last_idx >= 1 and len(atr_arr) >= last_idx else math.nan
+        atr_ref = prev_atr if (math.isfinite(prev_atr) and prev_atr > 0) else 0.0
 
-        for candidate in self.active_candidates:
+        kept_meta: list[tuple[float, frozenset[int], bool, bool, int, Pattern]] = []
+        for f5_rank, candidate in enumerate(self.active_candidates):
             last_touch_age = _days_between_str(candidate["last_date"], current_date)
             if last_touch_age > self.max_last_touch_age_days:
                 continue
@@ -1897,12 +1903,10 @@ class PureNecklineTracker:
             level = float(_at(line, last_idx))
             if start_level <= 0 or level <= 0:
                 continue
+            attempt = candidate.get("_confirmation_attempt")
+            is_waiting = bool(attempt is not None and attempt.state == "waiting")
             decline = (start_level - level) / start_level
-            rel_chg = (level - start_level) / start_level
-            r_min, r_max = self._slope_bounds_for_dates(candidate["first_date"], current_date)
-            if rel_chg < r_min - 1e-12 or rel_chg > r_max + 1e-12:
-                continue
-            if close_last >= level:
+            if close_last >= level and not is_waiting:
                 continue
 
             range_low = min(self.prefix_min_low, float(self.prior_price_context.get("low", np.inf)))
@@ -2091,7 +2095,18 @@ class PureNecklineTracker:
                 {"code": "targets", "value": {"prices": targets, "available": bool(targets)}},
                 {"code": "recognition_context", "value": deepcopy(self.recognition_context)},
             ]
-            attempt = candidate.get("_confirmation_attempt")
+            touch_indices = frozenset(int(t["pivot_index"]) for t in tests)
+            is_dup = False
+            for prev_lvl, prev_touches, _, _, _, _ in kept_meta:
+                price_close = atr_ref > 0 and abs(level - prev_lvl) <= _FORMING_DEDUP_PRICE_ATR * atr_ref + 1e-12
+                denom = min(len(touch_indices), len(prev_touches))
+                overlap = (len(touch_indices & prev_touches) / denom) if denom > 0 else 0.0
+                if price_close and overlap >= _FORMING_DEDUP_TOUCH_OVERLAP - 1e-12:
+                    is_dup = True
+                    break
+            if is_dup:
+                continue
+
             if attempt is not None and attempt.state == "waiting":
                 evidence.append({"code": "neckline_breakout_attempt", "value": {
                     "candidate_id": attempt.candidate_id,
@@ -2102,7 +2117,12 @@ class PureNecklineTracker:
                     "required_close": attempt.required_close, "state": attempt.state,
                     "events": deepcopy(attempt.events),
                 }})
-            return [Pattern(
+            is_watch_near = bool(
+                not is_waiting
+                and atr_ref > 0
+                and 1e-12 < (level - close_last) <= _FORMING_WATCH_ATR * atr_ref + 1e-12
+            )
+            pat = Pattern(
                 pattern_id=pattern_id,
                 code=self.code,
                 kind=self.kind,
@@ -2124,5 +2144,17 @@ class PureNecklineTracker:
                 last_observed_date=current_date,
                 confirmation_date=None,
                 source_rule_version=SOURCE_RULE_VERSION,
-            )]
-        return []
+            )
+            kept_meta.append((level, touch_indices, is_waiting, is_watch_near, f5_rank, pat))
+
+        if not kept_meta:
+            return []
+        ordered = sorted(
+            kept_meta,
+            key=lambda item: (0 if item[2] else (1 if item[3] else 2), item[4]),
+        )
+        watch_items = [item for item in ordered if item[2] or item[3]]
+        non_watch_items = [item for item in ordered if not (item[2] or item[3])]
+        if len(watch_items) >= _MAX_FORMING_EXPORT:
+            return [item[5] for item in watch_items]
+        return [item[5] for item in (watch_items + non_watch_items[: _MAX_FORMING_EXPORT - len(watch_items)])]

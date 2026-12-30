@@ -387,6 +387,30 @@ export function DetailPage() {
     );
   }, [clearedSelection, data, urlPatternId, patterns, activePatterns]);
 
+  const { primaryActivePatterns, secondaryFormingNecklines } = useMemo(() => {
+    const formingPure = activePatterns.filter(
+      (p) => p.pattern_type === 'pure_neckline_bottom' && p.state === 'forming',
+    );
+    if (formingPure.length <= 1) {
+      return { primaryActivePatterns: activePatterns, secondaryFormingNecklines: [] as typeof activePatterns };
+    }
+    const watchIds = new Set(
+      (data?.decision?.watch ?? []).map((w) => (w as { pattern_id?: string }).pattern_id),
+    );
+    const primary =
+      formingPure.find((p) => watchIds.has(p.pattern_id)) ||
+      formingPure[0];
+    const secondary = formingPure.filter((p) => p.pattern_id !== primary.pattern_id);
+    const secondaryIds = new Set(secondary.map((p) => p.pattern_id));
+    return {
+      primaryActivePatterns: activePatterns.filter((p) => !secondaryIds.has(p.pattern_id)),
+      secondaryFormingNecklines: secondary,
+    };
+  }, [activePatterns, data]);
+  const secondarySelected = secondaryFormingNecklines.some(
+    (p) => p.pattern_id === selectedPattern?.pattern_id,
+  );
+
   // Auto-zoom to selected pattern when data or selectedPattern changes
   useEffect(() => {
     if (!data || !selectedPattern) {
@@ -1249,7 +1273,7 @@ export function DetailPage() {
       {/* Pattern Cards */}
       {data && (
         <div className="space-y-3">
-          {activePatterns.map((p) => (
+          {primaryActivePatterns.map((p) => (
             <PatternCard
               key={p.pattern_id || `${p.pattern_type}-${p.formed_at}`}
               pattern={p}
@@ -1258,6 +1282,28 @@ export function DetailPage() {
               onSelect={() => handleShowPattern(p)}
             />
           ))}
+
+          {secondaryFormingNecklines.length > 0 && (
+            <details
+              className="rounded-xl border border-slate-200 bg-white p-4"
+              open={secondarySelected}
+            >
+              <summary className="cursor-pointer text-sm font-semibold text-slate-800">
+                其他候选颈线（{secondaryFormingNecklines.length}）
+              </summary>
+              <div className="mt-3 space-y-3">
+                {secondaryFormingNecklines.map((p) => (
+                  <PatternCard
+                    key={p.pattern_id || `${p.pattern_type}-${p.formed_at}`}
+                    pattern={p}
+                    watch={watchForPattern(p)}
+                    selected={p.pattern_id === selectedPattern?.pattern_id}
+                    onSelect={() => handleShowPattern(p)}
+                  />
+                ))}
+              </div>
+            </details>
+          )}
 
           {activePatterns.length === 0 && (
             <p className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">

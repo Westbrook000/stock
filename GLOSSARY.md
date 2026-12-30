@@ -37,11 +37,11 @@ The largest calendar-day gap between consecutive **Independent Touch**es divided
 _Avoid_: gap percentage, spacing variance, right-cluster ratio
 
 **Max-Touch High-Tip Fit**:
-The global line-selection paradigm that first maximizes **Independent Touch** count across feasible stabbing lines, then uniquely positions the line inside the feasible polygon to minimize weighted distance to each touch's `high` without losing any touch or violating **Body-Strict Coverage** and **Wick Piercing Cap**; among feasible lines with equal **Independent Touch** count, flatter **Annualized Neckline Slope** and lower **Touch Gap Ratio** take precedence over raw high-tip residual.
+The global line-selection paradigm that first maximizes **Independent Touch** count across feasible stabbing lines, then uniquely positions the line inside the feasible polygon to minimize weighted distance to each touch's `high` without losing any touch or violating **Body-Strict Coverage** and **Wick Piercing Cap**; feasible candidates are ranked by yearly **Formation Span** tier (`touch_span_days // 365`), then **Independent Touch** count, then combined downward **Annualized Neckline Slope** and `0.5 ×` **Touch Gap Ratio**, ahead of raw high-tip residual.
 _Avoid_: pair refit, unconstrained WLS
 
 **Frozen Neckline**:
-A candidate neckline locked on the confirmation bar of its latest supporting **Independent Touch**, after which its slope and intercept never change and only future bars may trigger a **Buffered Breakout**.
+A candidate neckline locked on the confirmation bar of its latest supporting **Independent Touch**, after which its slope and intercept never change and only future bars may trigger a **Buffered Breakout**. While extending forward after freeze, slope and cumulative change are not re-checked and dipping below the formation-period low does not invalidate the candidate; extension validity is governed by the 180-day last-touch age cap and `[0.15, 0.60]` relative height guardrail.
 _Avoid_: dynamic neckline, projected trendline
 
 **Buffered Breakout**:

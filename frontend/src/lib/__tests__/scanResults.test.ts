@@ -243,7 +243,7 @@ describe('scanResults helpers', () => {
         page: 1,
         sort: 'max_touch_gap_ratio',
         order: 'asc',
-        qualityFilters: { max_touch_gap_ratio: '0.72' },
+        max_touch_gap_ratio: '0.72',
       }),
     );
     expect(query.get('max_touch_gap_ratio')).toBe('0.72');

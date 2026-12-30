@@ -1025,7 +1025,7 @@ def test_touch_gap_ratio_cap_rejects_clustered_candidate_and_preserves_parity(mo
                 scan_pattern_types={"pure_neckline_bottom"},
             )
         pure_sigs = [s for s in rec["signals"] if "pure_neckline_bottom" in s["pattern_types"]]
-        return [s["primary_pattern_id"] for s in pure_sigs], len(rec["events"])
+        return [s["primary_pattern_id"] for s in pure_sigs], len(rec.get("signals", []))
 
     # Clustered right-tail touches on daily bars (gap ratio ~ 0.90 > 0.80) -> rejected by both C99 & Python
     clustered_daily = _build_3touch_scenario(

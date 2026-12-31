@@ -52,6 +52,7 @@ class ComputeKernel(Protocol):
         max_cumulative_rise: float,
         max_decline: float,
         max_rise: float,
+        min_gap_span_ratio: float = 0.0,
     ) -> Optional[tuple[list[tuple[int, ...]], NDArray[np.float64]]]: ...
 
     def discover_and_solve_max_touch_candidates(
@@ -87,6 +88,7 @@ class ComputeKernel(Protocol):
         max_rise: float,
         tick_size: float,
         cache_ptr: Any = None,
+        min_gap_span_ratio: float = 0.0,
     ) -> Optional[tuple[list[tuple[tuple[int, ...], int, float, float]], NDArray[np.float64]]]: ...
 
     def solve_high_tip_cutting_plane(
@@ -151,6 +153,7 @@ class PurePythonComputeKernel:
         max_cumulative_rise: float,
         max_decline: float,
         max_rise: float,
+        min_gap_span_ratio: float = 0.0,
     ) -> Optional[tuple[list[tuple[int, ...]], NDArray[np.float64]]]:
         return None
 
@@ -188,6 +191,7 @@ class PurePythonComputeKernel:
         tick_size: float,
         max_touch_gap_ratio: float = 1.0,
         cache_ptr: Any = None,
+        min_gap_span_ratio: float = 0.0,
     ) -> Optional[tuple[list[tuple[tuple[int, ...], int, float, float]], NDArray[np.float64]]]:
         return None
 
@@ -400,6 +404,7 @@ class ComputeKernelAdapter:
         max_cumulative_rise: float,
         max_decline: float,
         max_rise: float,
+        min_gap_span_ratio: float = 0.0,
     ) -> Optional[tuple[list[tuple[int, ...]], NDArray[np.float64]]]:
         if self.accel_available():
             return _accel.discover_max_touch_sets(
@@ -426,6 +431,7 @@ class ComputeKernelAdapter:
                 max_cumulative_rise,
                 max_decline,
                 max_rise,
+                min_gap_span_ratio=min_gap_span_ratio,
             )
         return self._python_kernel.discover_max_touch_sets(
             pool_indices,
@@ -451,6 +457,7 @@ class ComputeKernelAdapter:
             max_cumulative_rise,
             max_decline,
             max_rise,
+            min_gap_span_ratio=min_gap_span_ratio,
         )
 
     def discover_and_solve_max_touch_candidates(
@@ -487,6 +494,7 @@ class ComputeKernelAdapter:
         tick_size: float,
         max_touch_gap_ratio: float = 1.0,
         cache_ptr: Any = None,
+        min_gap_span_ratio: float = 0.0,
     ) -> Optional[tuple[list[tuple[tuple[int, ...], int, float, float]], NDArray[np.float64]]]:
         if self.accel_available():
             return _accel.discover_and_solve_max_touch_candidates(
@@ -522,6 +530,7 @@ class ComputeKernelAdapter:
                 tick_size,
                 max_touch_gap_ratio=max_touch_gap_ratio,
                 cache_ptr=cache_ptr,
+                min_gap_span_ratio=min_gap_span_ratio,
             )
         return self._python_kernel.discover_and_solve_max_touch_candidates(
             pool_indices,
@@ -556,6 +565,7 @@ class ComputeKernelAdapter:
             tick_size,
             max_touch_gap_ratio=max_touch_gap_ratio,
             cache_ptr=cache_ptr,
+            min_gap_span_ratio=min_gap_span_ratio,
         )
 
     def solve_high_tip_cutting_plane(

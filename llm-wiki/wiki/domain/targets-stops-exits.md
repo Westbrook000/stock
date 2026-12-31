@@ -1,7 +1,7 @@
 ---
 title: 目标、止损与退出规则
 type: domain
-updated: 2026-12-24
+updated: 2026-12-31
 sources:
   - caisen/plans.py
   - caisen/backtest/adapter.py
@@ -62,12 +62,6 @@ sources:
 - 策略版本：`daily_four_patterns_measured_target_v2`（`fixed_runner.py`），只支持 1d；日线信号在下一交易日开盘成交。
 - `bull_flag` 同旗杆再入：最多 3 次实际成交，上次退出必须为止损或结构退出，且新轨道在退出后形成（`adapter.check_flag_reentry_eligibility`）。
 - 账本校验：`cash + position == equity`、实现盈亏与期末权益一致（发布闸门强制）。
-
-## 现状与差异
-
-- `backtest/adapter.py` 的 `PATTERN_TYPES` 仅列四个（main bottoms + bull_flag + triangle_top），不含 `support_spring`，但实际执行支持 `support_spring`（见 [support_spring](rules/support_spring.md)）。
-- ADR 0012 标题含“main-bottom-one-atr”，正文明确已取代旧 `1 ATR + floor` 统一实验；以正文为准。
-- 旧规则卡中的 7% 风险上限/2R 规则已退役，当前固定 8% 止损（`tests/test_plans.py`）。
 
 ## 测试与出处
 

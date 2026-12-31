@@ -1,7 +1,7 @@
 ---
 title: 固定样本日线研究与回测流程
 type: flow
-updated: 2026-12-24
+updated: 2026-12-31
 sources:
   - caisen/api/routers/backtest.py
   - caisen/api/services/backtest.py
@@ -46,14 +46,6 @@ sources:
 - 账本检查：`cash_plus_position_equals_equity`、`realized_pnl_matches_ending_equity`；
 - 因果识别：5 年扫描窗口与全历史回测信号一致（`tests/critical/test_scan_backtest_strategy_parity.py`，含 slow 本地多标的测试）；
 - 发布闸门要求 1000 账户全部完成、0 失败、账本为真、`wall_seconds ≤ 900` 且干净来源（`verify_manifest`）。
-
-## 现状与差异
-
-- `adapter.py:PATTERN_TYPES` 与 `research_runner` assumptions 列表只写 4 个形态（main bottoms + bull_flag + triangle_top），未列 `support_spring`，但执行路径与测试支持 `support_spring`。
-- `load_research_bars` 直接读 CSV，而外层 `run_daily_research(snapshot_root=...)` 先校验整个快照目录；只传 `date_to` 而不传 `snapshot_root` 的探索路径依赖实时数据。
-- 旧 `--benchmark` 流程需要 v8/2ATR 历史账本时可用 `--archive-reference` 指向归档目录（README）。
-- **`--live-data` 路径根目录可能不匹配**：`scripts/run_daily_research.py` 用 `root=REPO.parent` 调用；README 的行情目录是仓库内 `data/`，`--live-data` 时若仓库父目录没有 `data/`，会找不到标的。默认快照模式因 `snapshot_root` 覆盖根目录不受影响。
-- **前端字段名差异**：`frontend/src/pages/DailyBacktestPage.tsx` 读取 `summary.by_shape`，而 `research_report.summarize_research` 返回的是顶层 `groups.shape`；前端测试 fixture 自带 `summary.by_shape`，与实际 runner payload 未对齐。
 
 ## 测试与出处
 

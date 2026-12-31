@@ -1,7 +1,7 @@
 ---
 title: 生产形态 support_spring（水平破底翻）
 type: rule
-updated: 2026-12-24
+updated: 2026-12-31
 sources:
   - caisen/pattern_engine/support_spring.py
   - caisen/pattern_engine/primitives.py
@@ -20,8 +20,8 @@ sources:
 
 ## 定义与定位
 
-- 引擎形态标签 `support_spring`（`EXPERIMENTAL_PATTERN_LABELS` 中的“水平破底翻”），**不属于**书本 10 条规则目录；它是 ADR 0001 引入的独立、单尺度（2 ATR）水平 **Support Floor** 破底翻结构，不等于目录里的 4 触点整理箱 `spring`。
-- 书本依据：原书“破底翻”缺少统一测幅公式；该系统不发明测幅，改用固定 +20% 目标。
+- 引擎形态标签 `support_spring`（`EXPERIMENTAL_PATTERN_LABELS` 中的“水平破底翻”），在规则目录中未列为独立 `rule_id`；由 ADR 0001 引入，是单尺度（2 ATR）水平 **Support Floor** 破底翻结构。
+- 目标实现：固定 +20% 入场价目标（非等幅测幅公式）。
 
 ## 当前系统实现（生产默认启用）
 
@@ -43,12 +43,6 @@ sources:
 - **确认后失效**：收盘 < `breakdown_min_low − 0.5×前 ATR` 时 `invalidated`（reason `close_below_spring_low`，无 floor）；**固定回测没有结构退出订单**（ADR 0012），只依赖 8% 止损与 +20% 目标。
 - **WATCH（观察信号）**：破底后尚未站回支撑底（close ≤ floor）不生成 WATCH；已站回但未达回收确认价（`floor < close ≤ floor + 0.75×前 ATR`）时为 `pending_breakout_confirmation`（“站上颈线待确认”）。
 - 独立 sleeve：`support_spring` 与 main 形态可并发回测，互不挤占（`adapter._run_isolated_pattern_trade`）。
-
-## 现状与差异
-
-- `docs/rule-cards.md` 和目录 `spring` 描述的是书内 4 触点箱体；生产使用的是本页的 2 触点水平支撑形态，两者不要混淆。
-- `caisen/backtest/adapter.py:PATTERN_TYPES` 与 `research_runner` assumptions 元数据未包含 `support_spring`，但执行与目标/止损逻辑完整支持它。
-- 目标固定 +20%、止损 −8% 是产品规则，不是原书公式；文档明确其非盈利保证。
 
 ## 测试与出处
 

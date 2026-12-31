@@ -24,7 +24,7 @@ sources:
 
 ## 定义与定位
 
-- 引擎形态标签，**不属于**书本 10 条规则目录；生产 **Main Structure** 之一（ADR 0011）。
+- 引擎形态标签，规则目录中未列为独立 `rule_id`；生产 **Main Structure** 之一（ADR 0011）。
 - 核心思想：在 5 年日线 / 10 年周线窗口内寻找被至少 3 个独立压力触点验证的颈线；压力触点来自 **Pressure Pivot**（2 ATR 反转确认）与其 **Supply Corridor**（实体顶到最高价区间）；颈线采用 **Max-Touch High-Tip Fit** 全局拟合（ADR 0001）。
 
 ## 当前系统实现（生产默认启用）
@@ -50,12 +50,6 @@ sources:
   - 动态退出 = 冻结颈线投影 − `2.5×前 ATR14`；有效阈值 = `max(动态, floor)`；
   - 收盘低于阈值触发失效；固定回测次日开盘执行（盘中止损/止盈优先；跳空低于止损价时由 `stop_loss` 替代）。
 - 代码常量：`PURE_NECKLINE_INVALIDATION_ATR_MULTIPLE=2.5`、`CONFIRMED_STRUCTURE_EXIT_FLOOR_FRACTION=0.85`（`primitives.py`）、`primitives.build_main_bottom_dynamic_exit`、`plans.build_trade_plan`、`backtrader_adapter._advance_position_at_close`。
-
-## 现状与差异
-
-- `forming` 形态的 `export_forming_patterns` 会写入 tentative targets 到证据中（`available=bool(targets)`），但交易计划只对 confirmed 形态生成，未确认形态不参与决策。
-- 同结构不同颈线/新锚点仍可独立确认；不再有嵌套子形态抑制（ADR 0011）。
-- 一些文档（`docs/neckline-selection-v2.md`、`docs/neckline-envelope-v7.md`）的版本号已落后，实际规则版本来自 `patterns.v2.json:main_structure_extension`（`caisen-main-bottoms-v17-relative-neckline-height-100` 等）。
 
 ## 测试与出处
 

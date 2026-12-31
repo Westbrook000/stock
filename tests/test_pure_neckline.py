@@ -976,4 +976,93 @@ def test_pure_neckline_and_bull_flag_invalidation_use_atr_2_5_and_half_atr_buffe
     assert pure_invalidation["threshold_basis"] == "dynamic"
 
 
+def test_market_profile_enables_departure_15atr_and_rel_gap_10pct() -> None:
+    from dataclasses import replace
+
+    from caisen.research_config import (
+        MARKET_RECOGNITION_EXPERIMENT,
+        pure_neckline_bottom_v6_max_touch_experiment,
+        recognition_context_snapshot,
+        recognition_experiment,
+        resolve_named_experiment,
+    )
+
+    legacy = pure_neckline_bottom_v6_max_touch_experiment()
+    assert legacy.pure_neckline_min_departure_atr is None
+    assert legacy.pure_neckline_min_gap_span_ratio == 0.0
+
+    market = resolve_named_experiment(MARKET_RECOGNITION_EXPERIMENT)
+    assert market is not None
+    assert market.pure_neckline_min_departure_atr == pytest.approx(1.5)
+    assert market.pure_neckline_min_gap_span_ratio == pytest.approx(0.10)
+    assert market.cache_key() != replace(market, pure_neckline_min_departure_atr=None).cache_key()
+    assert market.cache_key() != replace(market, pure_neckline_min_gap_span_ratio=0.0).cache_key()
+
+    with recognition_experiment(market):
+        snap = recognition_context_snapshot()
+    rec_exp = snap["recognition_experiment"]
+    assert rec_exp is not None
+    assert rec_exp["pure_neckline_params"]["min_departure_atr"] == pytest.approx(1.5)
+    assert rec_exp["pure_neckline_params"]["min_gap_span_ratio"] == pytest.approx(0.10)
+
+    with pytest.raises(ValueError, match="pure_neckline_min_departure_atr"):
+        replace(legacy, pure_neckline_min_departure_atr=0.0)
+    with pytest.raises(ValueError, match="pure_neckline_min_gap_span_ratio"):
+        replace(legacy, pure_neckline_min_gap_span_ratio=-0.01)
+    with pytest.raises(ValueError, match="pure_neckline_min_gap_span_ratio"):
+        replace(legacy, pure_neckline_min_gap_span_ratio=1.0)
+
+
+def test_pure_neckline_departure_15atr_and_relative_gap_grouping() -> None:
+    from dataclasses import replace
+
+    import numpy as np
+
+    from caisen.pattern_engine.pure_neckline import PureNecklineTracker
+    from caisen.research_config import pure_neckline_bottom_v6_max_touch_experiment
+    from caisen.schemas import Pivot
+
+    base_cfg = pure_neckline_bottom_v6_max_touch_experiment()
+    cfg_dep15 = replace(base_cfg, pure_neckline_min_departure_atr=1.5)
+    cfg_rel10 = replace(base_cfg, pure_neckline_min_gap_span_ratio=0.10)
+
+    # Departure of 1.2 ATR passes at 1.0 ATR and is rejected at 1.5 ATR
+    pivots = [
+        Pivot(10, "2024-01-15", 10.0, "high", 12, "2024-01-17", "2ATR"),
+        Pivot(25, "2024-02-05", 10.0, "high", 27, "2024-02-07", "2ATR"),
+    ]
+    atr_arr = np.full(40, 1.0, dtype=float)
+    sub_prices = np.array([10.0, 10.0], dtype=float)
+    sub_tol = np.array([0.5, 0.5], dtype=float)
+    devs = np.array([0.0, 0.0], dtype=float)
+    pair_min_low = {(10, 25): 8.8}  # departure = 1.2 ATR
+
+    t_base = PureNecklineTracker("000001", "stock", "1d", 0.01, base_cfg, {})
+    t_dep15 = PureNecklineTracker("000001", "stock", "1d", 0.01, cfg_dep15, {})
+    assert len(t_base._group_independent_touches(
+        pivots, 0, np.array([0, 1]), sub_prices, None, sub_tol, devs, None, 0.0, 10.0, pair_min_low, atr_arr
+    )) == 2
+    assert len(t_dep15._group_independent_touches(
+        pivots, 0, np.array([0, 1]), sub_prices, None, sub_tol, devs, None, 0.0, 10.0, pair_min_low, atr_arr
+    )) == 1
+
+    # Relative gap: span = 200 bars -> eff_gap = max(10, 20) = 20; gap=12 is rejected, gap=25 passes
+    pivots_gap = [
+        Pivot(10, "2024-01-15", 10.0, "high", 12, "2024-01-17", "2ATR"),
+        Pivot(22, "2024-01-31", 10.0, "high", 24, "2024-02-02", "2ATR"),
+        Pivot(210, "2024-11-01", 10.0, "high", 212, "2024-11-05", "2ATR"),
+    ]
+    atr_gap = np.full(220, 1.0, dtype=float)
+    pair_min_gap = {(10, 22): 7.0, (10, 210): 7.0, (22, 210): 7.0}
+    t_rel10 = PureNecklineTracker("000001", "stock", "1d", 0.01, cfg_rel10, {})
+    grouped_rel = t_rel10._group_independent_touches(
+        pivots_gap, 0, np.array([0, 1, 2]),
+        np.array([10.0, 10.0, 10.0]), None, np.array([0.5, 0.5, 0.5]),
+        np.array([0.0, 0.0, 0.0]), None, 0.0, 10.0, pair_min_gap, atr_gap,
+        min_gap_override=20,
+    )
+    assert [p[0].index for p in grouped_rel] == [10, 210]
+
+
+
 

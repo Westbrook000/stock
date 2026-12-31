@@ -256,7 +256,12 @@ class PureNecklineTracker:
         self.min_gap = int(neckline_rules.get(
             "minimum_separation_weekly_bars" if self.weekly else "minimum_separation_daily_sessions",
             2 if self.weekly else 10))
-        self.min_departure_atr = float(neckline_rules.get("minimum_departure_atr", 1.0))
+        self.min_gap_span_ratio = float(config.pure_neckline_min_gap_span_ratio)
+        self.min_departure_atr = (
+            float(config.pure_neckline_min_departure_atr)
+            if config.pure_neckline_min_departure_atr is not None
+            else float(neckline_rules.get("minimum_departure_atr", 1.0))
+        )
         self.tolerance_atr = float(neckline_rules.get("tolerance_atr", 0.5))
         self.min_tol_ticks = int(neckline_rules.get("minimum_tolerance_ticks", 2))
 
@@ -553,7 +558,9 @@ class PureNecklineTracker:
         sub_prices: np.ndarray, sub_body: np.ndarray | None, sub_tol: np.ndarray,
         deviations: np.ndarray, use_body: np.ndarray | None,
         slope: float, intercept: float, pair_min_low: dict, atr_arr: np.ndarray,
+        min_gap_override: int | None = None,
     ):
+        eff_gap = self.min_gap if min_gap_override is None else int(min_gap_override)
         grouped = []
         for off in match_offsets:
             off_i = int(off)
@@ -564,7 +571,7 @@ class PureNecklineTracker:
             m_level = float(sub_body[off_i]) if (t_kind == "body" and sub_body is not None) else float(sub_prices[off_i])
             if grouped:
                 prev = grouped[-1][0]
-                if pivot.index - prev.index < self.min_gap:
+                if pivot.index - prev.index < eff_gap:
                     continue
                 between_low = pair_min_low.get((prev.index, pivot.index), math.inf)
                 if not math.isfinite(between_low):
@@ -1189,6 +1196,7 @@ class PureNecklineTracker:
                 self.max_cumulative_decline, self.max_cumulative_rise,
                 self.max_decline, self.max_rise, self.tick_size,
                 cache_ptr=self._accel_cache,
+                min_gap_span_ratio=self.min_gap_span_ratio,
             )
             if accel_res is not None:
                 solved_items, pair_min_mat = accel_res
@@ -1298,9 +1306,17 @@ class PureNecklineTracker:
                         if not span_ok:
                             continue
                         high_devs = np.abs(sub_prices - line_sub)
+                        eff_gap = self.min_gap
+                        if self.min_gap_span_ratio > 0.0:
+                            first_m_idx = int(pool_indices[left_pos + int(match_offsets[0])])
+                            last_m_idx = int(pool_indices[left_pos + int(match_offsets[-1])])
+                            rel_gap = int(self.min_gap_span_ratio * float(last_m_idx - first_m_idx))
+                            if rel_gap > eff_gap:
+                                eff_gap = rel_gap
                         grouped = self._group_independent_touches(
                             pool, left_pos, match_offsets, sub_prices, sub_body, sub_tol,
                             high_devs, None, slope, intercept, pair_min_low, atr_arr,
+                            min_gap_override=eff_gap,
                         )
                         if len(grouped) >= self.min_tests:
                             sig = tuple(int(e[0].index) for e in grouped)

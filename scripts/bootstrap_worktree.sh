@@ -14,6 +14,22 @@ link_if_missing() {
     fi
 }
 
+ensure_accel_native() {
+    src_c="$target/caisen/_accel.c"
+    dst_so="$target/caisen/_accel_native.so"
+    src_so="$source_repo/caisen/_accel_native.so"
+    if [ -L "$dst_so" ]; then
+        rm -f "$dst_so"
+    fi
+    if [ -f "$src_c" ] && command -v cc >/dev/null 2>&1; then
+        if [ ! -f "$dst_so" ] || [ "$src_c" -nt "$dst_so" ]; then
+            cc -O3 -shared -fPIC -o "$dst_so" "$src_c" -lm
+        fi
+    elif [ ! -f "$dst_so" ] && [ -f "$src_so" ]; then
+        cp "$src_so" "$dst_so"
+    fi
+}
+
 link_if_missing ".venv"
 link_if_missing "frontend/node_modules"
-link_if_missing "caisen/_accel_native.so"
+ensure_accel_native

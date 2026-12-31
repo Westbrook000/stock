@@ -440,7 +440,9 @@ def test_release_worktree_uses_bootstrap_and_builds_frontend_without_dirtying_ch
     assert (checkout / "frontend" / "node_modules").resolve() == (repo / "frontend" / "node_modules").resolve()
     assert (checkout / ".venv").is_symlink()
     assert (checkout / ".venv").resolve() == (repo / ".venv").resolve()
-    assert (checkout / "caisen" / "_accel_native.so").is_symlink()
+    assert (checkout / "caisen" / "_accel_native.so").is_file()
+    assert not (checkout / "caisen" / "_accel_native.so").is_symlink()
+    assert (checkout / "caisen" / "_accel_native.so").read_bytes() == b"native"
     assert npm_log.read_text(encoding="utf-8").strip() == f"--prefix {checkout / 'frontend'} run build"
     assert (checkout / "frontend" / "dist" / "index.html").is_file()
     assert (checkout / "frontend" / "dist" / "assets" / "app.js").is_file()
@@ -783,3 +785,69 @@ def test_perform_release_ref_drift_fails_before_switching_service(tmp_path, monk
     with pytest.raises(release.ReleaseError, match="moved during release"):
         release.perform_release(args, tmp_path / "releases", tmp_path / "artifact", {})
     assert switched == []
+
+
+def test_process_description_forces_c_locale_for_lstart(monkeypatch, tmp_path):
+    monkeypatch.setenv("LC_ALL", "zh_CN.UTF-8")
+    captured_envs = []
+
+    def fake_command(args, *, cwd=None, env=None):
+        if "-o" in args and "lstart=" in args:
+            captured_envs.append(env)
+            return "Thu Dec 31 20:47:58 2026"
+        if "-o" in args and "command=" in args:
+            return "python scripts/serve.py"
+        if args[0] == "lsof":
+            return f"n{tmp_path}"
+        raise AssertionError(f"unexpected command: {args}")
+
+    monkeypatch.setattr(release, "command", fake_command)
+    started, cwd, argv = release.process_description(12345)
+    assert started == "Thu Dec 31 20:47:58 2026"
+    assert cwd == tmp_path.resolve()
+    assert argv == ["python", "scripts/serve.py"]
+    assert captured_envs and captured_envs[0] is not None
+    assert captured_envs[0].get("LC_ALL") == "C"
+
+
+def test_validate_owner_accepts_c_and_legacy_localized_started(monkeypatch, tmp_path):
+    checkout = tmp_path / "checkout"
+    (checkout / "scripts").mkdir(parents=True)
+    serve = checkout / "scripts" / "serve.py"
+    serve.write_text("# stub\n", encoding="utf-8")
+
+    monkeypatch.setattr(
+        release,
+        "process_description",
+        lambda pid: ("Thu Dec 31 20:47:58 2026", checkout.resolve(), ["python", "scripts/serve.py"]),
+    )
+    monkeypatch.setattr(release, "listener_pid", lambda: 99)
+
+    def fake_ps_lstart(pid, *, env=None):
+        if env and env.get("LC_ALL") == "zh_CN.UTF-8":
+            return "四 12月/31 20:47:58 2026"
+        return "Thu Dec 31 20:47:58 2026"
+
+    monkeypatch.setattr(release, "_ps_lstart", fake_ps_lstart)
+    controller = release.LocalService(tmp_path, 5, {})
+
+    controller.validate_owner({"pid": 99, "started": "Thu Dec 31 20:47:58 2026", "checkout": str(checkout)})
+    controller.validate_owner({"pid": 99, "started": "四 12月/31 20:47:58 2026", "checkout": str(checkout)})
+    with pytest.raises(release.ReleaseError, match="process identity differs"):
+        controller.validate_owner({"pid": 99, "started": "Wed Dec 30 01:02:03 2026", "checkout": str(checkout)})
+
+
+def test_resolve_ref_uses_script_repo_for_linked_worktree(monkeypatch, tmp_path):
+    primary = tmp_path / "primary"
+    worktree = tmp_path / "worktree"
+    seen_cwds = []
+
+    def fake_command(args, *, cwd=None, env=None):
+        seen_cwds.append(cwd)
+        return "deadbeef" * 5
+
+    monkeypatch.setattr(release, "REPO", primary)
+    monkeypatch.setattr(release, "SCRIPT_REPO", worktree)
+    monkeypatch.setattr(release, "command", fake_command)
+    assert release.resolve_ref("HEAD") == "deadbeef" * 5
+    assert seen_cwds == [worktree]

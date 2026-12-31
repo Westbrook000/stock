@@ -32,7 +32,7 @@ sources:
 - 代码：`caisen/pattern_engine/pure_neckline.py:PureNecklineTracker`（`on_bar`、`refresh_candidates`、`_refresh_candidates_max_touch`、`check_breakout`、`_advance_confirmed`、`export_forming_patterns`），由 `DailyRecognitionSession` 驱动。
 - 关键参数（当前 market profile 继承 v6/v7/v8）：
   - 最小独立测试数 3；结构时长 ≥6 个月（周线 12 个月）；右半段内部触点要求（位置 0.50–1.0）；最后触点年龄 ≤180 天；
-  - 独立触点：daily 间隔 ≥`max(10, int(0.10 × span_bars))` 交易日（生产 `unified_bull_flag_market` 通过 `pure_neckline_min_gap_span_ratio=0.10` 启用；旧预设保持固定 `10`）/ weekly ≥2 周，期间价格离颈线 ≥`1.5 ATR`（生产 `unified_bull_flag_market` 通过 `pure_neckline_min_departure_atr=1.5` 启用；旧预设及 `patterns.v2.json` 保持 `1.0 ATR`）；
+  - 独立触点：基础最小间隔为 daily `10` 交易日 / weekly `2` 周；生产 `unified_bull_flag_market` 通过 `pure_neckline_min_gap_span_ratio=0.10` 将有效最小间隔设为 `eff_gap = max(base_min_gap, int(0.10 × span_bars))`（`span_bars = last_match_index - first_match_index` 为首末匹配触点的 K 线索引跨度，日/周线均生效；旧预设保持 `0.0`），期间价格离颈线 ≥`1.5 ATR`（生产 `unified_bull_flag_market` 通过 `pure_neckline_min_departure_atr=1.5` 启用；旧预设及 `patterns.v2.json` 保持 `1.0 ATR`）；
   - C99 加速一致性：`caisen/_accel.c` 的 `discover_max_touch_sets` 与 `discover_and_solve_cached` 两处分组循环均接收 `min_departure_atr` 与 `min_gap_span_ratio`，与 `pure_neckline.py` 的纯 Python fallback 保持一致；
   - **Body-Strict Coverage**：形成期每根实体顶 ≤ 颈线 + 容差（`max(2 tick, 0.5 ATR)`）；
   - **Wick Piercing Cap**：影线穿透不限根数，但单根上影超出颈线 ≤ `max(2 tick, 1.0×当根 ATR)`；

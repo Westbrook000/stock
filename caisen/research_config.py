@@ -10,6 +10,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
+import math
 from typing import FrozenSet, Optional
 
 
@@ -153,11 +154,10 @@ class RecognitionExperimentConfig:
             raise ValueError("pure_neckline_pre_drawdown_years must be positive")
         if not 0.0 <= float(self.pure_neckline_min_relative_height) <= float(self.pure_neckline_max_relative_height):
             raise ValueError("pure_neckline relative height bounds are invalid")
-        if (
-            self.pure_neckline_min_departure_atr is not None
-            and float(self.pure_neckline_min_departure_atr) <= 0.0
-        ):
-            raise ValueError("pure_neckline_min_departure_atr must be > 0")
+        if self.pure_neckline_min_departure_atr is not None:
+            dep_atr = float(self.pure_neckline_min_departure_atr)
+            if not (math.isfinite(dep_atr) and dep_atr > 0.0):
+                raise ValueError("pure_neckline_min_departure_atr must be a finite number > 0")
         if not (0.0 <= float(self.pure_neckline_min_gap_span_ratio) < 1.0):
             raise ValueError("pure_neckline_min_gap_span_ratio must be in [0, 1)")
         if self.pure_neckline_min_touch_span_months < 0:

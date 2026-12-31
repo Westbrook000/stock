@@ -38,6 +38,7 @@ def test_refresh_progress_is_visible_only_for_the_live_process():
     runtime = api.ApiRuntimeContext(
         discover_instruments=lambda root: [InstrumentFile('000001', 'stock', 'one.csv')],
         refresh_one=lambda *args: {'code': '000001', 'kind': 'stock', 'rows': 2},
+        update_symbol_names=lambda root: {'updated_kinds': []},
     )
     with api.use_runtime(runtime):
         api._refresh_worker('transient-refresh', {'scope': 'all'})

@@ -63,7 +63,7 @@ def _resolve_index_html() -> str:
 
 
 def home() -> FileResponse:
-    return FileResponse(_resolve_index_html())
+    return FileResponse(_resolve_index_html(), headers={"Cache-Control": "no-cache"})
 
 
 def create_app(runtime: Optional[ApiRuntimeContext] = None) -> FastAPI:

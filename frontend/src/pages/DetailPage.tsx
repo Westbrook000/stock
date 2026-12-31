@@ -743,11 +743,9 @@ export function DetailPage() {
       applySymbolParams(code, kind, pattern.timeframe === '1w' ? '1w' : '1d', patternId);
       return;
     }
-    setSearchParams((prev) => {
-      const next = new URLSearchParams(prev);
-      next.set('pattern_id', patternId);
-      return next;
-    });
+    const next = new URLSearchParams(searchParamsRef.current);
+    next.set('pattern_id', patternId);
+    setSearchParams(next);
     if (data && allBars.length) {
       try {
         const geom = patternGeometry(

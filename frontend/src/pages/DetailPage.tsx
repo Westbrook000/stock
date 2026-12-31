@@ -108,6 +108,8 @@ function toPatternLike(pattern: AnalysisPattern, overridePlan?: TradePlanLike | 
 
 export function DetailPage() {
   const [searchParams, setSearchParams] = useSearchParams();
+  const searchParamsRef = useRef(searchParams);
+  searchParamsRef.current = searchParams;
   const navigate = useNavigate();
   const location = useLocation();
   const [compareOpen, setCompareOpen] = useState(false);
@@ -438,9 +440,10 @@ export function DetailPage() {
   // Debounced URL sync for chart viewport (replace: true so Back stack stays clean)
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      const curRange = searchParams.get('range') || '';
-      const curCenter = searchParams.get('center') || '';
-      const curBars = searchParams.get('bars') || '';
+      const latestParams = searchParamsRef.current;
+      const curRange = latestParams.get('range') || '';
+      const curCenter = latestParams.get('center') || '';
+      const curBars = latestParams.get('bars') || '';
       const nextCenter =
         chartCenter !== null && Number.isFinite(chartCenter)
           ? String(Math.round(chartCenter))
@@ -450,7 +453,7 @@ export function DetailPage() {
           ? String(Math.round(customWindowBars))
           : '';
       if (curRange === rangePreset && curCenter === nextCenter && curBars === nextBars) return;
-      const next = new URLSearchParams(searchParams);
+      const next = new URLSearchParams(latestParams);
       if (rangePreset) next.set('range', rangePreset);
       else next.delete('range');
       if (nextCenter) next.set('center', nextCenter);
@@ -740,9 +743,11 @@ export function DetailPage() {
       applySymbolParams(code, kind, pattern.timeframe === '1w' ? '1w' : '1d', patternId);
       return;
     }
-    const next = new URLSearchParams(searchParams);
-    next.set('pattern_id', patternId);
-    setSearchParams(next);
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set('pattern_id', patternId);
+      return next;
+    });
     if (data && allBars.length) {
       try {
         const geom = patternGeometry(

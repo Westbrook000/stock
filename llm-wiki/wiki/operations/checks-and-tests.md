@@ -1,7 +1,7 @@
 ---
 title: 检查与测试门禁
 type: operation
-updated: 2026-12-24
+updated: 2026-12-31
 sources:
   - scripts/check_tests.sh
   - .github/workflows/tests.yml
@@ -41,7 +41,8 @@ CAISEN_REQUIRE_TOOLCHAIN=1 scripts/check_tests.sh
 
 ## 测试数据与 PostgreSQL
 
-- `tests/conftest.py` 默认注入内存仓储并隔离 API runtime；请求 `pg_repo` fixture 的测试使用本机 `CAISEN_TEST_DATABASE_URL`（默认 `caisen_test`），测试开始时 Alembic `upgrade head`，每个用例清理 9 张表，标记 `xdist_group("postgres")`。
+- `tests/conftest.py` 默认注入内存仓储并隔离 API runtime；请求 `pg_repo` fixture 的测试使用本机 `CAISEN_TEST_DATABASE_URL`（默认 `caisen_test`），测试开始时 Alembic `upgrade head`，每个用例清理 15 张业务表，标记 `xdist_group("postgres")`。
+- 当前 Python 测试约 87 个文件（含 `tests/critical/` 6 个关键守卫）；新增功能测试包括 `test_neckline_alert_service.py`、`test_neckline_alerts_api_and_cli.py`、`test_neckline_storage.py`、`test_neckline_thumbnails.py`、`test_close_pipeline_and_refresh.py`、`test_scan_quality_filters_api.py`。
 - 新增需要数据库的测试应显式使用 `pg_repo`，不要在默认内存仓储上假装验证 SQL 行为。
 
 ## Wiki 独立检查
@@ -53,11 +54,6 @@ CAISEN_REQUIRE_TOOLCHAIN=1 scripts/check_tests.sh
 
 检查项：frontmatter 必填字段、wiki 内部相对链接、`sources` 仓库路径存在、孤立页（无其他内容页入链）、`index.md` 收录、`log.md` 条目格式与日期。按设计**不接入** `scripts/check_tests.sh`；测试见 `tests/test_wiki_check.py`。
 
-## 现状与差异
-
-- 原 `docs/agents/frontend-chart.md` 的约束现在通过 `npm --prefix frontend run lint` 与 `patternChartRender.test.ts` 等测试执行，文档本身已删除。
-- `scripts/check_tests.sh` 的 ruff 范围是 `caisen tests`，不检查 `scripts/`。
-
 ## 测试与出处
 
-- 门禁自身测试：`tests/test_tooling_gates.py`、`tests/test_test_runner_config.py`、`tests/critical/test_rule_catalog.py`、`tests/critical/test_retired_features.py`。
+- 门禁自身测试：`tests/test_tooling_gates.py`、`tests/test_test_runner_config.py`、`tests/critical/test_rule_catalog.py`、`tests/critical/test_retired_features.py`、`tests/test_wiki_check.py`。

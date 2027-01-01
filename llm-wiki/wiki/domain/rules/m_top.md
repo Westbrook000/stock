@@ -1,7 +1,7 @@
 ---
 title: 规则 m_top（M头跌幅满足计算）
 type: rule
-updated: 2026-12-24
+updated: 2026-12-31
 sources:
   - caisen/rules/patterns.v2.json
   - docs/rule-cards.md
@@ -11,10 +11,10 @@ sources:
 
 # m_top（M头跌幅满足计算）
 
-## 书本定义与来源
+## 目录元数据
 
 - 规则 ID：`m_top`，别名“M头”，方向 bearish。
-- 原书出处：印刷页 33 / PDF 页 48，「M头跌幅计算与操作示例」，已核验。
+- 来源引用：印刷页 33 / PDF 页 48，「M头跌幅计算与操作示例」，已核验。
 - 拓扑：两个摆动高点由一个中间回落低点分隔，形成可定位颈线。
 - 确认：收盘跌破由结构锚点冻结的颈线；失效—形成中突破结构高点，或确认后重新收盘站回颈线上方。
 - 目标：`head_neckline_projection`（示例 head 105 / neckline 80 / break 80 → 55），确认后可用。
@@ -28,11 +28,7 @@ sources:
 
 ## 决策 / 目标 / 退出
 
-- 不参与生产决策/回测；目录目标仅用于书本核对。
-
-## 现状与差异
-
-- `docs/rule-cards.md` 提到相邻结构段时长比上限 2.5，仅旧批量 `patterns.detect_patterns` 对 m_top/triangle_top/triangle_bottom 生效，生产因果引擎不使用该检查。
+- 不参与生产决策/回测；目录目标公式不进入交易计划。
 
 ## 测试与出处
 

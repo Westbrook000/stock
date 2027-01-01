@@ -15,7 +15,7 @@ Single-context layout. See `docs/agents/domain.md`.
 
 - 项目知识库在 `llm-wiki/wiki/`，详细规则见 `llm-wiki/wiki/SCHEMA.md`，目录见 `llm-wiki/wiki/index.md`。
 - 回答项目问题前可先读 `index.md`；只在明确说「更新 wiki / ingest / lint wiki」时才修改 `llm-wiki/wiki/`，其余操作只读。
-- 事实冲突以当前代码 + 测试为准，在页面「现状与差异」记录并汇总，不改原始来源、不自动建 issue。
+- 事实以当前代码 + 测试为准，只描述当前实现（不做书本/旧文档差异对照），不改原始来源、不自动建 issue。
 - 检查：`.venv/bin/python scripts/check_wiki.py`（独立脚本，不接入 `scripts/check_tests.sh`）。
 
 ## Automated checks

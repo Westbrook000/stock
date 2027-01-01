@@ -209,3 +209,158 @@ class MigrationRunRow(Base):
         nullable=False,
         server_default=func.now(),
     )
+
+
+class NecklineSnapshotRow(Base):
+    __tablename__ = "neckline_snapshots"
+    __table_args__ = (
+        Index("ix_neckline_snapshots_run_mode", "run_id", "mode"),
+    )
+
+    run_id: Mapped[str] = mapped_column(
+        Text,
+        ForeignKey("scan_runs.run_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    code: Mapped[str] = mapped_column(Text, primary_key=True)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    name: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    action: Mapped[str] = mapped_column(Text, nullable=False)
+    mode: Mapped[str] = mapped_column(Text, nullable=False)
+    pattern_id: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    latest_date: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    data_lag_days: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    quality_status: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    data_warnings_json: Mapped[list[object]] = mapped_column(
+        JSONB,
+        nullable=False,
+        server_default=text("'[]'::jsonb"),
+    )
+    entry_price: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    stop_price: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    structure_exit_price: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    measured_target_price: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    reward_risk: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    frozen_neckline_price: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    required_close: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    pullback_upper_edge: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    distance_atr: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    watch_labels_json: Mapped[list[object]] = mapped_column(
+        JSONB,
+        nullable=False,
+        server_default=text("'[]'::jsonb"),
+    )
+    quality_json: Mapped[dict[str, object]] = mapped_column(
+        JSONB,
+        nullable=False,
+        server_default=text("'{}'::jsonb"),
+    )
+    geometry_json: Mapped[dict[str, object]] = mapped_column(
+        JSONB,
+        nullable=False,
+        server_default=text("'{}'::jsonb"),
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
+class AlertPoolEntryRow(Base):
+    __tablename__ = "alert_pool_entries"
+    __table_args__ = (
+        Index("ix_alert_pool_entries_status", "status"),
+    )
+
+    code: Mapped[str] = mapped_column(Text, primary_key=True)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    name: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    mode: Mapped[str] = mapped_column(Text, nullable=False)
+    source_run_id: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    pattern_id: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    enrolled_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    enrolled_trading_date: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    enrolled_via: Mapped[str] = mapped_column(Text, nullable=False, server_default="web")
+    upper_price: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    lower_price: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    note: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    sync_status: Mapped[str] = mapped_column(Text, nullable=False, server_default="pending")
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="active")
+    removal_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    conflict_detail: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
+class AlertPoolConfigRow(Base):
+    __tablename__ = "alert_pool_config"
+
+    config_key: Mapped[str] = mapped_column(Text, primary_key=True)
+    config_json: Mapped[dict[str, object]] = mapped_column(
+        JSONB,
+        nullable=False,
+        server_default=text("'{}'::jsonb"),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
+class FeishuDeliveryStateRow(Base):
+    __tablename__ = "feishu_delivery_state"
+
+    state_key: Mapped[str] = mapped_column(Text, primary_key=True)
+    main_message_id: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    last_run_id: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    last_updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    meta_json: Mapped[dict[str, object]] = mapped_column(
+        JSONB,
+        nullable=False,
+        server_default=text("'{}'::jsonb"),
+    )
+
+
+class AlertDedupRow(Base):
+    __tablename__ = "alert_dedup_ledger"
+
+    signal_key: Mapped[str] = mapped_column(Text, primary_key=True)
+    trading_date: Mapped[str] = mapped_column(Text, primary_key=True)
+    alert_kind: Mapped[str] = mapped_column(Text, primary_key=True)
+    message_id: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
+class CallbackEventRow(Base):
+    __tablename__ = "feishu_callback_events"
+
+    event_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    action_kind: Mapped[str] = mapped_column(Text, nullable=False)
+    operator_id: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    processed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    result_json: Mapped[dict[str, object]] = mapped_column(
+        JSONB,
+        nullable=False,
+        server_default=text("'{}'::jsonb"),
+    )

@@ -342,6 +342,7 @@ QUALITY_SORT_KEYS = frozenset(
     {
         "formation_days",
         "annualized_slope",
+        "max_touch_gap_ratio",
         "position_ratio",
         "touch_count",
         "volume_ratio",
@@ -424,6 +425,9 @@ def pattern_matches_quality(
                 return False
         if quality_filters.get("min_bottom_touch_count") is not None:
             if not _gte("touch_count", quality_filters["min_bottom_touch_count"]):
+                return False
+        if ptype == "pure_neckline_bottom" and quality_filters.get("max_touch_gap_ratio") is not None:
+            if not _lte("max_touch_gap_ratio", quality_filters["max_touch_gap_ratio"]):
                 return False
 
     elif ptype == "support_spring":
@@ -657,3 +661,75 @@ class StorageRepository(Protocol):
     ) -> None: ...
 
     def get_backtest(self, backtest_id: str) -> dict[str, Any] | None: ...
+
+    def query_neckline_1d_candidates(self, run_id: str) -> list[dict[str, Any]]: ...
+
+    def save_neckline_snapshots(
+        self,
+        run_id: str,
+        snapshots: Sequence[Mapping[str, Any]],
+    ) -> None: ...
+
+    def list_neckline_snapshots(
+        self,
+        run_id: str,
+        *,
+        mode: str | None = None,
+    ) -> list[dict[str, Any]]: ...
+
+    def get_neckline_snapshot(self, run_id: str, code: str) -> dict[str, Any] | None: ...
+
+    def list_alert_pool_entries(
+        self,
+        *,
+        status: str | None = None,
+    ) -> list[dict[str, Any]]: ...
+
+    def get_alert_pool_entry(self, code: str) -> dict[str, Any] | None: ...
+
+    def upsert_alert_pool_entry(self, entry: Mapping[str, Any]) -> dict[str, Any]: ...
+
+    def mark_alert_pool_removed(self, code: str, *, reason: str) -> bool: ...
+
+    def get_alert_pool_config(self, config_key: str) -> dict[str, Any] | None: ...
+
+    def save_alert_pool_config(
+        self,
+        config_key: str,
+        config: Mapping[str, Any],
+    ) -> None: ...
+
+    def get_feishu_delivery_state(self, state_key: str) -> dict[str, Any] | None: ...
+
+    def save_feishu_delivery_state(
+        self,
+        state_key: str,
+        *,
+        main_message_id: str | None = None,
+        last_run_id: str | None = None,
+        meta: Mapping[str, Any] | None = None,
+    ) -> None: ...
+
+    def has_alert_dedup(
+        self,
+        signal_key: str,
+        trading_date: str,
+        alert_kind: str,
+    ) -> bool: ...
+
+    def record_alert_dedup(
+        self,
+        signal_key: str,
+        trading_date: str,
+        alert_kind: str,
+        *,
+        message_id: str | None = None,
+    ) -> bool: ...
+
+    def record_callback_event_if_new(
+        self,
+        event_id: str,
+        action_kind: str,
+        operator_id: str | None,
+        result: Mapping[str, Any],
+    ) -> bool: ...

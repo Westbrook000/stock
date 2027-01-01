@@ -23,9 +23,15 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session
 
 from .models import (
+    AlertDedupRow,
+    AlertPoolConfigRow,
+    AlertPoolEntryRow,
     BacktestRow,
+    CallbackEventRow,
+    FeishuDeliveryStateRow,
     JobRow,
     MigrationRunRow,
+    NecklineSnapshotRow,
     PatternLifecycleEventAliasRow,
     PatternLifecycleEventRow,
     PatternRow,
@@ -1069,3 +1075,370 @@ class PostgresStorageRepository:
                 select(BacktestRow.payload).where(BacktestRow.backtest_id == backtest_id)
             ).first()
             return dict(row[0]) if row is not None else None
+
+    def query_neckline_1d_candidates(self, run_id: str) -> list[dict[str, Any]]:
+        query = text(
+            """
+            SELECT r.ordinal, r.code, r.kind, r.name, r.category, r.action,
+                   r.patterns_json, r.payload_json
+            FROM scan_results r
+            WHERE r.run_id = :run_id
+              AND (
+                (
+                    r.action = 'CONSIDER_BUY'
+                    AND r.payload_json -> 'selected_plan' ->> 'timeframe' = '1d'
+                    AND EXISTS (
+                        SELECT 1
+                        FROM jsonb_array_elements(r.patterns_json) AS p
+                        WHERE p ->> 'pattern_type' = 'pure_neckline_bottom'
+                          AND p ->> 'timeframe' = '1d'
+                          AND p ->> 'decision_pattern' = 'true'
+                    )
+                )
+                OR (
+                    r.action = 'WATCH'
+                    AND EXISTS (
+                        SELECT 1
+                        FROM jsonb_array_elements(
+                            COALESCE(r.payload_json -> 'watch', '[]'::jsonb)
+                        ) AS w
+                        WHERE w ->> 'pattern_type' = 'pure_neckline_bottom'
+                          AND w ->> 'timeframe' = '1d'
+                    )
+                )
+              )
+            ORDER BY r.ordinal ASC
+            """
+        )
+        items: list[dict[str, Any]] = []
+        with self._engine.connect() as conn:
+            rows = conn.execute(query, {"run_id": run_id}).mappings().all()
+        for row in rows:
+            item = dict(row["payload_json"] or {})
+            item.setdefault("code", str(row["code"]))
+            item.setdefault("kind", str(row["kind"]))
+            item.setdefault("name", str(row["name"]))
+            item.setdefault("category", str(row["category"]))
+            item.setdefault("action", str(row["action"]))
+            item["patterns"] = list(row["patterns_json"] or [])
+            item["rank"] = int(row["ordinal"]) + 1
+            items.append(item)
+        return items
+
+    @staticmethod
+    def _decode_snapshot(row: NecklineSnapshotRow) -> dict[str, Any]:
+        return {
+            "run_id": row.run_id,
+            "code": row.code,
+            "kind": row.kind,
+            "name": row.name,
+            "action": row.action,
+            "mode": row.mode,
+            "pattern_id": row.pattern_id,
+            "latest_date": row.latest_date,
+            "data_lag_days": row.data_lag_days,
+            "quality_status": row.quality_status,
+            "data_warnings": list(row.data_warnings_json or []),
+            "entry_price": row.entry_price,
+            "stop_price": row.stop_price,
+            "structure_exit_price": row.structure_exit_price,
+            "measured_target_price": row.measured_target_price,
+            "reward_risk": row.reward_risk,
+            "frozen_neckline_price": row.frozen_neckline_price,
+            "required_close": row.required_close,
+            "pullback_upper_edge": row.pullback_upper_edge,
+            "distance_atr": row.distance_atr,
+            "watch_labels": list(row.watch_labels_json or []),
+            "quality": dict(row.quality_json or {}),
+            "geometry": dict(row.geometry_json or {}),
+            "created_at": format_beijing_timestamp(row.created_at),
+        }
+
+    def save_neckline_snapshots(
+        self,
+        run_id: str,
+        snapshots: Sequence[Mapping[str, Any]],
+    ) -> None:
+        if not snapshots:
+            return
+        now = beijing_now()
+        with self._engine.begin() as conn:
+            for snap in snapshots:
+                stmt = pg_insert(NecklineSnapshotRow).values(
+                    run_id=run_id,
+                    code=str(snap["code"]),
+                    kind=str(snap.get("kind") or "stock"),
+                    name=str(snap.get("name") or ""),
+                    action=str(snap.get("action") or ""),
+                    mode=str(snap.get("mode") or ""),
+                    pattern_id=snap.get("pattern_id"),
+                    latest_date=snap.get("latest_date"),
+                    data_lag_days=snap.get("data_lag_days"),
+                    quality_status=snap.get("quality_status"),
+                    data_warnings_json=list(snap.get("data_warnings") or []),
+                    entry_price=snap.get("entry_price"),
+                    stop_price=snap.get("stop_price"),
+                    structure_exit_price=snap.get("structure_exit_price"),
+                    measured_target_price=snap.get("measured_target_price"),
+                    reward_risk=snap.get("reward_risk"),
+                    frozen_neckline_price=snap.get("frozen_neckline_price"),
+                    required_close=snap.get("required_close"),
+                    pullback_upper_edge=snap.get("pullback_upper_edge"),
+                    distance_atr=snap.get("distance_atr"),
+                    watch_labels_json=list(snap.get("watch_labels") or []),
+                    quality_json=dict(snap.get("quality") or {}),
+                    geometry_json=dict(snap.get("geometry") or {}),
+                    created_at=now,
+                )
+                # Immutable: do not overwrite an existing snapshot for (run_id, code).
+                stmt = stmt.on_conflict_do_nothing(index_elements=["run_id", "code"])
+                conn.execute(stmt)
+
+    def list_neckline_snapshots(
+        self,
+        run_id: str,
+        *,
+        mode: str | None = None,
+    ) -> list[dict[str, Any]]:
+        clauses = [NecklineSnapshotRow.run_id == run_id]
+        if mode is not None:
+            clauses.append(NecklineSnapshotRow.mode == mode)
+        with Session(self._engine) as session:
+            rows = session.scalars(
+                select(NecklineSnapshotRow)
+                .where(and_(*clauses))
+                .order_by(NecklineSnapshotRow.code.asc())
+            ).all()
+            return [self._decode_snapshot(r) for r in rows]
+
+    def get_neckline_snapshot(self, run_id: str, code: str) -> dict[str, Any] | None:
+        with Session(self._engine) as session:
+            row = session.get(NecklineSnapshotRow, (run_id, str(code)))
+            return self._decode_snapshot(row) if row is not None else None
+
+    @staticmethod
+    def _decode_pool_entry(row: AlertPoolEntryRow) -> dict[str, Any]:
+        return {
+            "code": row.code,
+            "kind": row.kind,
+            "name": row.name,
+            "mode": row.mode,
+            "source_run_id": row.source_run_id,
+            "pattern_id": row.pattern_id,
+            "enrolled_at": format_beijing_timestamp(row.enrolled_at),
+            "enrolled_trading_date": row.enrolled_trading_date,
+            "enrolled_via": row.enrolled_via,
+            "upper_price": row.upper_price,
+            "lower_price": row.lower_price,
+            "note": row.note,
+            "sync_status": row.sync_status,
+            "status": row.status,
+            "removal_reason": row.removal_reason,
+            "conflict_detail": row.conflict_detail,
+            "updated_at": format_beijing_timestamp(row.updated_at),
+        }
+
+    def list_alert_pool_entries(
+        self,
+        *,
+        status: str | None = None,
+    ) -> list[dict[str, Any]]:
+        stmt = select(AlertPoolEntryRow).order_by(AlertPoolEntryRow.code.asc())
+        if status is not None:
+            stmt = stmt.where(AlertPoolEntryRow.status == status)
+        with Session(self._engine) as session:
+            rows = session.scalars(stmt).all()
+            return [self._decode_pool_entry(r) for r in rows]
+
+    def get_alert_pool_entry(self, code: str) -> dict[str, Any] | None:
+        with Session(self._engine) as session:
+            row = session.get(AlertPoolEntryRow, str(code))
+            return self._decode_pool_entry(row) if row is not None else None
+
+    def upsert_alert_pool_entry(self, entry: Mapping[str, Any]) -> dict[str, Any]:
+        code = str(entry["code"])
+        now = beijing_now()
+        values: dict[str, Any] = {
+            "code": code,
+            "kind": str(entry.get("kind") or "stock"),
+            "name": str(entry.get("name") or ""),
+            "mode": str(entry.get("mode") or ""),
+            "source_run_id": entry.get("source_run_id"),
+            "pattern_id": entry.get("pattern_id"),
+            "enrolled_at": now,
+            "enrolled_trading_date": entry.get("enrolled_trading_date"),
+            "enrolled_via": str(entry.get("enrolled_via") or "web"),
+            "upper_price": entry.get("upper_price"),
+            "lower_price": entry.get("lower_price"),
+            "note": str(entry.get("note") or ""),
+            "sync_status": str(entry.get("sync_status") or "pending"),
+            "status": str(entry.get("status") or "active"),
+            "removal_reason": entry.get("removal_reason"),
+            "conflict_detail": entry.get("conflict_detail"),
+            "updated_at": now,
+        }
+        with self._engine.begin() as conn:
+            stmt = pg_insert(AlertPoolEntryRow).values(**values)
+            stmt = stmt.on_conflict_do_update(
+                index_elements=["code"],
+                set_={
+                    k: stmt.excluded[k]
+                    for k in values
+                    if k not in ("code", "enrolled_at")
+                },
+            )
+            conn.execute(stmt)
+        loaded = self.get_alert_pool_entry(code)
+        assert loaded is not None
+        return loaded
+
+    def mark_alert_pool_removed(self, code: str, *, reason: str) -> bool:
+        with self._engine.begin() as conn:
+            res = conn.execute(
+                update(AlertPoolEntryRow)
+                .where(AlertPoolEntryRow.code == str(code))
+                .values(
+                    status="removed",
+                    sync_status="removed",
+                    removal_reason=reason,
+                    updated_at=beijing_now(),
+                )
+            )
+            return int(res.rowcount or 0) > 0
+
+    def get_alert_pool_config(self, config_key: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                select(AlertPoolConfigRow.config_json).where(
+                    AlertPoolConfigRow.config_key == config_key
+                )
+            ).first()
+            return dict(row[0]) if row is not None else None
+
+    def save_alert_pool_config(
+        self,
+        config_key: str,
+        config: Mapping[str, Any],
+    ) -> None:
+        with self._engine.begin() as conn:
+            stmt = pg_insert(AlertPoolConfigRow).values(
+                config_key=config_key,
+                config_json=dict(config),
+                updated_at=beijing_now(),
+            )
+            stmt = stmt.on_conflict_do_update(
+                index_elements=["config_key"],
+                set_={
+                    "config_json": stmt.excluded.config_json,
+                    "updated_at": stmt.excluded.updated_at,
+                },
+            )
+            conn.execute(stmt)
+
+    def get_feishu_delivery_state(self, state_key: str) -> dict[str, Any] | None:
+        with Session(self._engine) as session:
+            row = session.get(FeishuDeliveryStateRow, state_key)
+            if row is None:
+                return None
+            return {
+                "state_key": row.state_key,
+                "main_message_id": row.main_message_id,
+                "last_run_id": row.last_run_id,
+                "last_updated_at": format_beijing_timestamp(row.last_updated_at),
+                "meta": dict(row.meta_json or {}),
+            }
+
+    def save_feishu_delivery_state(
+        self,
+        state_key: str,
+        *,
+        main_message_id: str | None = None,
+        last_run_id: str | None = None,
+        meta: Mapping[str, Any] | None = None,
+    ) -> None:
+        now = beijing_now()
+        with self._engine.begin() as conn:
+            stmt = pg_insert(FeishuDeliveryStateRow).values(
+                state_key=state_key,
+                main_message_id=main_message_id,
+                last_run_id=last_run_id,
+                last_updated_at=now,
+                meta_json=dict(meta or {}),
+            )
+            stmt = stmt.on_conflict_do_update(
+                index_elements=["state_key"],
+                set_={
+                    "main_message_id": stmt.excluded.main_message_id,
+                    "last_run_id": stmt.excluded.last_run_id,
+                    "last_updated_at": stmt.excluded.last_updated_at,
+                    "meta_json": stmt.excluded.meta_json,
+                },
+            )
+            conn.execute(stmt)
+
+    def has_alert_dedup(
+        self,
+        signal_key: str,
+        trading_date: str,
+        alert_kind: str,
+    ) -> bool:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                select(literal(1))
+                .select_from(AlertDedupRow)
+                .where(
+                    and_(
+                        AlertDedupRow.signal_key == str(signal_key),
+                        AlertDedupRow.trading_date == str(trading_date),
+                        AlertDedupRow.alert_kind == str(alert_kind),
+                    )
+                )
+            ).first()
+            return row is not None
+
+    def record_alert_dedup(
+        self,
+        signal_key: str,
+        trading_date: str,
+        alert_kind: str,
+        *,
+        message_id: str | None = None,
+    ) -> bool:
+        with self._engine.begin() as conn:
+            stmt = (
+                pg_insert(AlertDedupRow)
+                .values(
+                    signal_key=str(signal_key),
+                    trading_date=str(trading_date),
+                    alert_kind=str(alert_kind),
+                    message_id=message_id,
+                    created_at=beijing_now(),
+                )
+                .on_conflict_do_nothing(
+                    index_elements=["signal_key", "trading_date", "alert_kind"]
+                )
+                .returning(AlertDedupRow.signal_key)
+            )
+            return conn.execute(stmt).first() is not None
+
+    def record_callback_event_if_new(
+        self,
+        event_id: str,
+        action_kind: str,
+        operator_id: str | None,
+        result: Mapping[str, Any],
+    ) -> bool:
+        with self._engine.begin() as conn:
+            stmt = (
+                pg_insert(CallbackEventRow)
+                .values(
+                    event_id=str(event_id),
+                    action_kind=str(action_kind),
+                    operator_id=operator_id,
+                    processed_at=beijing_now(),
+                    result_json=dict(result),
+                )
+                .on_conflict_do_nothing(index_elements=["event_id"])
+                .returning(CallbackEventRow.event_id)
+            )
+            return conn.execute(stmt).first() is not None

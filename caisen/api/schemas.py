@@ -84,7 +84,7 @@ class ScanRunItem(_ExtensibleModel):
     updated_at: Optional[str] = None
     params: Dict[str, Any] = {}
     versions: Optional[Dict[str, Any]] = None
-    inventory: Optional[Dict[str, Any]] = None
+    inventory: Optional[Union[Dict[str, Any], List[Dict[str, Any]]]] = None
     error: Optional[str] = None
 
 
@@ -114,6 +114,7 @@ class ScanPatternQuality(_ExtensibleModel):
     formation_days: Optional[int] = None
     annualized_slope: Optional[float] = None
     touch_count: Optional[int] = None
+    max_touch_gap_ratio: Optional[float] = None
     position_ratio: Optional[float] = None
     prepattern_drawdown: Optional[float] = None
     volume_ratio: Optional[float] = None
@@ -203,6 +204,7 @@ class DataRefreshRequest(_ExtensibleModel):
     code: Optional[str] = None
     kind: Optional[str] = None
     scope: Optional[str] = None
+    workers: Optional[int] = Field(default=None, ge=1, le=8)
 
 
 class DataRefreshResponse(_ExtensibleModel):
@@ -222,7 +224,7 @@ class JobStatusResponse(_ExtensibleModel):
     result_count: Optional[int] = None
     rule_version: Optional[str] = None
     versions: Optional[Dict[str, Any]] = None
-    inventory: Optional[Dict[str, Any]] = None
+    inventory: Optional[Union[Dict[str, Any], List[Dict[str, Any]]]] = None
     error: Optional[str] = None
     pattern_types: Optional[List[str]] = None
     results: Optional[List[Any]] = None

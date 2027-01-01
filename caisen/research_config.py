@@ -10,6 +10,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
+import math
 from typing import FrozenSet, Optional
 
 
@@ -61,6 +62,9 @@ class RecognitionExperimentConfig:
     pure_neckline_max_annual_rise: float = 0.05
     pure_neckline_max_cumulative_decline: float = 0.35
     pure_neckline_max_cumulative_rise: float = 0.08
+    pure_neckline_max_touch_gap_ratio: float = 1.0
+    pure_neckline_min_departure_atr: Optional[float] = None
+    pure_neckline_min_gap_span_ratio: float = 0.0
     bull_flag_min_impulse_ratio: float = 0.0
     support_spring_mode: bool = False
     support_spring_min_touches: int = 2
@@ -151,6 +155,12 @@ class RecognitionExperimentConfig:
             raise ValueError("pure_neckline_pre_drawdown_years must be positive")
         if not 0.0 <= float(self.pure_neckline_min_relative_height) <= float(self.pure_neckline_max_relative_height):
             raise ValueError("pure_neckline relative height bounds are invalid")
+        if self.pure_neckline_min_departure_atr is not None:
+            dep_atr = float(self.pure_neckline_min_departure_atr)
+            if not (math.isfinite(dep_atr) and dep_atr > 0.0):
+                raise ValueError("pure_neckline_min_departure_atr must be a finite number > 0")
+        if not (0.0 <= float(self.pure_neckline_min_gap_span_ratio) < 1.0):
+            raise ValueError("pure_neckline_min_gap_span_ratio must be in [0, 1)")
         if self.pure_neckline_min_touch_span_months < 0:
             raise ValueError("pure_neckline_min_touch_span_months must be >= 0")
         if not isinstance(self.pure_neckline_enforce_overall_maturity, bool):
@@ -196,6 +206,10 @@ class RecognitionExperimentConfig:
             raise ValueError("pure_neckline_max_cumulative_decline must be in [0, 1)")
         if float(self.pure_neckline_max_cumulative_rise) < 0.0:
             raise ValueError("pure_neckline_max_cumulative_rise must be >= 0.0")
+        if isinstance(self.pure_neckline_max_touch_gap_ratio, bool):
+            raise TypeError("pure_neckline_max_touch_gap_ratio must be float")
+        if not 0.0 < float(self.pure_neckline_max_touch_gap_ratio) <= 1.0:
+            raise ValueError("pure_neckline_max_touch_gap_ratio must be in (0, 1]")
         if float(self.bull_flag_min_impulse_ratio) < 0.0:
             raise ValueError("bull_flag_min_impulse_ratio must be >= 0.0")
         if not isinstance(self.bull_flag_max_touch_fit, bool):
@@ -442,6 +456,21 @@ class RecognitionExperimentConfig:
                 float(self.pure_neckline_max_cumulative_decline),
                 float(self.pure_neckline_max_cumulative_rise),
             )
+            if float(self.pure_neckline_max_touch_gap_ratio) < 1.0:
+                key = key + (
+                    "pure_neckline_max_touch_gap_ratio",
+                    float(self.pure_neckline_max_touch_gap_ratio),
+                )
+        if self.pure_neckline_min_departure_atr is not None:
+            key = key + (
+                "pure_neckline_min_departure_atr",
+                float(self.pure_neckline_min_departure_atr),
+            )
+        if float(self.pure_neckline_min_gap_span_ratio) > 0.0:
+            key = key + (
+                "pure_neckline_min_gap_span_ratio",
+                float(self.pure_neckline_min_gap_span_ratio),
+            )
         if float(self.bull_flag_min_impulse_ratio) > 0.0:
             key = key + (
                 "bull_flag_min_impulse_ratio",
@@ -620,10 +649,11 @@ def pure_neckline_bottom_v6_max_touch_experiment() -> RecognitionExperimentConfi
         pure_neckline_max_wick_pierce_atr=1.0,
         pure_neckline_unlimited_wick_pierce_bars=True,
         pure_neckline_use_annualized_slope=True,
-        pure_neckline_max_annual_decline=0.25,
+        pure_neckline_max_annual_decline=0.15,
         pure_neckline_max_annual_rise=0.05,
         pure_neckline_max_cumulative_decline=0.35,
         pure_neckline_max_cumulative_rise=0.08,
+        pure_neckline_max_touch_gap_ratio=0.80,
         pure_neckline_max_touch_mode=True,
         pure_neckline_reject_rising_slope=False,
         pure_neckline_flat_snap_decline=0.0,
@@ -911,6 +941,8 @@ def resolve_named_experiment(name: Optional[str]) -> Optional[RecognitionExperim
             bull_flag_v2_pole_min_gain_atr=2.0 if normalized in {"unified_bull_flag_pole_gain_2atr", MARKET_RECOGNITION_EXPERIMENT} else 4.0,
             bull_flag_v2_pole_max_bars=60,
             bull_flag_v2_flag_max_bars=60,
+            pure_neckline_min_departure_atr=1.5 if normalized == MARKET_RECOGNITION_EXPERIMENT else None,
+            pure_neckline_min_gap_span_ratio=0.10 if normalized == MARKET_RECOGNITION_EXPERIMENT else 0.0,
         )
     if normalized == "baseline":
         return None
@@ -1042,7 +1074,12 @@ def recognition_context_snapshot():
             "max_annual_rise": float(config.pure_neckline_max_annual_rise),
             "max_cumulative_decline": float(config.pure_neckline_max_cumulative_decline),
             "max_cumulative_rise": float(config.pure_neckline_max_cumulative_rise),
+            "max_touch_gap_ratio": float(config.pure_neckline_max_touch_gap_ratio),
         }
+        if config.pure_neckline_min_departure_atr is not None:
+            payload["pure_neckline_params"]["min_departure_atr"] = float(config.pure_neckline_min_departure_atr)
+        if float(config.pure_neckline_min_gap_span_ratio) > 0.0:
+            payload["pure_neckline_params"]["min_gap_span_ratio"] = float(config.pure_neckline_min_gap_span_ratio)
     if float(config.bull_flag_min_impulse_ratio) > 0.0:
         payload["bull_flag_min_impulse_ratio"] = float(config.bull_flag_min_impulse_ratio)
     if config.support_spring_mode:

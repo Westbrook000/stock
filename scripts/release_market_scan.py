@@ -39,9 +39,10 @@ def canonical_repo_root(path):
     return common.parent if common.name == ".git" else repo
 
 
-REPO = canonical_repo_root(
+SCRIPT_REPO = Path(
     os.environ.get("CAISEN_RELEASE_REPO") or Path(__file__).resolve().parents[1]
-)
+).resolve()
+REPO = canonical_repo_root(SCRIPT_REPO)
 ORIGIN = "http://127.0.0.1:8301"
 ACCOUNT_COUNT = 1000
 MAX_SECONDS = 900
@@ -76,7 +77,7 @@ def command(args, *, cwd=None, env=None):
 
 
 def resolve_ref(ref):
-    return command(["git", "rev-parse", "--verify", "--end-of-options", ref + "^{commit}"], cwd=REPO)
+    return command(["git", "rev-parse", "--verify", "--end-of-options", ref + "^{commit}"], cwd=SCRIPT_REPO)
 
 
 def verify_ref_unchanged(ref, expected):
@@ -277,8 +278,27 @@ def listener_pid():
     return int(next(iter(occupants))) if occupants else None
 
 
+def _ps_lstart(pid, *, env=None):
+    return command(["ps", "-p", str(pid), "-o", "lstart="], env=env)
+
+
+def _started_matches(pid, expected_started, c_started):
+    if c_started == expected_started:
+        return True
+    candidate_envs = [os.environ.copy()]
+    if any(ord(ch) > 127 for ch in str(expected_started)):
+        candidate_envs.append({**os.environ, "LC_ALL": "zh_CN.UTF-8"})
+    for env in candidate_envs:
+        try:
+            if _ps_lstart(pid, env=env) == expected_started:
+                return True
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return False
+
+
 def process_description(pid):
-    started = command(["ps", "-p", str(pid), "-o", "lstart="])
+    started = _ps_lstart(pid, env={**os.environ, "LC_ALL": "C"})
     argv = shlex.split(command(["ps", "-p", str(pid), "-o", "command="]))
     locations = command(["lsof", "-a", "-p", str(pid), "-d", "cwd", "-Fn"]).splitlines()
     cwd = next((Path(value[1:]).resolve() for value in locations if value.startswith("n")), None)
@@ -441,7 +461,7 @@ class LocalService:
         pid = service["pid"]
         started, cwd, args = process_description(pid)
         expected = Path(service["checkout"]).resolve()
-        require(started == service["started"] and cwd == expected
+        require(_started_matches(pid, service["started"], started) and cwd == expected
                 and len(args) == 2 and (cwd / args[-1]).resolve() == expected / "scripts/serve.py",
                 f"refusing to stop PID {pid}: process identity differs")
         require(listener_pid() == pid, f"refusing to stop PID {pid}: listener differs")

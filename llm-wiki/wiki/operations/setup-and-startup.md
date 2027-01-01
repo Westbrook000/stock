@@ -1,13 +1,14 @@
 ---
 title: 环境准备与启动
 type: operation
-updated: 2026-12-24
+updated: 2026-12-31
 sources:
   - README.md
   - pyproject.toml
   - alembic.ini
   - scripts/serve.py
   - scripts/daily_refresh.py
+  - caisen/cli.py
   - docs/deployment-planning.md
 ---
 
@@ -47,12 +48,19 @@ uv run --no-sync python scripts/serve.py
 | `CAISEN_DISABLE_ACCEL` | 未设置 | 设为 1 禁用 C 加速，回退纯 Python 核 |
 | `CAISEN_INSTRUMENTS` | `config/instruments.json` | 可覆盖标的注册表路径（见 `caisen/market_data/instruments.py`） |
 | `CAISEN_INCLUDE_SLOW` | 未设置 | 设为 1 时测试门禁包含 `slow` 测试 |
+| `CAISEN_FEISHU_CHAT_ID` / `CAISEN_FEISHU_OWNER_OPEN_ID` / `CAISEN_FEISHU_WEBHOOK_SECRET` | 未设置 | 飞书卡片推送目标与回调 HMAC/白名单校验（为空时回调 fail-closed） |
+| `CAISEN_DEFAULT_WORKERS` | 未设置 | 日线研究默认并发 worker（1/2/4/6/8/10 校验） |
+| `CAISEN_CODE_ROOT` / `CAISEN_SOURCE_REPO` / `CAISEN_RELEASE_REPO` | 自动推导 | 发布/worktree/外部工具路径覆盖 |
+| `CAISEN_SKIP_RELEASE_GATE` / `CAISEN_RELEASE_MANIFEST` / `CAISEN_RELEASE_WORKERS` | 未设置 | pre-push 发布闸门选项 |
+| `CAISEN_DB` | `state/caisen.sqlite3`（发布脚本传递的兼容路径） | 应用状态库实际由 `CAISEN_DATABASE_URL` 决定 |
 
 ## 日常运行
 
 - 市场扫描与详情分析完全离线读取本地行情；不触发行情更新。
-- 行情刷新入口：详情页单标的刷新、扫描页“更新全部”，或本地自动化每天上海时间 05:00 执行 `uv run --no-sync python scripts/daily_refresh.py`（需要电脑与桌面端保持运行）。
-- 状态库表结构由 Alembic 管理（`alembic.ini` → `caisen/storage/migrations`）。
+- 行情刷新入口：详情页单标的刷新、扫描页“更新全部”（支持 `workers` 并发）、`pipeline close`，或本地自动化每天上海时间 05:00 执行 `uv run --no-sync python scripts/daily_refresh.py`（需要电脑与桌面端保持运行）。
+- 状态库表结构由 Alembic 管理（`alembic.ini` → `caisen/storage/migrations`，当前含 `0001_initial_schema` 与 `0002_neckline_alert_pool`，共 15 张业务表）。
+- CLI：`uv run --no-sync python -m caisen.cli --help`（子命令见 [收盘流水线与提醒发布](../flows/close-pipeline-and-alerts.md)）。
+- 提醒池/飞书/收盘流水线额外依赖：外部 `lark-cli`、本机 ScheduleTask `stock-monitor`（`http://127.0.0.1:8765`）、Python `Pillow`（当前 `.venv` 已安装）。
 
 ## 隔离 worktree 开发
 
@@ -63,11 +71,6 @@ sh scripts/bootstrap_worktree.sh
 ```
 
 脚本会按 `CAISEN_SOURCE_REPO`（默认源仓库根）把 `.venv`、`frontend/node_modules`、`caisen/_accel_native.so` 链接进当前 worktree（幂等）。
-
-## 现状与差异
-
-- `docs/deployment-planning.md` 仍列出 `CAISEN_DB=state/caisen.sqlite3` 作为 legacy 回退；当前默认状态库已是 PostgreSQL。
-- 当前 active-service 提交可能与开发 `HEAD` 不同；本机 8301 由独立发布 worktree 提供服务，见 [本机发布与 live 服务](release-and-live-service.md)。
 
 ## 测试与出处
 

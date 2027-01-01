@@ -1,7 +1,7 @@
 ---
 title: 存储层（caisen/storage）
 type: module
-updated: 2026-12-24
+updated: 2026-12-31
 sources:
   - caisen/storage/repository.py
   - caisen/storage/__init__.py
@@ -9,23 +9,34 @@ sources:
   - caisen/storage/memory.py
   - caisen/storage/models.py
   - caisen/store.py
+  - caisen/storage/migrations/versions/0001_initial_schema.py
+  - caisen/storage/migrations/versions/0002_neckline_alert_pool.py
   - docs/adr/0007-postgresql-state-and-columnar-market-files.md
+  - docs/adr/0012-scan-quality-filters-and-action-pattern-linkage.md
+  - docs/adr/0013-intraday-alert-pool-and-stock-monitor-integration.md
 ---
 
 # 存储层（`caisen/storage/`）
 
 ## 一句话摘要
 
-所有应用状态（形态、生命周期事件、扫描任务与结果、后台任务、回测报告）通过 `StorageRepository` 缝持久化到本机 PostgreSQL；行情 OHLCV 仍保存在本地列式文件（CSV + Parquet 缓存），不写入数据库（ADR 0007）。
+所有应用状态（形态、生命周期事件、扫描任务与结果、颈线快照、提醒池、飞书状态、后台任务、回测报告）通过 `StorageRepository` 接缝持久化到本机 PostgreSQL；行情 OHLCV 保存在本地列式文件（CSV + Parquet 缓存）。
 
 ## 接缝与实现
 
-- `caisen/storage/repository.py:StorageRepository`：`@runtime_checkable Protocol`，按领域方法组织（`save_pattern(s)`、`get_lifecycle_events`、`create_scan_run`、`save_scan_result`、`query_scan_results`、`save_job`、`save_backtest` 等），不暴露裸 SQL。
-- 生产实现：`caisen/storage/postgres.py:PostgresStorageRepository`（默认 `create_engine(url, pool_pre_ping=True)`）。
-- 测试实现：`caisen/storage/memory.py:InMemoryStorageRepository`，行为与 Postgres 对齐，测试 autouse fixture 默认使用。
-- 选择与兼容门面：`caisen/storage/__init__.py:resolve_repository()` 读取 `CAISEN_DATABASE_URL`（默认 `postgresql+psycopg://localhost:5432/caisen`）并缓存；`caisen/store.py` 是薄 typed facade，调用方经它访问。
+- `caisen/storage/repository.py`：
+  - `StorageRepository` Protocol 覆盖形态/生命周期、扫描、任务/回测、颈线快照、提醒池、配置、飞书状态、去重与回调事件等方法；
+  - 共享质量筛选辅助：`SMALL_SAMPLE_TOTAL_THRESHOLD=10`、`is_small_sample_scan_run`、`filter_matching_patterns`、`pattern_matches_quality`、`quality_sort_key`、`row_quality_sort_value`；常量 `ACTIVE_QUALITY_PATTERN_TYPES`、`QUALITY_SORT_KEYS`、`LINKED_ACTION_TYPES`；
+  - 生命周期事件拆分与校验（`extract_lifecycle_event_rows`、`validate_lifecycle_event_batch`、`LifecycleEventConflict`）、扫描行规范化（`normalize_scan_result_row`）与扫描行 watch label 逻辑。
+- 生产实现：`caisen/storage/postgres.py:PostgresStorageRepository`（SQLAlchemy 2.0 + psycopg v3，默认 URL `postgresql+psycopg://localhost:5432/caisen`）。
+- 内存实现：`caisen/storage/memory.py:InMemoryStorageRepository`，与 Postgres 语义对齐，用于无库测试。
+- 选择与门面：`caisen/storage/__init__.py:resolve_repository()` 读取 `CAISEN_DATABASE_URL` 并缓存；`caisen/store.py` 薄 typed facade。
 
-## 表结构（`models.py`）
+## 表结构（16 张业务表 + Alembic 版本表）
+
+迁移：`alembic.ini` → `caisen/storage/migrations`；`versions/0001_initial_schema.py` 与 `versions/0002_neckline_alert_pool.py`。
+
+### 0001 初始表（9）
 
 | 表 | 作用 |
 |---|---|
@@ -33,28 +44,30 @@ sources:
 | `pattern_snapshots` | `(pattern_id, data_version)` 形态快照 |
 | `pattern_lifecycle_events` | append-only 生命周期事件，PK `(analysis_batch_id, instance_id, event_sequence)` |
 | `pattern_lifecycle_event_aliases` | 事件与 pattern_id 别名关联 |
-| `jobs` | 通用任务状态与 payload（GIN 索引） |
+| `jobs` | 通用任务状态与 payload |
 | `backtests` | 历史回测记录 |
 | `scan_runs` | 扫描运行、参数、进度、inventory、规则版本 |
-| `scan_results` | 扫描结果行，PK `(run_id, ordinal)`，外键级联到 `scan_runs` |
+| `scan_results` | 扫描结果行，PK `(run_id, ordinal)`，FK 级联；JSONB patterns/payload 与质量/过滤查询 |
 | `migration_runs` | 一次性迁移标记 |
 
-迁移由 Alembic 管理：`alembic.ini` 指向 `caisen/storage/migrations`（初始版本 `versions/0001_initial_schema.py`）；env 读取 `sqlalchemy.url` → `CAISEN_DATABASE_URL` → 默认 URL，并归一化为 `postgresql+psycopg://`。
+### 0002 颈线提醒池表（6）
 
-## 关键行为与不变量
+| 表 | 作用 / 关键列 |
+|---|---|
+| `neckline_snapshots` | PK `(run_id, code)`，FK `scan_runs.run_id ON DELETE CASCADE`；`action`、`mode`、`pattern_id`、`latest_date`、价格字段（entry/stop/structure_exit/measured_target/reward_risk/frozen_neckline/required_close/pullback_upper_edge/distance_atr）、`quality_json`、`geometry_json`、`watch_labels_json`；写入 `ON CONFLICT DO NOTHING` 不可变；索引 `(run_id, mode)` |
+| `alert_pool_entries` | PK `code`；`mode`、`source_run_id`、`enrolled_at/trading_date/via`、`sync_status`、`status`、`removal_reason`、`conflict_detail`、`upper_price`、`lower_price`、`note` 等；索引 `status` |
+| `alert_pool_config` | PK `config_key`，`config_json` JSONB |
+| `feishu_delivery_state` | PK `state_key`，`main_message_id`、`last_run_id`、`meta_json` |
+| `alert_dedup_ledger` | PK `(signal_key, trading_date, alert_kind)`，`message_id` |
+| `feishu_callback_events` | PK `event_id`，`action_kind`、`operator_id`、`result_json` |
 
-- 生命周期事件只追加、不可变：`extract_lifecycle_event_rows` 从形态 evidence 的 `joint_lifecycle` 拆分事件并做批内校验；写入时若与已有同主键事件不可变字段冲突，抛出 `LifecycleEventConflict`。
-- `normalize_scan_result_row` 调用 `scan_summary` 生成精简结果行；查询过滤/排序在数据库侧完成（搜索 code/name、action/category/kind、pattern/timeframe JSONB、watch label kinds）。
-- `save_scan_result` upsert + `rank_saved_scan_results` 重排 ordinal；`interrupt_active_scan_runs` 把重启前未完成任务标为 interrupted。
-- 时间统一北京时区（`BEIJING_TZ`、`beijing_now_*`）；`canonical_json` 禁止 NaN。
+## 仓储方法要点
 
-## 现状与差异
-
-- `pattern_lifecycle_events`/`pattern_snapshots` 在数据库和 `InMemoryStorageRepository` 中已有实现，但 API 当前主要读写 `scan_runs`、`scan_results`、`jobs`；形态证据以扫描结果/分析响应为主。
-- `caisen/migration.py` 与 `docs/adr/0007` 提到的一次性 SQLite 历史迁移入口需要单独运行，服务启动的 `_import_legacy_scan_jobs` 是把旧 `jobs` 表中的 legacy 扫描导入 `scan_runs`。
-- README 提到的 `caisen_test` 集成测试库由 `tests/test_storage_postgres.py` 使用；缺库时按 conftest 约定不会静默替换为内存实现。
+- 扫描：`create_scan_run`、`update_scan_run`、`list_scan_runs(include_small=False)`、`delete_scan_run`、`save_scan_result`、`rank_saved_scan_results`、`interrupt_active_scan_runs`、`import_legacy_scan_jobs`、`compact_completed_scan_job`。
+- 扫描查询：`query_scan_results(...)` 接受 `quality_filters`、`sort` 等；action 为 `CONSIDER_BUY`/`WATCH` 且存在 pattern_types/timeframes/质量条件时要求同一形态 `decision_pattern=true`（Action-Shape Linkage）；支持 7 个质量排序键（缺失值最后）；排序键非法抛 `ValueError("invalid scan result sort")`。
+- 提醒池/飞书：`query_neckline_1d_candidates`、`save_neckline_snapshots`、`list/get_neckline_snapshot`、`list/get/upsert/mark_removed alert_pool_entry`、`get/save_alert_pool_config`、`get/save_feishu_delivery_state`、`has/record_alert_dedup`、`record_callback_event_if_new`。
+- 形态/生命周期：`save_patterns` 事务内写 snapshots/patterns 与 append-only 事件，不可变字段冲突抛 `LifecycleEventConflict`。
 
 ## 测试与出处
 
-- 单元与集成：`tests/test_storage_unit.py`、`tests/test_storage_postgres.py`、`tests/test_store.py`、`tests/test_scan_summary_storage.py`、`tests/test_migration.py`。
-- 迁移：`alembic.ini`、`caisen/storage/migrations/`。
+- `tests/test_storage_unit.py`、`tests/test_storage_postgres.py`、`tests/test_store.py`、`tests/test_scan_summary_storage.py`、`tests/test_scan_quality_filters_api.py`、`tests/test_neckline_storage.py`、`tests/test_migration.py`。

@@ -1,12 +1,15 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as echarts from 'echarts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
+  enrollAlertPoolSymbol,
+  fetchAlertPool,
   getAnalysis,
   getJob,
   getScanResults,
   listScans,
+  removeAlertPoolSymbol,
   startDataRefresh,
   type AnalysisPattern,
   type AnalysisResponse,
@@ -105,9 +108,16 @@ function toPatternLike(pattern: AnalysisPattern, overridePlan?: TradePlanLike | 
 
 export function DetailPage() {
   const [searchParams, setSearchParams] = useSearchParams();
+  const searchParamsRef = useRef(searchParams);
+  searchParamsRef.current = searchParams;
   const navigate = useNavigate();
   const location = useLocation();
   const [compareOpen, setCompareOpen] = useState(false);
+  const queryClient = useQueryClient();
+  const detailPoolQuery = useQuery({
+    queryKey: ['alert-pool', 'active'],
+    queryFn: () => fetchAlertPool('active'),
+  });
   const scanReturn = (location.state as ScanReturnLocationState | null)?.fromScan;
   const returnRaw = searchParams.get('return');
   const returnSearch = decodeReturnParam(returnRaw);
@@ -138,6 +148,38 @@ export function DetailPage() {
   };
 
   const code = searchParams.get('code') || '000001';
+  const isInAlertPool = Boolean(
+    code && detailPoolQuery.data?.items?.some((item) => item.code === code),
+  );
+  const [poolFeedback, setPoolFeedback] = useState<string | null>(null);
+  const poolEnrollMutation = useMutation({
+    mutationFn: () =>
+      enrollAlertPoolSymbol({
+        code,
+        enrolled_via: 'web',
+      }),
+    onSuccess: (entry) => {
+      setPoolFeedback(
+        entry.sync_status === 'conflict'
+          ? `${entry.code} 与 stock-monitor 手动条目冲突，未覆盖`
+          : null,
+      );
+      void queryClient.invalidateQueries({ queryKey: ['alert-pool'] });
+    },
+    onError: (err: Error) => {
+      setPoolFeedback(`纳入失败：${err.message}`);
+    },
+  });
+  const poolRemoveMutation = useMutation({
+    mutationFn: () => removeAlertPoolSymbol(code, 'web'),
+    onSuccess: () => {
+      setPoolFeedback(null);
+      void queryClient.invalidateQueries({ queryKey: ['alert-pool'] });
+    },
+    onError: (err: Error) => {
+      setPoolFeedback(`移出失败：${err.message}`);
+    },
+  });
   const kind = searchParams.get('kind') === 'etf' ? 'etf' : 'stock';
   const timeframe = searchParams.get('timeframe') === '1w' ? '1w' : '1d';
   const urlPatternId = searchParams.get('pattern_id') || '';
@@ -347,6 +389,30 @@ export function DetailPage() {
     );
   }, [clearedSelection, data, urlPatternId, patterns, activePatterns]);
 
+  const { primaryActivePatterns, secondaryFormingNecklines } = useMemo(() => {
+    const formingPure = activePatterns.filter(
+      (p) => p.pattern_type === 'pure_neckline_bottom' && p.state === 'forming',
+    );
+    if (formingPure.length <= 1) {
+      return { primaryActivePatterns: activePatterns, secondaryFormingNecklines: [] as typeof activePatterns };
+    }
+    const watchIds = new Set(
+      (data?.decision?.watch ?? []).map((w) => (w as { pattern_id?: string }).pattern_id),
+    );
+    const primary =
+      formingPure.find((p) => watchIds.has(p.pattern_id)) ||
+      formingPure[0];
+    const secondary = formingPure.filter((p) => p.pattern_id !== primary.pattern_id);
+    const secondaryIds = new Set(secondary.map((p) => p.pattern_id));
+    return {
+      primaryActivePatterns: activePatterns.filter((p) => !secondaryIds.has(p.pattern_id)),
+      secondaryFormingNecklines: secondary,
+    };
+  }, [activePatterns, data]);
+  const secondarySelected = secondaryFormingNecklines.some(
+    (p) => p.pattern_id === selectedPattern?.pattern_id,
+  );
+
   // Auto-zoom to selected pattern when data or selectedPattern changes
   useEffect(() => {
     if (!data || !selectedPattern) {
@@ -374,9 +440,10 @@ export function DetailPage() {
   // Debounced URL sync for chart viewport (replace: true so Back stack stays clean)
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      const curRange = searchParams.get('range') || '';
-      const curCenter = searchParams.get('center') || '';
-      const curBars = searchParams.get('bars') || '';
+      const latestParams = searchParamsRef.current;
+      const curRange = latestParams.get('range') || '';
+      const curCenter = latestParams.get('center') || '';
+      const curBars = latestParams.get('bars') || '';
       const nextCenter =
         chartCenter !== null && Number.isFinite(chartCenter)
           ? String(Math.round(chartCenter))
@@ -386,7 +453,7 @@ export function DetailPage() {
           ? String(Math.round(customWindowBars))
           : '';
       if (curRange === rangePreset && curCenter === nextCenter && curBars === nextBars) return;
-      const next = new URLSearchParams(searchParams);
+      const next = new URLSearchParams(latestParams);
       if (rangePreset) next.set('range', rangePreset);
       else next.delete('range');
       if (nextCenter) next.set('center', nextCenter);
@@ -676,7 +743,7 @@ export function DetailPage() {
       applySymbolParams(code, kind, pattern.timeframe === '1w' ? '1w' : '1d', patternId);
       return;
     }
-    const next = new URLSearchParams(searchParams);
+    const next = new URLSearchParams(searchParamsRef.current);
     next.set('pattern_id', patternId);
     setSearchParams(next);
     if (data && allBars.length) {
@@ -910,6 +977,27 @@ export function DetailPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {code && (
+            <button
+              type="button"
+              disabled={poolEnrollMutation.isPending || poolRemoveMutation.isPending}
+              onClick={() =>
+                isInAlertPool ? poolRemoveMutation.mutate() : poolEnrollMutation.mutate()
+              }
+              className={`rounded-lg border px-2.5 py-1.5 font-medium transition-colors disabled:opacity-50 ${
+                isInAlertPool
+                  ? 'border-emerald-700 bg-emerald-700 text-white'
+                  : 'border-slate-300 bg-white text-slate-700 hover:border-emerald-700'
+              }`}
+            >
+              {isInAlertPool ? '已在提醒池（移出）' : '+ 纳入提醒池'}
+            </button>
+          )}
+          {poolFeedback && (
+            <span className="text-[11px] text-amber-700" role="alert">
+              {poolFeedback}
+            </span>
+          )}
           <button
             type="button"
             aria-pressed={isCompared}
@@ -1188,7 +1276,7 @@ export function DetailPage() {
       {/* Pattern Cards */}
       {data && (
         <div className="space-y-3">
-          {activePatterns.map((p) => (
+          {primaryActivePatterns.map((p) => (
             <PatternCard
               key={p.pattern_id || `${p.pattern_type}-${p.formed_at}`}
               pattern={p}
@@ -1197,6 +1285,28 @@ export function DetailPage() {
               onSelect={() => handleShowPattern(p)}
             />
           ))}
+
+          {secondaryFormingNecklines.length > 0 && (
+            <details
+              className="rounded-xl border border-slate-200 bg-white p-4"
+              open={secondarySelected}
+            >
+              <summary className="cursor-pointer text-sm font-semibold text-slate-800">
+                其他候选颈线（{secondaryFormingNecklines.length}）
+              </summary>
+              <div className="mt-3 space-y-3">
+                {secondaryFormingNecklines.map((p) => (
+                  <PatternCard
+                    key={p.pattern_id || `${p.pattern_type}-${p.formed_at}`}
+                    pattern={p}
+                    watch={watchForPattern(p)}
+                    selected={p.pattern_id === selectedPattern?.pattern_id}
+                    onSelect={() => handleShowPattern(p)}
+                  />
+                ))}
+              </div>
+            </details>
+          )}
 
           {activePatterns.length === 0 && (
             <p className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">

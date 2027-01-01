@@ -22,6 +22,7 @@ from .routers import (
     health_router,
     jobs_router,
     market_data_router,
+    neckline_alerts_router,
     scan_router,
 )
 from .runtime import PROJECT_ROOT, ApiRuntimeContext, get_runtime, set_runtime
@@ -62,7 +63,7 @@ def _resolve_index_html() -> str:
 
 
 def home() -> FileResponse:
-    return FileResponse(_resolve_index_html())
+    return FileResponse(_resolve_index_html(), headers={"Cache-Control": "no-cache"})
 
 
 def create_app(runtime: Optional[ApiRuntimeContext] = None) -> FastAPI:
@@ -80,12 +81,13 @@ def create_app(runtime: Optional[ApiRuntimeContext] = None) -> FastAPI:
     if assets_dir.is_dir():
         application.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
     application.add_api_route("/", home, methods=["GET"])
-    for spa_path in ("/scan", "/detail", "/daily-backtest"):
+    for spa_path in ("/scan", "/detail", "/daily-backtest", "/alert-pool"):
         application.add_api_route(spa_path, home, methods=["GET"], include_in_schema=False)
     application.include_router(health_router)
     application.include_router(analysis_router)
     application.include_router(scan_router)
     application.include_router(market_data_router)
+    application.include_router(neckline_alerts_router)
     application.include_router(jobs_router)
     application.include_router(backtest_router)
     return application

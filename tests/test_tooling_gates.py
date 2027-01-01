@@ -27,7 +27,9 @@ def test_bootstrap_worktree_links_runtime_artifacts_idempotently(tmp_path: Path)
     assert first.returncode == 0, first.stderr
     assert (target / "frontend" / "node_modules").is_symlink()
     assert (target / "frontend" / "node_modules").resolve() == (source / "frontend" / "node_modules").resolve()
-    assert (target / "caisen" / "_accel_native.so").is_symlink()
+    assert (target / "caisen" / "_accel_native.so").is_file()
+    assert not (target / "caisen" / "_accel_native.so").is_symlink()
+    assert (target / "caisen" / "_accel_native.so").read_bytes() == b"so-bytes"
     assert (target / ".venv").is_symlink()
 
     second = subprocess.run(["sh", str(script), str(target)], env=env, capture_output=True, text=True)

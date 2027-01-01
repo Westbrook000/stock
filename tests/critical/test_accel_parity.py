@@ -7,6 +7,7 @@ import pandas as pd
 from caisen import _accel
 from caisen.pattern_engine.session import generate_daily_signals_boundary_first
 from caisen.research_config import (
+    MARKET_RECOGNITION_EXPERIMENT,
     RecognitionExperimentConfig,
     recognition_experiment,
     resolve_named_experiment,
@@ -70,9 +71,11 @@ def test_c99_accel_matches_pure_python_across_all_active_patterns(monkeypatch):
 
     spring_cfg = resolve_named_experiment("pure_neckline_bottom_v6_support_spring")
     flag_cfg = resolve_named_experiment("pure_neckline_bottom_v6_flag_a1")
+    market_cfg = resolve_named_experiment(MARKET_RECOGNITION_EXPERIMENT)
 
     for bars, cfg in [
         (_make_pure_neckline_and_triangle_bars(), spring_cfg),
+        (_make_pure_neckline_and_triangle_bars(), market_cfg),
         (_make_spring_bars(), spring_cfg),
         (_make_bull_flag_bars(lo0=10.0, hi0=12.0), flag_cfg),
     ]:

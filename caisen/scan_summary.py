@@ -267,6 +267,11 @@ def extract_pattern_quality(
         if isinstance(touch_count, int) and not isinstance(touch_count, bool) and touch_count > 0:
             quality["touch_count"] = touch_count
 
+        if ptype == "pure_neckline_bottom":
+            gap_ratio = _finite_float(td.get("max_touch_gap_ratio"))
+            if gap_ratio is not None:
+                quality["max_touch_gap_ratio"] = round(gap_ratio, 6)
+
         pos_ratio = _finite_float(
             lp.get("position_ratio", lp.get("pos_ratio", main_lp.get("position_ratio", main_lp.get("pos_ratio"))))
         )

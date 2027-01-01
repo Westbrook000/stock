@@ -36,3 +36,17 @@ def isolate_caisen_test_state(request):
                 yield
             finally:
                 _reset_api_runtime()
+
+
+@pytest.fixture(autouse=True)
+def block_live_symbol_name_fetches(monkeypatch):
+    """Fail fast if a test accidentally triggers live AkShare symbol-name fetches."""
+    from caisen.market_data import names as symbol_names
+
+    def _blocked_fetch():
+        raise RuntimeError(
+            "Live network fetch_symbol_names() is blocked in unit tests; "
+            "pass provider= or stub update_symbol_names"
+        )
+
+    monkeypatch.setattr(symbol_names, "fetch_symbol_names", _blocked_fetch)

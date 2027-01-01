@@ -50,6 +50,13 @@ else
     echo "WARN: pyright not found; skipping type check (run 'uv sync' to enable)." >&2
 fi
 
+if [ -f caisen/_accel.c ] && command -v cc >/dev/null 2>&1; then
+    if [ -L caisen/_accel_native.so ] || [ ! -f caisen/_accel_native.so ] || [ caisen/_accel.c -nt caisen/_accel_native.so ]; then
+        rm -f caisen/_accel_native.so
+        cc -O3 -shared -fPIC -o caisen/_accel_native.so caisen/_accel.c -lm
+    fi
+fi
+
 # pytest uses a nonzero exit code for test, collection, and infrastructure failures.
 if [ "${CAISEN_INCLUDE_SLOW:-0}" = "1" ]; then
     "$PYTHON_BIN" -m pytest -n auto --dist loadgroup "$@"

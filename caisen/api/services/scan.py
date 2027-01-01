@@ -329,9 +329,87 @@ def _analyze_scan_instrument(
             )
             if quality is not None:
                 item["quality"] = quality
+        # Build neckline snapshot with full 1d pure_neckline_bottom quality, thumbnail, and
+        # drawing anchors preserved even if 1w won the by_type=True representative slot.
+        neckline_snapshot: Optional[Dict[str, Any]] = None
+        try:
+            import re as _re
+
+            from caisen.services.neckline_alerts import build_snapshot_from_scan_row
+
+            snap_patterns = list(representatives)
+            existing_pids = {str(p.get("pattern_id") or "") for p in snap_patterns}
+            if "1d" in pattern_bars_by_tf:
+                dates_1d = dates_by_tf.get("1d") or {
+                    str(pd.Timestamp(day).date()): i
+                    for i, day in enumerate(pattern_bars_by_tf["1d"]["date"])
+                }
+                for pat in all_patterns:
+                    if pat.pattern_type != "pure_neckline_bottom" or pat.timeframe != "1d":
+                        continue
+                    anchors_out: List[Dict[str, Any]] = []
+                    kp: Dict[str, Any] = cast(Dict[str, Any], getattr(pat, "key_points", None) or {})
+                    for k, val in kp.items():
+                        if not _re.fullmatch(r"pivot_\d+_date", str(k)) or not val:
+                            continue
+                        base = str(k)[:-5]
+                        price_raw: Any = kp.get(base)
+                        if isinstance(price_raw, dict):
+                            price_raw = cast(Dict[str, Any], price_raw).get("price")
+                        if isinstance(price_raw, (int, float)):
+                            anchors_out.append({"date": str(val)[:10], "price": float(price_raw)})
+                    anchors_out.sort(key=lambda a: str(a["date"]))
+                    raw_ev: Any = getattr(pat, "evidence", None) or []
+                    ev_map: Dict[str, Any] = {}
+                    for item in cast(List[Any], raw_ev):
+                        if isinstance(item, dict):
+                            ev_item = cast(Dict[str, Any], item)
+                            ev_map[str(ev_item.get("code"))] = ev_item.get("value")
+                    raw_ms: Any = ev_map.get("main_structure")
+                    bottom_price: Any = (
+                        cast(Dict[str, Any], raw_ms).get("support_lower")
+                        if isinstance(raw_ms, dict)
+                        else None
+                    )
+                    if pat.pattern_id in existing_pids:
+                        for sp in snap_patterns:
+                            if str(sp.get("pattern_id") or "") == pat.pattern_id:
+                                sp["neckline_anchors"] = anchors_out
+                                sp["structure_bottom_price"] = bottom_price
+                                break
+                    else:
+                        extra_q = extract_pattern_quality(
+                            pat,
+                            bars=pattern_bars_by_tf["1d"],
+                            by_date=dates_1d,
+                        )
+                        extra_geom = pattern_thumbnail(
+                            pat,
+                            pattern_bars_by_tf["1d"],
+                            dates_1d,
+                        )
+                        snap_patterns.append(
+                            {
+                                "pattern_id": pat.pattern_id,
+                                "pattern_type": pat.pattern_type,
+                                "timeframe": pat.timeframe,
+                                "quality": extra_q or {},
+                                "thumbnail": extra_geom,
+                                "neckline_anchors": anchors_out,
+                                "structure_bottom_price": bottom_price,
+                            }
+                        )
+            snap_row = dict(row)
+            snap_row["patterns"] = snap_patterns
+            neckline_snapshot = build_snapshot_from_scan_row("", snap_row)
+        except Exception:
+            neckline_snapshot = None
         row.update(summary_version=2, patterns=representatives)
         summary = scan_summary(row)
-        return {**summary, "rank": decision["rank"]}, bool(daily_result.warnings)
+        result_row: Dict[str, Any] = {**summary, "rank": decision["rank"]}
+        if neckline_snapshot is not None:
+            result_row["_neckline_snapshot"] = neckline_snapshot
+        return result_row, bool(daily_result.warnings)
     except Exception as exc:
         summary = scan_summary(
             {
@@ -425,6 +503,7 @@ def _scan_worker(
                             interrupted = True
                             continue
                         row, has_warnings = future.result()
+                        neckline_snapshot = row.pop("_neckline_snapshot", None)
                         warning_count += int(has_warnings is True)
                         summary = scan_summary(row)
                         records[index] = {
@@ -434,6 +513,22 @@ def _scan_worker(
                         }
                         if persist_history:
                             save_scan_result(job_id, index, summary)
+                            if isinstance(neckline_snapshot, dict):
+                                snap_dict = cast(Dict[str, Any], neckline_snapshot)
+                                try:
+                                    from caisen.storage import resolve_repository
+
+                                    snap_dict["run_id"] = job_id
+                                    resolve_repository().save_neckline_snapshots(job_id, [snap_dict])
+                                except Exception as snap_exc:
+                                    import logging
+
+                                    logging.getLogger(__name__).warning(
+                                        "Failed to persist neckline snapshot for %s/%s: %s",
+                                        job_id,
+                                        snap_dict.get("code"),
+                                        snap_exc,
+                                    )
                         completed += 1
                         _scan_progress(job_id, completed - 1, len(instruments), persist_history)
                         if interrupted or stop_event.is_set():
@@ -677,6 +772,7 @@ def scan_results_service(
     max_bottom_position_ratio: Optional[float] = None,
     min_prepattern_drawdown: Optional[float] = None,
     min_bottom_touch_count: Optional[int] = None,
+    max_touch_gap_ratio: Optional[float] = None,
     max_spring_position_ratio: Optional[float] = None,
     min_spring_touch_count: Optional[int] = None,
     min_spring_formation_days: Optional[int] = None,
@@ -709,6 +805,7 @@ def scan_results_service(
         "max_bottom_position_ratio": max_bottom_position_ratio,
         "min_prepattern_drawdown": min_prepattern_drawdown,
         "min_bottom_touch_count": min_bottom_touch_count,
+        "max_touch_gap_ratio": max_touch_gap_ratio,
         "max_spring_position_ratio": max_spring_position_ratio,
         "min_spring_touch_count": min_spring_touch_count,
         "min_spring_formation_days": min_spring_formation_days,

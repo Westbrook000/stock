@@ -235,4 +235,32 @@ describe('scanResults helpers', () => {
     );
     expect(chips.map((c) => c.label)).toEqual(['大底位阶 ≤ 29%', '旗杆涨幅 ≥ 14%']);
   });
+
+  it('includes max_touch_gap_ratio in curated preset, query builder, and preset comparison', () => {
+    expect(CURATED_QUALITY_PRESET.max_touch_gap_ratio).toBe('0.72');
+    const query = new URLSearchParams(
+      buildScanResultsQuery({
+        page: 1,
+        sort: 'max_touch_gap_ratio',
+        order: 'asc',
+        max_touch_gap_ratio: '0.72',
+      }),
+    );
+    expect(query.get('max_touch_gap_ratio')).toBe('0.72');
+    expect(query.get('sort')).toBe('max_touch_gap_ratio');
+    expect(query.get('order')).toBe('asc');
+
+    expect(
+      isCuratedQualityPreset({
+        ...CURATED_QUALITY_PRESET,
+        max_touch_gap_ratio: '0.80',
+      }),
+    ).toBe(false);
+    expect(
+      isCuratedQualityPreset({
+        ...CURATED_QUALITY_PRESET,
+        max_touch_gap_ratio: '',
+      }),
+    ).toBe(false);
+  });
 });

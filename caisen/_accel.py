@@ -86,6 +86,7 @@ def _load_lib():
         ctypes.c_int32,   # min_span_months
         ctypes.c_int32,   # min_span_days
         ctypes.c_double,  # min_departure_atr
+        ctypes.c_double,  # min_gap_span_ratio
         ctypes.c_int,     # use_annualized_slope
         ctypes.c_double,  # max_annual_decline
         ctypes.c_double,  # max_annual_rise
@@ -199,6 +200,7 @@ def _load_lib():
         ctypes.c_double,  # interior_pos_min
         ctypes.c_double,  # interior_pos_max
         ctypes.c_double,  # min_departure_atr
+        ctypes.c_double,  # min_gap_span_ratio
         ctypes.c_int,     # use_annualized_slope
         ctypes.c_double,  # max_annual_decline
         ctypes.c_double,  # max_annual_rise
@@ -207,6 +209,7 @@ def _load_lib():
         ctypes.c_double,  # max_decline
         ctypes.c_double,  # max_rise
         ctypes.c_double,  # tick_size
+        ctypes.c_double,  # max_touch_gap_ratio
         c_f64_p,          # out_pair_min_low
         c_i32_p,          # out_set_offsets
         c_i32_p,          # out_set_indices
@@ -269,6 +272,7 @@ def discover_max_touch_sets(
     max_cumulative_rise: float,
     max_decline: float,
     max_rise: float,
+    min_gap_span_ratio: float = 0.0,
 ):
     lib = _load_lib()
     if lib is None:
@@ -312,6 +316,7 @@ def discover_max_touch_sets(
             int(min_span_months),
             int(min_span_days),
             float(min_departure_atr),
+            float(min_gap_span_ratio),
             1 if use_annualized_slope else 0,
             float(max_annual_decline),
             float(max_annual_rise),
@@ -370,7 +375,9 @@ def discover_and_solve_max_touch_candidates(
     max_decline: float,
     max_rise: float,
     tick_size: float,
+    max_touch_gap_ratio: float = 1.0,
     cache_ptr=None,
+    min_gap_span_ratio: float = 0.0,
 ):
     lib = _load_lib()
     if lib is None:
@@ -437,6 +444,7 @@ def discover_and_solve_max_touch_candidates(
             int_lo,
             int_hi,
             float(min_departure_atr),
+            float(min_gap_span_ratio),
             1 if use_annualized_slope else 0,
             float(max_annual_decline),
             float(max_annual_rise),
@@ -445,6 +453,7 @@ def discover_and_solve_max_touch_candidates(
             float(max_decline),
             float(max_rise),
             float(tick_size),
+            float(max_touch_gap_ratio),
             pair_min_mat.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
             out_offsets.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
             out_indices.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),

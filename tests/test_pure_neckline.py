@@ -976,4 +976,498 @@ def test_pure_neckline_and_bull_flag_invalidation_use_atr_2_5_and_half_atr_buffe
     assert pure_invalidation["threshold_basis"] == "dynamic"
 
 
+def test_production_default_slope_and_touch_gap_ratio_config():
+    from caisen.research_config import (
+        MARKET_RECOGNITION_EXPERIMENT,
+        recognition_context_snapshot,
+        recognition_experiment,
+        resolve_named_experiment,
+    )
+
+    cfg = resolve_named_experiment(MARKET_RECOGNITION_EXPERIMENT)
+    assert cfg is not None
+    assert cfg.pure_neckline_max_annual_decline == pytest.approx(0.15)
+    assert cfg.pure_neckline_max_cumulative_decline == pytest.approx(0.35)
+    assert cfg.pure_neckline_max_touch_gap_ratio == pytest.approx(0.80)
+    assert "pure_neckline_max_touch_gap_ratio" in cfg.cache_key()
+    with recognition_experiment(cfg):
+        snap = recognition_context_snapshot()
+    exp_snap = snap["recognition_experiment"]
+    assert isinstance(exp_snap, dict)
+    assert exp_snap["experiment_id"] == cfg.experiment_id
+    assert exp_snap["pure_neckline_params"]["max_touch_gap_ratio"] == pytest.approx(0.80)
+
+    with pytest.raises(ValueError, match="pure_neckline_max_touch_gap_ratio"):
+        from dataclasses import replace
+        replace(cfg, pure_neckline_max_touch_gap_ratio=0.0)
+
+
+def test_touch_gap_ratio_cap_rejects_clustered_candidate_and_preserves_parity(monkeypatch):
+    from caisen import _accel
+    from caisen.research_config import resolve_named_experiment
+
+    cfg = resolve_named_experiment("pure_neckline_bottom_v6_max_touch")
+    assert cfg is not None
+
+    def _run_session(bars: pd.DataFrame, timeframe: str, disable_accel: bool):
+        monkeypatch.setattr(_accel, "_LOAD_ATTEMPTED", False)
+        monkeypatch.setattr(_accel, "_LIB", None)
+        if disable_accel:
+            monkeypatch.setenv("CAISEN_DISABLE_ACCEL", "1")
+        else:
+            monkeypatch.delenv("CAISEN_DISABLE_ACCEL", raising=False)
+        with recognition_experiment(cfg):
+            rec = recognize_daily_history(
+                bars,
+                "600123",
+                "stock",
+                timeframe=timeframe,
+                scan_pattern_types={"pure_neckline_bottom"},
+            )
+        pure_sigs = [s for s in rec["signals"] if "pure_neckline_bottom" in s["pattern_types"]]
+        return [s["primary_pattern_id"] for s in pure_sigs], len(rec.get("signals", []))
+
+    # Clustered right-tail touches on daily bars (gap ratio ~ 0.90 > 0.80) -> rejected by both C99 & Python
+    clustered_daily = _build_3touch_scenario(
+        num_days=260,
+        touch_indices=(20, 175, 192),
+        breakout_index=210,
+    )
+    assert _run_session(clustered_daily, "1d", False)[0] == []
+    assert _run_session(clustered_daily, "1d", True)[0] == []
+
+    # Evenly spaced touches on daily bars (gap ratio ~ 0.50 <= 0.80) -> accepted with C99/Python parity
+    even_daily = _build_3touch_scenario(
+        num_days=260,
+        touch_indices=(25, 105, 185),
+        breakout_index=210,
+    )
+    c_ids, c_ev = _run_session(even_daily, "1d", False)
+    py_ids, py_ev = _run_session(even_daily, "1d", True)
+    assert len(c_ids) >= 1
+    assert c_ids == py_ids
+    assert c_ev == py_ev
+
+    # Clustered touches on weekly bars -> rejected by both C99 & Python
+    start_w = date(2020, 1, 3)
+    w_rows = []
+    for i in range(110):
+        d = (start_w + timedelta(weeks=i)).isoformat()
+        c = 11.0
+        h = 11.2
+        lo = 10.6
+        if i == 5:
+            h = 24.0
+            c = 11.0
+        elif i in (20, 82, 87):
+            c = 12.6
+            h = 13.0
+        elif i >= 95:
+            c = 14.5
+            h = 14.8
+            lo = 14.0
+        else:
+            lo = 9.8
+        w_rows.append((d, c, max(c, h), min(c, lo), c, 100000.0))
+    clustered_weekly = pd.DataFrame(w_rows, columns=pd.Index(["date", "open", "high", "low", "close", "volume"]))
+    assert _run_session(clustered_weekly, "1w", False)[0] == []
+    assert _run_session(clustered_weekly, "1w", True)[0] == []
+
+
+def test_equal_touch_geom_rank_prefers_flatter_and_more_uniform_over_residual():
+    import numpy as np
+    from caisen.pattern_engine.pure_neckline import PureNecklineTracker
+    from caisen.research_config import resolve_named_experiment
+    from caisen.schemas import Pivot
+
+    cfg = resolve_named_experiment("pure_neckline_bottom_v6_max_touch")
+    assert cfg is not None
+    tracker = PureNecklineTracker("600124", "stock", "1d", 0.01, cfg, {})
+
+    start = pd.Timestamp("2025-01-01")
+    dates = [str((start + pd.Timedelta(days=i)).date()) for i in range(380)]
+    n = len(dates)
+    atr_arr = np.full(n, 0.3, dtype=float)
+    tolerances = np.full(n, 0.15, dtype=float)
+    close_arr = np.full(n, 8.0, dtype=float)
+
+    # Candidate A: flat (0%/yr), uniform (gap=0.50), slightly higher residual (0.10)
+    flat_line = {"slope": 0.0, "intercept": 10.0}
+    flat_indices = (0, 180, 360)
+    flat_grouped = [
+        (
+            Pivot(
+                index=i,
+                date=dates[i],
+                price=10.1,
+                kind="high",
+                scale="neckline_test_2ATR",
+                confirmed_at=i + 2,
+                confirmed_date=dates[i + 2],
+            ),
+            0.15,
+            0.10,
+            "high",
+            10.1,
+        )
+        for i in flat_indices
+    ]
+    high_flat = np.full(n, 8.5, dtype=float)
+    body_flat = np.full(n, 8.4, dtype=float)
+    cand_flat = tracker._register_candidate(
+        flat_grouped, flat_line, "supply_corridor", "max_touch_high_tip",
+        n - 1, dates, high_flat, close_arr, atr_arr, body_flat, tolerances,
+        {(0, 180): 8.0, (180, 360): 8.0}, {}, {}, {},
+    )
+    assert cand_flat is not None
+
+    # Candidate B: steeper (-12%/yr), less uniform (gap=0.75), zero residual
+    slope_b = -0.12 / 360.0 * 10.0
+    steep_line = {"slope": slope_b, "intercept": 10.0}
+    steep_indices = (0, 270, 360)
+    steep_grouped = [
+        (
+            Pivot(
+                index=i,
+                date=dates[i],
+                price=slope_b * i + 10.0,
+                kind="high",
+                scale="neckline_test_2ATR",
+                confirmed_at=i + 2,
+                confirmed_date=dates[i + 2],
+            ),
+            0.15,
+            0.0,
+            "high",
+            slope_b * i + 10.0,
+        )
+        for i in steep_indices
+    ]
+    cand_steep = tracker._register_candidate(
+        steep_grouped, steep_line, "supply_corridor", "max_touch_high_tip",
+        n - 1, dates, high_flat, close_arr, atr_arr, body_flat, tolerances,
+        {(0, 270): 7.0, (270, 360): 7.0}, {}, {}, {},
+    )
+    assert cand_steep is not None
+    assert cand_flat["score"] < cand_steep["score"]
+
+    # F5: 2-year+ base (span_years=2, 3 touches) outranks 1-year base (span_years=1, 4 touches)
+    start_long = pd.Timestamp("2023-01-01")
+    dates_long = [str((start_long + pd.Timedelta(days=i)).date()) for i in range(820)]
+    nl = len(dates_long)
+    arr_atr_l = np.full(nl, 0.3, dtype=float)
+    arr_tol_l = np.full(nl, 0.15, dtype=float)
+    arr_close_l = np.full(nl, 8.0, dtype=float)
+    arr_high_l = np.full(nl, 8.5, dtype=float)
+    arr_body_l = np.full(nl, 8.4, dtype=float)
+
+    g_2y = [
+        (Pivot(index=i, date=dates_long[i], price=10.0, kind="high", scale="neckline_test_2ATR",
+               confirmed_at=i + 2, confirmed_date=dates_long[i + 2]), 0.15, 0.0, "high", 10.0)
+        for i in (0, 400, 760)
+    ]
+    cand_2y = tracker._register_candidate(
+        g_2y, {"slope": 0.0, "intercept": 10.0}, "supply_corridor", "max_touch_high_tip",
+        nl - 1, dates_long, arr_high_l, arr_close_l, arr_atr_l, arr_body_l, arr_tol_l,
+        {(0, 400): 8.0, (400, 760): 8.0}, {}, {}, {},
+    )
+    g_1y_4t = [
+        (Pivot(index=i, date=dates_long[i], price=10.0, kind="high", scale="neckline_test_2ATR",
+               confirmed_at=i + 2, confirmed_date=dates_long[i + 2]), 0.15, 0.0, "high", 10.0)
+        for i in (0, 120, 260, 400)
+    ]
+    cand_1y_4t = tracker._register_candidate(
+        g_1y_4t, {"slope": 0.0, "intercept": 10.0}, "supply_corridor", "max_touch_high_tip",
+        nl - 1, dates_long, arr_high_l, arr_close_l, arr_atr_l, arr_body_l, arr_tol_l,
+        {(0, 120): 8.0, (120, 260): 8.0, (260, 400): 8.0}, {}, {}, {},
+    )
+    assert cand_2y is not None and cand_1y_4t is not None
+    assert cand_2y["score"][0] == -2
+    assert cand_1y_4t["score"][0] == -1
+    assert cand_2y["score"] < cand_1y_4t["score"]
+
+
+def test_export_forming_patterns_exports_waiting_and_dedups_without_shadowing():
+    from caisen.pattern_engine.pure_neckline import PureNecklineTracker
+    from caisen.pattern_engine.session import DailyRecognitionSession
+    from caisen.pattern_engine.structure_boundary import start_confirmation_attempt
+    from caisen.research_config import resolve_named_experiment
+    from caisen.schemas import Pivot
+
+    cfg = resolve_named_experiment("pure_neckline_bottom_v6_max_touch")
+    assert cfg is not None
+
+    start = pd.Timestamp("2024-01-01")
+    n = 300
+    dates = [str((start + pd.Timedelta(days=i)).date()) for i in range(n)]
+    session = DailyRecognitionSession("600888", "stock", tick_size=0.01)
+    session.date_strings = dates
+    session.atr_values = [0.40] * n
+    session.high_values = [10.0] * n
+    session.low_values = [8.0] * n
+    session.close_values = [9.80] * n
+    session.bars = [{"date": d, "open": 9.8, "high": 10.0, "low": 8.0, "close": 9.8} for d in dates]
+
+    tracker = PureNecklineTracker("600888", "stock", "1d", 0.01, cfg, {})
+    tracker.prefix_min_low = 8.0
+    tracker.prefix_max_high = 25.0
+
+    def _mk_cand(cid: str, idxs: tuple[int, int, int], level: float, score: tuple, waiting: bool = False):
+        p0 = Pivot(idxs[0], dates[idxs[0]], level, "high", idxs[0] + 2, dates[idxs[0] + 2], scale="neckline_test_2ATR")
+        p2 = Pivot(idxs[2], dates[idxs[2]], level, "high", idxs[2] + 2, dates[idxs[2] + 2], scale="neckline_test_2ATR")
+        cand = {
+            "candidate_id": cid,
+            "line": {"slope": 0.0, "intercept": level},
+            "first_pivot": p0,
+            "last_pivot": p2,
+            "first_date": dates[idxs[0]],
+            "last_date": dates[idxs[2]],
+            "frozen_index": idxs[2] + 2,
+            "frozen_date": dates[idxs[2] + 2],
+            "touch_span_days": idxs[2] - idxs[0],
+            "tests": [
+                {
+                    "group_id": f"g-{cid}-{k}", "pair_id": cid, "pivot_index": k,
+                    "pivot_date": dates[k], "known_index": k + 2, "known_date": dates[k + 2],
+                    "pivot_scale": "neckline_test_2ATR", "level": level, "departure_atr": 2.0,
+                    "tolerance": 0.2, "normalized_residual": 0.0, "valid": True,
+                    "source_pivot_indices": [k],
+                }
+                for k in idxs
+            ],
+            "score": score,
+            "anchor_mode": "supply_corridor",
+            "fit_source": "max_touch_high_tip",
+        }
+        if waiting:
+            att, _ = start_confirmation_attempt(
+                cid, 0.0, level, n - 2, dates[n - 2], level - 0.1, level, level + 0.1, 0.40, 0.01, 1.0, 2.0
+            )
+            assert att is not None
+            cand["_confirmation_attempt"] = att
+        return cand
+
+    # 1) Far #1 candidate (level=11.50, distance=4.25 ATR)
+    # 2) Near duplicate of #1 (level=11.55, within 0.5 ATR & 100% touch overlap) -> deduped
+    # 3) Near #2 WATCH candidate (level=10.20, distance=1.0 ATR <= 2 ATR) -> NOT shadowed!
+    # 4) Waiting candidate (level=9.60, close 9.80 >= 9.60, attempt.state=='waiting') -> exported FIRST!
+    tracker.active_candidates = [
+        _mk_cand("far-1", (20, 120, 220), 11.50, (-1, -3, 0.25, 0.0, -200, -220, 20)),
+        _mk_cand("far-dup", (20, 120, 220), 11.55, (-1, -3, 0.26, 0.0, -200, -220, 20)),
+        _mk_cand("near-watch", (40, 140, 240), 10.20, (0, -3, 0.25, 0.0, -200, -240, 40)),
+        _mk_cand("wait-brk", (60, 160, 260), 9.60, (0, -3, 0.30, 0.0, -200, -260, 60), waiting=True),
+    ]
+    exported = tracker.export_forming_patterns(session)
+    exported_ids = [p.pattern_id for p in exported]
+    assert len(exported) == 3
+    assert "60-260:forming" in exported_ids[0]
+    assert "40-240:forming" in exported_ids[1]
+    assert "20-220:forming" in exported_ids[2]
+    assert all(p.neckline is not None and p.neckline["intercept"] != 11.55 for p in exported)
+    wait_ev = {e["code"]: e["value"] for e in exported[0].evidence}
+    assert wait_ev["neckline_breakout_attempt"]["state"] == "waiting"
+
+
+def test_post_freeze_extension_ignores_slope_recheck_and_formation_low_dip():
+    from caisen.pattern_engine.pure_neckline import PureNecklineTracker
+    from caisen.pattern_engine.session import DailyRecognitionSession
+    from caisen.research_config import resolve_named_experiment
+    from caisen.schemas import Pivot
+
+    cfg = resolve_named_experiment("pure_neckline_bottom_v6_max_touch")
+    assert cfg is not None
+
+    # Build 260 daily bars starting 2025-01-01; frozen line drops steeply enough that by bar 259
+    # cumulative decline exceeds -35%, while formation period [0..180] was valid (-15%/yr).
+    start = pd.Timestamp("2025-01-01")
+    n_ext = 920
+    dates_ext = [str((start + pd.Timedelta(days=i)).date()) for i in range(n_ext)]
+    slope = -3.4 / 800.0  # at bar 800: 6.60 (-34% <= 35%); at bar 900: 6.175 (-38.25% > 35%!)
+    session = DailyRecognitionSession("600777", "stock", tick_size=0.01)
+    session.date_strings = dates_ext
+    session.atr_values = [0.25] * n_ext
+    session.high_values = [6.0] * n_ext
+    # Brief dip below formation-period low (5.0 -> 4.8) after bar 800; rel_height = (6.175-4.8)/4.8 = 0.286
+    lows = [5.0] * n_ext
+    lows[850] = 4.8
+    session.low_values = lows
+    closes = [5.8] * n_ext
+    closes[-1] = 5.95
+    session.close_values = closes
+    session.bars = [
+        {"date": dates_ext[i], "open": closes[i], "high": 6.0, "low": lows[i], "close": closes[i]}
+        for i in range(n_ext)
+    ]
+
+    tracker = PureNecklineTracker("600777", "stock", "1d", 0.01, cfg, {})
+    tracker.prefix_min_low = 4.8
+    tracker.prefix_max_high = 20.0
+    idxs = (0, 400, 800)
+    p0 = Pivot(idxs[0], dates_ext[idxs[0]], 10.0, "high", 2, dates_ext[2], scale="neckline_test_2ATR")
+    p2 = Pivot(idxs[2], dates_ext[idxs[2]], 6.60, "high", 802, dates_ext[802], scale="neckline_test_2ATR")
+    tracker.active_candidates = [{
+        "candidate_id": "ext-past-35",
+        "line": {"slope": slope, "intercept": 10.0},
+        "first_pivot": p0,
+        "last_pivot": p2,
+        "first_date": dates_ext[0],
+        "last_date": dates_ext[800],
+        "frozen_index": 802,
+        "frozen_date": dates_ext[802],
+        "touch_span_days": 800,
+        "tests": [
+            {
+                "group_id": f"g-ext-{k}", "pair_id": "ext-past-35", "pivot_index": k,
+                "pivot_date": dates_ext[k], "known_index": k + 2, "known_date": dates_ext[k + 2],
+                "pivot_scale": "neckline_test_2ATR", "level": slope * k + 10.0, "departure_atr": 2.0,
+                "tolerance": 0.2, "normalized_residual": 0.0, "valid": True,
+                "source_pivot_indices": [k],
+            }
+            for k in idxs
+        ],
+        "score": (-2, -3, 0.40, 0.0, -800, -800, 0),
+        "anchor_mode": "supply_corridor",
+        "fit_source": "max_touch_high_tip",
+    }]
+
+    # Even though cumulative drop at bar 919 is -39.1% (> 35%) and bar 850 dipped below formation low 5.0,
+    # forming export MUST still succeed because extension slope is no longer re-checked.
+    exported = tracker.export_forming_patterns(session)
+    assert len(exported) == 1
+    assert exported[0].state == "forming"
+
+
+def test_scan_summary_projects_max_touch_gap_ratio_for_pure_neckline_only():
+    from caisen.scan_summary import extract_pattern_quality
+
+    pure = {
+        "pattern_id": "p1",
+        "pattern_type": "pure_neckline_bottom",
+        "direction": "bullish",
+        "timeframe": "1d",
+        "state": "confirmed",
+        "formed_at": "2025-01-01",
+        "confirmation_date": "2026-02-01",
+        "neckline": {"slope": 0.0, "intercept": 10.0},
+        "key_points": {"pivot_1_index": 0, "latest_anchor_index": 200},
+        "evidence": [
+            {"code": "touch_distribution", "value": {"independent_test_count": 4, "max_touch_gap_ratio": 0.54321}},
+        ],
+    }
+    tri = {
+        "pattern_id": "t1",
+        "pattern_type": "triangle_bottom",
+        "direction": "bullish",
+        "timeframe": "1d",
+        "state": "confirmed",
+        "formed_at": "2025-01-01",
+        "confirmation_date": "2026-02-01",
+        "neckline": {"slope": 0.0, "intercept": 10.0},
+        "key_points": {"pivot_1_index": 0, "latest_anchor_index": 200},
+        "evidence": [
+            {"code": "touch_distribution", "value": {"independent_test_count": 4, "max_touch_gap_ratio": 0.54321}},
+        ],
+    }
+    pure_q = extract_pattern_quality(pure)
+    tri_q = extract_pattern_quality(tri)
+    assert pure_q is not None
+    assert tri_q is not None
+    assert pure_q["max_touch_gap_ratio"] == pytest.approx(0.54321)
+    assert "max_touch_gap_ratio" not in tri_q
+
+
+def test_market_profile_enables_departure_15atr_and_rel_gap_10pct() -> None:
+    from dataclasses import replace
+
+    from caisen.research_config import (
+        MARKET_RECOGNITION_EXPERIMENT,
+        pure_neckline_bottom_v6_max_touch_experiment,
+        recognition_context_snapshot,
+        recognition_experiment,
+        resolve_named_experiment,
+    )
+
+    legacy = pure_neckline_bottom_v6_max_touch_experiment()
+    assert legacy.pure_neckline_min_departure_atr is None
+    assert legacy.pure_neckline_min_gap_span_ratio == 0.0
+
+    market = resolve_named_experiment(MARKET_RECOGNITION_EXPERIMENT)
+    assert market is not None
+    assert market.pure_neckline_min_departure_atr == pytest.approx(1.5)
+    assert market.pure_neckline_min_gap_span_ratio == pytest.approx(0.10)
+    assert market.cache_key() != replace(market, pure_neckline_min_departure_atr=None).cache_key()
+    assert market.cache_key() != replace(market, pure_neckline_min_gap_span_ratio=0.0).cache_key()
+
+    with recognition_experiment(market):
+        snap = recognition_context_snapshot()
+    rec_exp = snap["recognition_experiment"]
+    assert rec_exp is not None
+    assert rec_exp["pure_neckline_params"]["min_departure_atr"] == pytest.approx(1.5)
+    assert rec_exp["pure_neckline_params"]["min_gap_span_ratio"] == pytest.approx(0.10)
+
+    with pytest.raises(ValueError, match="pure_neckline_min_departure_atr"):
+        replace(legacy, pure_neckline_min_departure_atr=0.0)
+    with pytest.raises(ValueError, match="pure_neckline_min_departure_atr"):
+        replace(legacy, pure_neckline_min_departure_atr=float("nan"))
+    with pytest.raises(ValueError, match="pure_neckline_min_departure_atr"):
+        replace(legacy, pure_neckline_min_departure_atr=float("inf"))
+    with pytest.raises(ValueError, match="pure_neckline_min_gap_span_ratio"):
+        replace(legacy, pure_neckline_min_gap_span_ratio=-0.01)
+    with pytest.raises(ValueError, match="pure_neckline_min_gap_span_ratio"):
+        replace(legacy, pure_neckline_min_gap_span_ratio=1.0)
+
+
+def test_pure_neckline_departure_15atr_and_relative_gap_grouping() -> None:
+    from dataclasses import replace
+
+    import numpy as np
+
+    from caisen.pattern_engine.pure_neckline import PureNecklineTracker
+    from caisen.research_config import pure_neckline_bottom_v6_max_touch_experiment
+    from caisen.schemas import Pivot
+
+    base_cfg = pure_neckline_bottom_v6_max_touch_experiment()
+    cfg_dep15 = replace(base_cfg, pure_neckline_min_departure_atr=1.5)
+    cfg_rel10 = replace(base_cfg, pure_neckline_min_gap_span_ratio=0.10)
+
+    # Departure of 1.2 ATR passes at 1.0 ATR and is rejected at 1.5 ATR
+    pivots = [
+        Pivot(10, "2024-01-15", 10.0, "high", 12, "2024-01-17", "2ATR"),
+        Pivot(25, "2024-02-05", 10.0, "high", 27, "2024-02-07", "2ATR"),
+    ]
+    atr_arr = np.full(40, 1.0, dtype=float)
+    sub_prices = np.array([10.0, 10.0], dtype=float)
+    sub_tol = np.array([0.5, 0.5], dtype=float)
+    devs = np.array([0.0, 0.0], dtype=float)
+    pair_min_low = {(10, 25): 8.8}  # departure = 1.2 ATR
+
+    t_base = PureNecklineTracker("000001", "stock", "1d", 0.01, base_cfg, {})
+    t_dep15 = PureNecklineTracker("000001", "stock", "1d", 0.01, cfg_dep15, {})
+    assert len(t_base._group_independent_touches(
+        pivots, 0, np.array([0, 1]), sub_prices, None, sub_tol, devs, None, 0.0, 10.0, pair_min_low, atr_arr
+    )) == 2
+    assert len(t_dep15._group_independent_touches(
+        pivots, 0, np.array([0, 1]), sub_prices, None, sub_tol, devs, None, 0.0, 10.0, pair_min_low, atr_arr
+    )) == 1
+
+    # Relative gap: eff_gap = max(10, 20) = 20; gap=12 (10->22) is rejected, gap=25 (10->35) passes
+    pivots_gap = [
+        Pivot(10, "2024-01-15", 10.0, "high", 12, "2024-01-17", "2ATR"),
+        Pivot(22, "2024-01-31", 10.0, "high", 24, "2024-02-02", "2ATR"),
+        Pivot(35, "2024-02-19", 10.0, "high", 37, "2024-02-21", "2ATR"),
+        Pivot(210, "2024-11-01", 10.0, "high", 212, "2024-11-05", "2ATR"),
+    ]
+    atr_gap = np.full(220, 1.0, dtype=float)
+    pair_min_gap = {
+        (10, 22): 7.0, (10, 35): 7.0, (10, 210): 7.0,
+        (22, 35): 7.0, (22, 210): 7.0, (35, 210): 7.0,
+    }
+    t_rel10 = PureNecklineTracker("000001", "stock", "1d", 0.01, cfg_rel10, {})
+    grouped_rel = t_rel10._group_independent_touches(
+        pivots_gap, 0, np.array([0, 1, 2, 3]),
+        np.array([10.0, 10.0, 10.0, 10.0]), None, np.array([0.5, 0.5, 0.5, 0.5]),
+        np.array([0.0, 0.0, 0.0, 0.0]), None, 0.0, 10.0, pair_min_gap, atr_gap,
+        min_gap_override=20,
+    )
+    assert [p[0].index for p in grouped_rel] == [10, 35, 210]
 

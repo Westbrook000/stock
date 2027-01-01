@@ -1,7 +1,7 @@
 ---
 title: 规则 inverse_head_shoulders（头肩底涨幅满足计算）
 type: rule
-updated: 2026-12-24
+updated: 2026-12-31
 sources:
   - caisen/rules/patterns.v2.json
   - docs/rule-cards.md
@@ -11,10 +11,10 @@ sources:
 
 # inverse_head_shoulders（头肩底涨幅满足计算）
 
-## 书本定义与来源
+## 目录元数据
 
 - 规则 ID：`inverse_head_shoulders`，别名“头肩底”，方向 bullish。
-- 原书出处：印刷页 75 / PDF 页 90，「头肩底颈线操作示意」，已核验。
+- 来源引用：印刷页 75 / PDF 页 90，「头肩底颈线操作示意」，已核验。
 - 拓扑：左肩、较低的头、右肩及连接两处反弹点的颈线组成底部结构。
 - 确认：收盘突破按两个颈线锚点冻结的颈线；失效—形成中跌破头部，或确认后重新收盘跌回颈线下方。
 - 目标：`head_neckline_projection`（示例 head 60 / neckline 65 / break 65 → 70），确认后可用。
@@ -30,10 +30,6 @@ sources:
 ## 决策 / 目标 / 退出
 
 - 不参与生产决策/回测。
-
-## 现状与差异
-
-- 目录保留审计条目，但当前系统不可识别；`docs/rule-cards.md` 的“当前启用 10 种形态”表述过时。
 
 ## 测试与出处
 

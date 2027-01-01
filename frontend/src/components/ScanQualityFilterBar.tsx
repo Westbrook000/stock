@@ -281,13 +281,22 @@ export function ScanQualityThresholdsGrid({
               {...fieldHandlers}
             />
             <NumericFilterField
+              label="最大触点间隔比 ≤（0.72）"
+              value={draft.max_touch_gap_ratio ?? ''}
+              placeholder="0.72"
+              min={0}
+              max={1}
+              step={0.01}
+              onChange={(v) => setDebouncedField('max_touch_gap_ratio', v)}
+              {...fieldHandlers}
+            />
+            <NumericFilterField
               label="前置回撤 ≥（0.40=40%）"
               value={draft.min_prepattern_drawdown ?? ''}
               placeholder="0.40"
               min={0}
               max={1}
               step={0.01}
-              className="col-span-2"
               onChange={(v) => setDebouncedField('min_prepattern_drawdown', v)}
               {...fieldHandlers}
             />

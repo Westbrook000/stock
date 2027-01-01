@@ -1,7 +1,7 @@
 ---
 title: 数据口径与验证边界
 type: operation
-updated: 2026-12-24
+updated: 2026-12-31
 sources:
   - docs/data-and-validation.md
   - README.md
@@ -21,7 +21,7 @@ sources:
 
 - 股票使用前复权日线（AkShare `stock_zh_a_daily(adjust="qfq")`），ETF 使用原始日线（`fund_etf_hist_sina`）；复权/API 基准记录在 `data/market_data_current/.market-data-basis.json`。
 - `load_daily_bars` 会丢弃无效行、重复日期保留最后一行、检测隔夜跳空 >35% 的数据断点并分段；质量状态为 `usable` / `usable_with_warnings` / `unavailable` / `insufficient`。
-- 刷新（README 与 `docs/data-and-validation.md`）**不校验** OHLCV 数值、历史覆盖或行数；不保存旧文件哈希、快照或刷新清单；原子临时替换，失败保留旧行情；网络临时错误最多重试 3 次（0.5/1 秒）；进度仅保存在当前进程，无恢复/续跑。
+- 刷新**不校验** OHLCV 数值、历史覆盖或行数；不保存旧文件哈希、快照或刷新清单；原子临时替换，失败保留旧行情；网络临时错误最多重试 3 次（0.5/1 秒）；进度仅保存在当前进程，无恢复/续跑；当前支持并发刷新 workers 1–8（基准元数据写入串行化）。
 - 本地库存、复权与量能口径不等于完整历史市场；功能运行不代表策略盈利有效。
 
 ## 周线与因果性
@@ -41,11 +41,6 @@ sources:
 - 不提供任意历史截止日期分析（`GET /api/v1/analysis` 拒绝 `asof/as_of`）。
 - 不提供历史形态单独详情接口（`GET /api/v1/patterns/{id}` 返回 410），已结束形态通过标的详情当前图表查看。
 - 人工复核、盲标校准、任意历史回放工具已移除（`tests/critical/test_retired_features.py`）。
-
-## 现状与差异
-
-- 当前 `config/instruments.json` 注册表为空，tick 默认按资产类别推断，质量标记中授权验证多为未验证。
-- `docs/data-and-validation.md` 描述的是产品口径；具体实现常量（如跳空阈值、重试次数）以 `caisen/market_data/bars.py` 与 `refresh.py` 为准。
 
 ## 测试与出处
 

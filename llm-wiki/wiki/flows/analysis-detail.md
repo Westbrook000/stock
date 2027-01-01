@@ -1,7 +1,7 @@
 ---
 title: 标的详情分析流程
 type: flow
-updated: 2026-12-24
+updated: 2026-12-31
 sources:
   - caisen/api/routers/analysis.py
   - caisen/api/services/analysis.py
@@ -42,12 +42,6 @@ sources:
 - 形态展示遵循因果：只使用当时已确认的锚点/边界；周线未完成周只作预览（`chart_is_preview`）。
 - 主结构范围仅 `pure_neckline_bottom` 与 `triangle_bottom`；同一标的同日多形态不互相抑制，按排序选出代表/主结构。
 - 计划只在确认日等于最新 bar 时生成；历史确认形态仍可在详情中展示但不产生 `CONSIDER_BUY`。
-
-## 现状与差异
-
-- 详情页 `patterns` 可能同时包含 `decision.patterns` 与 `patterns` 字段，前端做合并回退。
-- `GLOSSARY.md` 中提到的部分质量筛选字段在当前细节 API 未体现。
-- README 对详情页“当前形态及已结束形态”的描述与实现一致；但不支持历史截止日回放。
 
 ## 测试与出处
 

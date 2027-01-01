@@ -73,6 +73,7 @@ int discover_max_touch_sets(
     int32_t min_span_months,
     int32_t min_span_days,
     double min_departure_atr,
+    double min_gap_span_ratio,
     int use_annualized_slope,
     double max_annual_decline,
     double max_annual_rise,
@@ -239,12 +240,17 @@ int discover_max_touch_sets(
                 }
                 if (!span_ok) continue;
 
+                int32_t eff_gap = min_gap;
+                if (min_gap_span_ratio > 0.0) {
+                    int32_t rel_gap = (int32_t)(min_gap_span_ratio * (double)(pool_indices[last_pos] - pool_indices[first_pos]));
+                    if (rel_gap > eff_gap) eff_gap = rel_gap;
+                }
                 int32_t g_cnt = 0;
                 for (int32_t k = 0; k < m_cnt; ++k) {
                     int32_t pos = match_pos[k];
                     if (g_cnt > 0) {
                         int32_t prev_pos = grouped_pos[g_cnt - 1];
-                        if (pool_indices[pos] - pool_indices[prev_pos] < min_gap) continue;
+                        if (pool_indices[pos] - pool_indices[prev_pos] < eff_gap) continue;
                         double between_low = out_pair_min_low[prev_pos * M + pos];
                         if (!isfinite(between_low)) continue;
                         double y_prev = slope * (double)pool_indices[prev_pos] + intercept;
@@ -1096,6 +1102,7 @@ int discover_and_solve_cached(
     double interior_pos_min,
     double interior_pos_max,
     double min_departure_atr,
+    double min_gap_span_ratio,
     int use_annualized_slope,
     double max_annual_decline,
     double max_annual_rise,
@@ -1104,6 +1111,7 @@ int discover_and_solve_cached(
     double max_decline,
     double max_rise,
     double tick_size,
+    double max_touch_gap_ratio,
     double *out_pair_min_low,
     int32_t *out_set_offsets,
     int32_t *out_set_indices,
@@ -1267,12 +1275,17 @@ int discover_and_solve_cached(
                     : ((pool_ord[last_pos] - pool_ord[first_pos]) >= min_span_days);
                 if (!span_ok) continue;
 
+                int32_t eff_gap = min_gap;
+                if (min_gap_span_ratio > 0.0) {
+                    int32_t rel_gap = (int32_t)(min_gap_span_ratio * (double)(pool_indices[last_pos] - pool_indices[first_pos]));
+                    if (rel_gap > eff_gap) eff_gap = rel_gap;
+                }
                 int32_t g_cnt = 0;
                 for (int32_t k = 0; k < m_cnt; ++k) {
                     int32_t pos = match_pos[k];
                     if (g_cnt > 0) {
                         int32_t prev_pos = grouped_pos[g_cnt - 1];
-                        if (pool_indices[pos] - pool_indices[prev_pos] < min_gap) continue;
+                        if (pool_indices[pos] - pool_indices[prev_pos] < eff_gap) continue;
                         double between_low = out_pair_min_low[prev_pos * M + pos];
                         if (!isfinite(between_low)) continue;
                         double y_prev = slope * (double)pool_indices[prev_pos] + intercept;
@@ -1394,6 +1407,17 @@ int discover_and_solve_cached(
                 }
             }
             if (!interior_ok) continue;
+        }
+
+        if (max_touch_gap_ratio < 1.0 - 1e-9) {
+            int32_t max_gap_days = 0;
+            for (int32_t k = 1; k < ln; ++k) {
+                int32_t g = pool_ord[idx_to_pos[sig[k]]] - pool_ord[idx_to_pos[sig[k - 1]]];
+                if (g > max_gap_days) max_gap_days = g;
+            }
+            if ((double)max_gap_days / (double)touch_span_days > max_touch_gap_ratio + 1e-9) {
+                continue;
+            }
         }
 
         int32_t frozen_index = -1;

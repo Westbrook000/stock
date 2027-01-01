@@ -1,7 +1,7 @@
 ---
 title: 规则 triangle_bottom（收敛三角形底部）
 type: rule
-updated: 2026-12-24
+updated: 2026-12-31
 sources:
   - caisen/rules/patterns.v2.json
   - docs/rule-cards.md
@@ -17,10 +17,10 @@ sources:
 
 # triangle_bottom（收敛三角形底部）
 
-## 书本定义与来源
+## 目录元数据
 
 - 规则 ID：`triangle_bottom`，别名“收敛三角形底部”，方向 bullish。
-- 原书出处：印刷页 90 / PDF 页 105「1/2–3/4有效破位示意」；印刷页 91 / PDF 页 106「三角形涨幅计算示例」，已核验。
+- 来源引用：印刷页 90 / PDF 页 105「1/2–3/4有效破位示意」；印刷页 91 / PDF 页 106「三角形涨幅计算示例」，已核验。
 - 拓扑：下降上边界与上升下边界收敛并形成交替触点；自起点至交点约 1/2–3/4 区间向上突破。
 - 确认：在有效区间收盘突破上边界；失效—重新收盘跌回上边界下方，或边界/触点不再构成收敛结构。
 - 目标：`triangle_width_projection`（示例 55/40/50 → 65），确认后可用；工程参数 `max_leg_duration_ratio=2.5`。无成交量硬条件。
@@ -44,12 +44,6 @@ sources:
 - **确认后失效**（ADR 0012，已回退基线）：收盘 < 冻结颈线投影 − `0.5×前 ATR14` 时形态 `invalidated`，**无 floor、无 2.5 ATR**；固定回测**不为 `triangle_bottom` 创建结构退出**（只有 8% 止损 + 目标）。
 - 形成期失效：收盘 < 支撑下边界 − `0.5×前 ATR`；滚动结构窗口结束会 retire 候选。
 - 不再嵌套抑制其它形态（ADR 0011）：同日常见仅保留一个代表，跨日多尺度独立触发。
-
-## 现状与差异
-
-- `docs/rule-cards.md` 的 2.5 时长比仅旧批量路径使用，生产主引擎不调用 `_passes_duration_balance`。
-- 目录工程参数 `touchpoint_and_apex_estimation=null` 为初值；实际参数由 `main_structure_extension` 与实验配置决定。
-- `caisen/backtest/adapter.py` 的 `MAIN_BOTTOM_TYPES = {"triangle_bottom","pure_neckline_bottom"}` 与 `research_runner` assumptions 列表一致；但同一文件的 `PATTERN_TYPES` 未列 `support_spring`。
 
 ## 测试与出处
 

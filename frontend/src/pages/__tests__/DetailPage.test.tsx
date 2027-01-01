@@ -903,4 +903,111 @@ describe('DetailPage watch labels', () => {
     });
   });
 
+  it('keeps second pattern selected after the 300ms debounced viewport URL sync fires', async () => {
+    const bars = makeBars(40);
+    const pat1 = {
+      pattern_id: 'p-1',
+      code: '159838',
+      kind: 'etf',
+      timeframe: '1d',
+      pattern_type: 'pure_neckline_bottom',
+      direction: 'bullish',
+      state: 'forming',
+      formed_at: bars[2].date,
+      key_points: {
+        pivot_1_index: 2,
+        pivot_1_date: bars[2].date,
+        pivot_1: 10.6,
+        pivot_2_index: 8,
+        pivot_2_date: bars[8].date,
+        pivot_2: 10.5,
+        pivot_3_index: 15,
+        pivot_3_date: bars[15].date,
+        pivot_3: 10.4,
+      },
+      evidence: [],
+    };
+    const pat2 = {
+      pattern_id: 'p-2',
+      code: '159838',
+      kind: 'etf',
+      timeframe: '1d',
+      pattern_type: 'pure_neckline_bottom',
+      direction: 'bullish',
+      state: 'confirmed',
+      formed_at: bars[18].date,
+      confirmation_date: bars[35].date,
+      key_points: {
+        pivot_1_index: 18,
+        pivot_1_date: bars[18].date,
+        pivot_1: 10.6,
+        pivot_2_index: 25,
+        pivot_2_date: bars[25].date,
+        pivot_2: 10.5,
+        pivot_3_index: 35,
+        pivot_3_date: bars[35].date,
+        pivot_3: 10.4,
+      },
+      evidence: [],
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            code: '159838',
+            kind: 'etf',
+            timeframe: '1d',
+            _bars: bars,
+            _chart_offset: 0,
+            chart_is_preview: false,
+            strategy_version: 'daily_four_patterns_measured_target_v2',
+            target_method: 'signal_pattern_first_measured_target',
+            display_derivation_version: 'v1',
+            recognition_experiment: 'unified_bull_flag_market',
+            timeframe_comparison: {
+              requested: '1d',
+              other_timeframe: '1w',
+              other_confirmed_patterns: [],
+              conflict: false,
+            },
+            patterns: [pat1, pat2],
+            decision: {
+              action: 'WAIT',
+              explanation: '等待有效突破',
+              reason_codes: [],
+              patterns: [pat1, pat2],
+              timeframe_conflict: false,
+              rank: { confirmed_timeframes: 0 },
+            },
+          }),
+      })),
+    );
+
+    renderDetail('/detail?code=159838&kind=etf&timeframe=1d');
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '定位到该形态' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '查看该形态' })).toBeInTheDocument();
+    });
+
+    // Click the second pattern card's button
+    fireEvent.click(screen.getByRole('button', { name: '查看该形态' }));
+
+    // Immediately switches to p-2
+    expect(screen.getAllByRole('button', { name: '定位到该形态' })).toHaveLength(1);
+    const secondCardBtnBefore = screen.getByRole('button', { name: '定位到该形态' });
+    expect(secondCardBtnBefore.closest('article')?.textContent).toContain('价格确认');
+
+    // Wait past the 300ms debounced viewport URL sync timer
+    await new Promise((resolve) => window.setTimeout(resolve, 450));
+
+    // Bug: stale searchParams closure overwrote pattern_id and snapped back to p-1!
+    const selectedBtnAfter = screen.getByRole('button', { name: '定位到该形态' });
+    expect(selectedBtnAfter.closest('article')?.textContent).toContain('价格确认');
+  });
+
 });

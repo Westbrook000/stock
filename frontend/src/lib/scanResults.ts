@@ -5,6 +5,7 @@ export interface ScanPatternQualityLike {
   formation_days?: number | null;
   annualized_slope?: number | null;
   touch_count?: number | null;
+  max_touch_gap_ratio?: number | null;
   position_ratio?: number | null;
   prepattern_drawdown?: number | null;
   volume_ratio?: number | null;
@@ -22,6 +23,7 @@ export interface QualityFilterParams {
   max_bottom_position_ratio?: string;
   min_prepattern_drawdown?: string;
   min_bottom_touch_count?: string;
+  max_touch_gap_ratio?: string;
   max_spring_position_ratio?: string;
   min_spring_touch_count?: string;
   min_spring_formation_days?: string;
@@ -41,6 +43,7 @@ export const QUALITY_FILTER_KEYS: Array<keyof QualityFilterParams> = [
   'max_bottom_position_ratio',
   'min_prepattern_drawdown',
   'min_bottom_touch_count',
+  'max_touch_gap_ratio',
   'max_spring_position_ratio',
   'min_spring_touch_count',
   'min_spring_formation_days',
@@ -58,6 +61,7 @@ export const CURATED_QUALITY_PRESET: QualityFilterParams = {
   min_annualized_slope: '-0.10',
   max_bottom_position_ratio: '0.35',
   min_bottom_touch_count: '3',
+  max_touch_gap_ratio: '0.72',
   max_spring_position_ratio: '0.25',
   min_spring_touch_count: '2',
   max_correction_ratio: '0.25',
@@ -73,6 +77,7 @@ export const QUALITY_SORT_OPTIONS: Array<{ value: string; label: string; default
   { value: 'annualized_slope', label: '颈线年化斜率（水平→陡降）', defaultOrder: 'desc' },
   { value: 'position_ratio', label: '历史位置分位（低→高）', defaultOrder: 'asc' },
   { value: 'touch_count', label: '独立触点数（多→少）', defaultOrder: 'desc' },
+  { value: 'max_touch_gap_ratio', label: '触点间隔比（均匀→扎堆）', defaultOrder: 'asc' },
   { value: 'volume_ratio', label: '突破量比（高→低）', defaultOrder: 'desc' },
   { value: 'correction_ratio', label: '旗面回撤（浅→深）', defaultOrder: 'asc' },
   { value: 'channel_width_ratio', label: '通道宽度比（窄→宽）', defaultOrder: 'asc' },

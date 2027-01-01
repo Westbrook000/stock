@@ -37,6 +37,20 @@ from caisen.schemas import Pattern, Pivot
 from caisen.pattern_engine.structure_boundary import FrozenBoundary, first_buffered_crossing, start_confirmation_attempt, advance_confirmation_attempt
 
 SOURCE_RULE_VERSION = str(MAIN_RULES.get("source_rule_version", "unknown"))
+# ADR 0015: F5 ranking orders by yearly span tier, touch count, then slope + 0.5 * touch gap ratio.
+_GEOM_RANK_GAP_WEIGHT = 0.5
+_MAX_FORMING_EXPORT = 5
+_FORMING_DEDUP_PRICE_ATR = 0.5
+_FORMING_DEDUP_TOUCH_OVERLAP = 0.5
+_FORMING_WATCH_ATR = 2.0
+
+
+def _max_touch_gap_ratio(touch_dates: list[str], touch_span_days: int) -> float:
+    """Return max consecutive calendar-day gap divided by first-to-last touch span."""
+    if touch_span_days <= 0 or len(touch_dates) < 2:
+        return 1.0
+    gaps = [max(0, _days_between_str(a, b)) for a, b in zip(touch_dates, touch_dates[1:])]
+    return (max(gaps) / touch_span_days) if gaps else 1.0
 
 
 def _pivot_scale_strength(pivot: Pivot) -> float:
@@ -256,7 +270,12 @@ class PureNecklineTracker:
         self.min_gap = int(neckline_rules.get(
             "minimum_separation_weekly_bars" if self.weekly else "minimum_separation_daily_sessions",
             2 if self.weekly else 10))
-        self.min_departure_atr = float(neckline_rules.get("minimum_departure_atr", 1.0))
+        self.min_gap_span_ratio = float(config.pure_neckline_min_gap_span_ratio)
+        self.min_departure_atr = (
+            float(config.pure_neckline_min_departure_atr)
+            if config.pure_neckline_min_departure_atr is not None
+            else float(neckline_rules.get("minimum_departure_atr", 1.0))
+        )
         self.tolerance_atr = float(neckline_rules.get("tolerance_atr", 0.5))
         self.min_tol_ticks = int(neckline_rules.get("minimum_tolerance_ticks", 2))
 
@@ -311,6 +330,7 @@ class PureNecklineTracker:
         self.max_annual_rise = float(config.pure_neckline_max_annual_rise)
         self.max_cumulative_decline = float(config.pure_neckline_max_cumulative_decline)
         self.max_cumulative_rise = float(config.pure_neckline_max_cumulative_rise)
+        self.max_touch_gap_ratio = float(config.pure_neckline_max_touch_gap_ratio)
 
         # Incremental causal prefix extremes
         self.prefix_min_low = np.inf
@@ -553,7 +573,9 @@ class PureNecklineTracker:
         sub_prices: np.ndarray, sub_body: np.ndarray | None, sub_tol: np.ndarray,
         deviations: np.ndarray, use_body: np.ndarray | None,
         slope: float, intercept: float, pair_min_low: dict, atr_arr: np.ndarray,
+        min_gap_override: int | None = None,
     ):
+        eff_gap = self.min_gap if min_gap_override is None else int(min_gap_override)
         grouped = []
         for off in match_offsets:
             off_i = int(off)
@@ -564,7 +586,7 @@ class PureNecklineTracker:
             m_level = float(sub_body[off_i]) if (t_kind == "body" and sub_body is not None) else float(sub_prices[off_i])
             if grouped:
                 prev = grouped[-1][0]
-                if pivot.index - prev.index < self.min_gap:
+                if pivot.index - prev.index < eff_gap:
                     continue
                 between_low = pair_min_low.get((prev.index, pivot.index), math.inf)
                 if not math.isfinite(between_low):
@@ -616,6 +638,11 @@ class PureNecklineTracker:
                 for u in interior_positions
             ):
                 return None
+
+        touch_dates = [date_strings[entry[0].index] for entry in grouped]
+        max_gap_ratio = _max_touch_gap_ratio(touch_dates, touch_span_days)
+        if self.max_touch_gap_ratio < 1.0 - 1e-9 and max_gap_ratio > self.max_touch_gap_ratio + 1e-9:
+            return None
 
         slope = float(line["slope"])
         intercept = float(line["intercept"])
@@ -685,8 +712,18 @@ class PureNecklineTracker:
         if self._is_consumed_light(line, pivot_idx_tuple, light_tests, current_index):
             return None
         if self.max_touch_mode:
+            start_level = slope * first_p.index + intercept
+            end_level = slope * last_p.index + intercept
+            years = max(touch_span_days, 1) / 365.0
+            annualized_slope = (
+                ((end_level - start_level) / start_level) / years if start_level > 0.0 else 0.0
+            )
+            span_years = touch_span_days // 365
+            geom_pen = round(abs(min(0.0, annualized_slope)) + _GEOM_RANK_GAP_WEIGHT * max_gap_ratio, 4)
             score = (
+                -span_years,
                 -len(grouped),
+                geom_pen,
                 residual,
                 -touch_span_days,
                 -last_p.index,
@@ -1188,7 +1225,9 @@ class PureNecklineTracker:
                 self.max_annual_decline, self.max_annual_rise,
                 self.max_cumulative_decline, self.max_cumulative_rise,
                 self.max_decline, self.max_rise, self.tick_size,
+                max_touch_gap_ratio=self.max_touch_gap_ratio,
                 cache_ptr=self._accel_cache,
+                min_gap_span_ratio=self.min_gap_span_ratio,
             )
             if accel_res is not None:
                 solved_items, pair_min_mat = accel_res
@@ -1298,9 +1337,17 @@ class PureNecklineTracker:
                         if not span_ok:
                             continue
                         high_devs = np.abs(sub_prices - line_sub)
+                        eff_gap = self.min_gap
+                        if self.min_gap_span_ratio > 0.0:
+                            first_m_idx = int(pool_indices[left_pos + int(match_offsets[0])])
+                            last_m_idx = int(pool_indices[left_pos + int(match_offsets[-1])])
+                            rel_gap = int(self.min_gap_span_ratio * float(last_m_idx - first_m_idx))
+                            if rel_gap > eff_gap:
+                                eff_gap = rel_gap
                         grouped = self._group_independent_touches(
                             pool, left_pos, match_offsets, sub_prices, sub_body, sub_tol,
                             high_devs, None, slope, intercept, pair_min_low, atr_arr,
+                            min_gap_override=eff_gap,
                         )
                         if len(grouped) >= self.min_tests:
                             sig = tuple(int(e[0].index) for e in grouped)
@@ -1329,6 +1376,10 @@ class PureNecklineTracker:
                 continue
             if touch_span_days <= 0:
                 continue
+            if self.max_touch_gap_ratio < 1.0 - 1e-9:
+                sig_dates = [date_strings[e[0].index] for e in grouped]
+                if _max_touch_gap_ratio(sig_dates, touch_span_days) > self.max_touch_gap_ratio + 1e-9:
+                    continue
 
             frozen_index = max(e[0].confirmed_at for e in grouped)
             solve_key = (sig, frozen_index)
@@ -1509,10 +1560,6 @@ class PureNecklineTracker:
             if start_level <= 0 or level <= 0:
                 continue
             decline = (start_level - level) / start_level
-            rel_chg = (level - start_level) / start_level
-            r_min, r_max = self._slope_bounds_for_dates(candidate["first_date"], current_date)
-            if rel_chg < r_min - 1e-12 or rel_chg > r_max + 1e-12:
-                continue
 
             prev_level = float(_at(line, current_index - 1))
             attempt = candidate.get("_confirmation_attempt")
@@ -1837,7 +1884,7 @@ class PureNecklineTracker:
         )
 
     def export_forming_patterns(self, session) -> list[Pattern]:
-        """Export the highest-ranked active forming pure-neckline candidate at scan end for WATCH."""
+        """Export deduplicated active forming pure-neckline candidates at scan end for WATCH."""
         last_idx = len(session.bars) - 1
         if last_idx < 2 or not self.active_candidates:
             return []
@@ -1847,11 +1894,15 @@ class PureNecklineTracker:
         close_arr = session.close_values
         high_arr = session.high_values
         low_arr = session.low_values
+        atr_arr = session.atr_values
         close_last = float(close_arr[last_idx])
         if not np.isfinite(close_last):
             return []
+        prev_atr = float(atr_arr[last_idx - 1]) if last_idx >= 1 and len(atr_arr) >= last_idx else math.nan
+        atr_ref = prev_atr if (math.isfinite(prev_atr) and prev_atr > 0) else 0.0
 
-        for candidate in self.active_candidates:
+        kept_meta: list[tuple[float, frozenset[int], bool, bool, int, Pattern]] = []
+        for f5_rank, candidate in enumerate(self.active_candidates):
             last_touch_age = _days_between_str(candidate["last_date"], current_date)
             if last_touch_age > self.max_last_touch_age_days:
                 continue
@@ -1868,12 +1919,10 @@ class PureNecklineTracker:
             level = float(_at(line, last_idx))
             if start_level <= 0 or level <= 0:
                 continue
+            attempt = candidate.get("_confirmation_attempt")
+            is_waiting = bool(attempt is not None and attempt.state == "waiting")
             decline = (start_level - level) / start_level
-            rel_chg = (level - start_level) / start_level
-            r_min, r_max = self._slope_bounds_for_dates(candidate["first_date"], current_date)
-            if rel_chg < r_min - 1e-12 or rel_chg > r_max + 1e-12:
-                continue
-            if close_last >= level:
+            if close_last >= level and not is_waiting:
                 continue
 
             range_low = min(self.prefix_min_low, float(self.prior_price_context.get("low", np.inf)))
@@ -2062,7 +2111,18 @@ class PureNecklineTracker:
                 {"code": "targets", "value": {"prices": targets, "available": bool(targets)}},
                 {"code": "recognition_context", "value": deepcopy(self.recognition_context)},
             ]
-            attempt = candidate.get("_confirmation_attempt")
+            touch_indices = frozenset(int(t["pivot_index"]) for t in tests)
+            is_dup = False
+            for prev_lvl, prev_touches, _, _, _, _ in kept_meta:
+                price_close = atr_ref > 0 and abs(level - prev_lvl) <= _FORMING_DEDUP_PRICE_ATR * atr_ref + 1e-12
+                denom = min(len(touch_indices), len(prev_touches))
+                overlap = (len(touch_indices & prev_touches) / denom) if denom > 0 else 0.0
+                if price_close and overlap >= _FORMING_DEDUP_TOUCH_OVERLAP - 1e-12:
+                    is_dup = True
+                    break
+            if is_dup:
+                continue
+
             if attempt is not None and attempt.state == "waiting":
                 evidence.append({"code": "neckline_breakout_attempt", "value": {
                     "candidate_id": attempt.candidate_id,
@@ -2073,7 +2133,12 @@ class PureNecklineTracker:
                     "required_close": attempt.required_close, "state": attempt.state,
                     "events": deepcopy(attempt.events),
                 }})
-            return [Pattern(
+            is_watch_near = bool(
+                not is_waiting
+                and atr_ref > 0
+                and 1e-12 < (level - close_last) <= _FORMING_WATCH_ATR * atr_ref + 1e-12
+            )
+            pat = Pattern(
                 pattern_id=pattern_id,
                 code=self.code,
                 kind=self.kind,
@@ -2095,5 +2160,17 @@ class PureNecklineTracker:
                 last_observed_date=current_date,
                 confirmation_date=None,
                 source_rule_version=SOURCE_RULE_VERSION,
-            )]
-        return []
+            )
+            kept_meta.append((level, touch_indices, is_waiting, is_watch_near, f5_rank, pat))
+
+        if not kept_meta:
+            return []
+        ordered = sorted(
+            kept_meta,
+            key=lambda item: (0 if item[2] else (1 if item[3] else 2), item[4]),
+        )
+        watch_items = [item for item in ordered if item[2] or item[3]]
+        non_watch_items = [item for item in ordered if not (item[2] or item[3])]
+        if len(watch_items) >= _MAX_FORMING_EXPORT:
+            return [item[5] for item in watch_items]
+        return [item[5] for item in (watch_items + non_watch_items[: _MAX_FORMING_EXPORT - len(watch_items)])]

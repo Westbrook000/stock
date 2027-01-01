@@ -29,15 +29,19 @@ The per-bar upper-shadow ceiling during formation allowing unlimited upper-shado
 _Avoid_: pierce count limit, wick tolerance
 
 **Annualized Neckline Slope**:
-The relative rate of neckline price change per 365 calendar days from the first **Independent Touch**, bounded within `[-25%/year, +5%/year]` alongside a cumulative guardrail of `[-35%, +8%]`, with zero forced flattening.
+The relative rate of neckline price change per 365 calendar days from the first **Independent Touch**, bounded within `[-15%/year, +5%/year]` alongside a cumulative guardrail of `[-35%, +8%]`, with zero forced flattening.
 _Avoid_: cumulative decline, flat snap
 
+**Touch Gap Ratio**:
+The largest calendar-day gap between consecutive **Independent Touch**es divided by the first-to-last touch calendar span, capped at `0.80` for both daily and weekly `pure_neckline_bottom` necklines to reject clustered-touch lines.
+_Avoid_: gap percentage, spacing variance, right-cluster ratio
+
 **Max-Touch High-Tip Fit**:
-The global line-selection paradigm that first maximizes **Independent Touch** count across feasible stabbing lines, then uniquely positions the line inside the feasible polygon to minimize weighted distance to each touch's `high` without losing any touch or violating **Body-Strict Coverage** and **Wick Piercing Cap**.
+The global line-selection paradigm that first maximizes **Independent Touch** count across feasible stabbing lines, then uniquely positions the line inside the feasible polygon to minimize weighted distance to each touch's `high` without losing any touch or violating **Body-Strict Coverage** and **Wick Piercing Cap**; feasible candidates are ranked by yearly **Formation Span** tier (`touch_span_days // 365`), then **Independent Touch** count, then combined downward **Annualized Neckline Slope** and `0.5 ×` **Touch Gap Ratio**, ahead of raw high-tip residual.
 _Avoid_: pair refit, unconstrained WLS
 
 **Frozen Neckline**:
-A candidate neckline locked on the confirmation bar of its latest supporting **Independent Touch**, after which its slope and intercept never change and only future bars may trigger a **Buffered Breakout**.
+A candidate neckline locked on the confirmation bar of its latest supporting **Independent Touch**, after which its slope and intercept never change and only future bars may trigger a **Buffered Breakout**. While extending forward after freeze, slope and cumulative change are not re-checked and dipping below the formation-period low does not invalidate the candidate; extension validity is governed by the 180-day last-touch age cap and `[0.15, 0.60]` relative height guardrail.
 _Avoid_: dynamic neckline, projected trendline
 
 **Buffered Breakout**:
@@ -177,12 +181,28 @@ A post-scan filter or sort over completed scan results using per-pattern geometr
 _Avoid_: recognition gate, **Scan Shape Scope**
 
 **Curated Quality Preset**:
-A transparent, editable bundle of **Pattern Quality Filter** thresholds targeting higher-conviction structures (such as 1-year bases with flatter **Annualized Neckline Slope**, low-position **Support Spring**s, and tight shallow-retrace **Bull Flag**s) rather than an opaque composite score.
+A transparent, editable bundle of **Pattern Quality Filter** thresholds targeting higher-conviction structures (such as 1-year bases with flatter **Annualized Neckline Slope** and tighter **Touch Gap Ratio**, low-position **Support Spring**s, and tight shallow-retrace **Bull Flag**s) rather than an opaque composite score.
 _Avoid_: quality score, S/A/B grade
 
 **Small-Sample Scan Run**:
 A scan run explicitly constrained by a `limit` parameter or having `total <= 10`, treated as a debug or test run and hidden by default from the manual scan history list.
 _Avoid_: failed scan, partial scan
+
+**Intraday Alert Pool**:
+The single unified list of symbols actively monitored during trading hours for intraday price alerts, combining user-confirmed Caisen-managed entries with manually maintained entries without letting automated cleanup touch manual entries.
+_Avoid_: auto watchlist, shadow pool, duplicate alert list
+
+**Pre-Breakout Watch Mode**:
+An **Intraday Alert Pool** tracking mode for an unconfirmed **Market Scan Watch Signal** (`WATCH`) that alerts when intraday price crosses the **Frozen Confirmation Price** plus a configurable buffer as an intraday touch rather than a closing confirmation, and never carries a trade stop or target.
+_Avoid_: breakout buy trigger, stop-loss watch
+
+**Confirmed Pullback Follow-Up Mode**:
+An **Intraday Alert Pool** tracking mode for an already-confirmed `pure_neckline_bottom` **Decision Pattern** (`CONSIDER_BUY`) that alerts when intraday price retreats into the upper edge of the **Watch Proximity Band** above the **Frozen Neckline** projection.
+_Avoid_: breakout watch, automatic re-entry order
+
+**Curated Recommendation Batch**:
+The post-close set of `1d` `pure_neckline_bottom` candidates filtered by editable **Pattern Quality Filter** thresholds and presented for explicit individual or batch user confirmation before entering the **Intraday Alert Pool**.
+_Avoid_: auto-enrolled picks, black-box top picks
 
 ## Proposed terminology
 

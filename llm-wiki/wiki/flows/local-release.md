@@ -1,7 +1,7 @@
 ---
 title: 本机服务启动与发布流程
 type: flow
-updated: 2026-12-24
+updated: 2026-12-31
 sources:
   - scripts/serve.py
   - scripts/release_market_scan.py
@@ -49,12 +49,6 @@ sources:
 - 本机 `127.0.0.1:8301` 由独立发布 worktree 提供服务，**不读取开发工作树**；页面/API 改动要在本地可见必须通过发布入口重启。
 - 提交后必须在结束前核对 `state/market-releases/active-service.json` 的 `commit` 与目标提交一致；若尚未发布，必须告知用户本地服务仍是旧版本。
 - 服务只看本地数据，不下单（`order_submitted=False`、`broker_orders=False`）。
-
-## 现状与差异
-
-- 观察到的 `state/market-releases/active-service.json` 中 `database` 字段仍指向 `state/caisen.sqlite3`（legacy），而当前默认状态库为 PostgreSQL；发布脚本只给子服务设置 `CAISEN_DB` 环境变量。
-- 观察到的 `active-service.json` commit 可能落后于当前 `HEAD`；需按上述核对步骤确认。
-- 原 `docs/agents/market-release.md` 已删除，规则保留在 `AGENTS.md`、`.githooks/pre-push` 与发布脚本。
 
 ## 测试与出处
 

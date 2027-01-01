@@ -3,13 +3,24 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import Any
 
 import pytest
+from alembic import command
+from alembic.config import Config
 
-from caisen.storage import Base, InMemoryStorageRepository, PostgresStorageRepository, StorageRepository
+from caisen.storage import (
+    Base,
+    InMemoryStorageRepository,
+    PostgresStorageRepository,
+    StorageRepository,
+    normalize_postgres_url,
+)
 
 TEST_DB_URL = os.environ.get("CAISEN_TEST_DATABASE_URL") or ""
+REPO_ROOT = Path(__file__).resolve().parents[1]
+pytestmark = pytest.mark.xdist_group("postgres")
 
 
 def _make_memory_repo() -> InMemoryStorageRepository:
@@ -28,7 +39,12 @@ def repo(request: pytest.FixtureRequest) -> Any:
     if request.param == "memory":
         yield _make_memory_repo()
         return
-    pg = PostgresStorageRepository(TEST_DB_URL)
+    url = normalize_postgres_url(TEST_DB_URL)
+    alembic_cfg = Config(str(REPO_ROOT / "alembic.ini"))
+    alembic_cfg.set_main_option("sqlalchemy.url", url)
+    alembic_cfg.attributes["skip_logging_config"] = True
+    command.upgrade(alembic_cfg, "head")
+    pg = PostgresStorageRepository(url)
     Base.metadata.create_all(pg._engine)  # type: ignore[attr-defined]
     from sqlalchemy import text as sa_text
     with pg._engine.begin() as conn:  # type: ignore[attr-defined]
